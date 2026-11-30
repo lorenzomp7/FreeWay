@@ -175,6 +175,32 @@ class RouteOptionsSheet extends StatelessWidget {
                 routes[selectedIndex].usesTransit)
               TransitInfo(route: routes[selectedIndex]),
             if (selectedIndex < routes.length &&
+                routes[selectedIndex].dataLevel == RouteDataLevel.unverified)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 16,
+                        color: colors.warning,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Percorso a piedi non controllato per la sedia a '
+                          'rotelle: possibili gradini',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.warning),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (selectedIndex < routes.length &&
                 routes[selectedIndex].ignoresPreferences)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
@@ -225,6 +251,9 @@ class RouteOptionsSheet extends StatelessWidget {
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].warnings.isNotEmpty)
               RouteWarningsList(warnings: routes[selectedIndex].warnings),
+            if (selectedIndex < routes.length &&
+                routes[selectedIndex].dataLevel != null)
+              _DataSourceNote(route: routes[selectedIndex]),
             // Come l'avviso delle indicazioni accessibili di Google Maps.
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
@@ -411,6 +440,7 @@ class RouteCard extends StatelessWidget {
     final colors = AppColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final badge = _obstacleBadge(context, route);
+    final score = route.accessibilityScore;
     final start = departure;
     final leaves = route.departureTime;
     final arrives = route.arrivalTime;
@@ -503,6 +533,33 @@ class RouteCard extends StatelessWidget {
             ),
             if (route.usesTransit)
               TransitChain(legs: route.transitLegs)
+            else if (score == null)
+              // Senza dati verificati niente punteggio (e niente barra
+              // indeterminata, che si animerebbe all'infinito).
+              Semantics(
+                label: 'Accessibilità non verificata',
+                excludeSemantics: true,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.help_outline_rounded,
+                      color: colors.warning,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        'Non verificato',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colors.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
             else
             Row(
               children: [
@@ -510,7 +567,7 @@ class RouteCard extends StatelessWidget {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: LinearProgressIndicator(
-                      value: route.accessibilityScore / 100,
+                      value: score / 100,
                       minHeight: 6,
                       backgroundColor: colors.surfaceMuted,
                       valueColor: AlwaysStoppedAnimation(badge.color),
@@ -519,7 +576,7 @@ class RouteCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${route.accessibilityScore}%',
+                  '$score%',
                   style: textTheme.labelMedium?.copyWith(color: badge.color),
                 ),
               ],
@@ -635,6 +692,43 @@ class CarParkingInfo extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Sotto le schede: quale servizio ha calcolato il percorso scelto e quanto
+/// sono completi i suoi dati di accessibilità.
+class _DataSourceNote extends StatelessWidget {
+  const _DataSourceNote({required this.route});
+
+  final RouteOption route;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final level = route.dataLevel;
+    if (level == null) return const SizedBox.shrink();
+    final name = route.providerName;
+    final text = name.isEmpty
+        ? 'Dati ${level.label}'
+        : 'Calcolato con $name · dati ${level.label}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+      child: Row(
+        children: [
+          Icon(Icons.dns_outlined, size: 13, color: colors.textTertiary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 11.5,
+                color: colors.textTertiary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

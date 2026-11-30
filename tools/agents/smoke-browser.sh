@@ -134,12 +134,14 @@ run_case() {
   "${ab[@]}" wait --fn "$(has_text_js 'Sedia a rotelle')" >/dev/null &&
     "${ab[@]}" find text "Sedia a rotelle" click >/dev/null
 
-  # 4. Percorso calcolato: opzioni con punteggio e pulsante di avvio.
+  # 4. Percorso calcolato: opzioni con punteggio (o «Non verificato» se il
+  # percorso arriva da OSRM, senza dati per la sedia a rotelle) e pulsante
+  # di avvio. Il lettore di schermo legge «Accessibilità non verificata».
   if "${ab[@]}" wait --fn "$(has_text_js 'Avvia navigazione')" >/dev/null; then
     t_route_end=$(now_ms)
     "${ab[@]}" wait 1500 >/dev/null
-    if ! "${ab[@]}" eval "/\\d+%/.test(document.body.innerText + [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join(' '))" | grep -q true; then
-      fail "$label" "percorso senza punteggio di accessibilità (nn%)"
+    if ! "${ab[@]}" eval "/\\d+%|[Nn]on verificat/.test(document.body.innerText + [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join(' '))" | grep -q true; then
+      fail "$label" "percorso senza punteggio di accessibilità (nn%) né «Non verificato»"
     fi
   else
     fail "$label" "il percorso non è stato calcolato (manca «Avvia navigazione»)"

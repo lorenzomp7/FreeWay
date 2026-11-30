@@ -163,10 +163,13 @@ RouteWarning? busyRoadWarning(Iterable<TrafficSample?> samples) {
 bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
   if (routes.length < 2) return false;
   final first = routes.first;
+  // Un percorso con dati non verificati non passa davanti a uno verificato.
+  int rank(RouteOption r) => r.dataLevel == RouteDataLevel.unverified ? 1 : 0;
   RouteOption? better;
   for (final route in routes.skip(1)) {
     if (route.busyRoadCount >= first.busyRoadCount) continue;
     if (route.duration > first.duration * 1.15) continue;
+    if (!walking && rank(route) > rank(first)) continue;
     // In sedia a rotelle gli ostacoli e le barriere contano di più.
     if (!walking &&
         (route.obstacleCount > first.obstacleCount ||
@@ -185,7 +188,8 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
     ..isRecommended = false
     ..label = walking ? 'Più veloce' : 'Alternativa';
   better
-    ..isRecommended = true
+    // Mai «Consigliato» (né l'icona verde) senza dati verificati.
+    ..isRecommended = better.dataLevel != RouteDataLevel.unverified
     ..label = 'Meno traffico';
   return true;
 }

@@ -158,6 +158,8 @@ class RoutingService {
       route
         ..obstaclesOnRoute = hits
         ..obstacleCount = hits.length;
+      // A piedi il livello dei dati resta non classificato.
+      if (!walking) route.dataLevel = dataLevelFor(route);
       // "La destinazione è sulla sinistra/destra", come in Google Maps.
       applyArrivalSide(route, end);
     }
@@ -182,9 +184,12 @@ class RoutingService {
       return unique;
     }
 
-    // In sedia a rotelle conta prima evitare ostacoli segnalati, poi gradini,
-    // salite ripide e lavori, infine la lunghezza.
+    // In sedia a rotelle conta prima avere dati verificati, poi evitare
+    // ostacoli segnalati, poi gradini, salite ripide e lavori, infine la
+    // lunghezza.
     unique.sort((a, b) {
+      final byData = _dataRank(a).compareTo(_dataRank(b));
+      if (byData != 0) return byData;
       final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
@@ -195,14 +200,16 @@ class RoutingService {
     final shortest = unique.map((r) => r.distance).reduce(math.min);
     for (var i = 0; i < unique.length; i++) {
       final route = unique[i];
+      // Un percorso senza dati verificati non è mai «Consigliato».
+      final unverified = route.dataLevel == RouteDataLevel.unverified;
       if (i == 0 &&
           route.obstacleCount == 0 &&
           unique.any((r) => r.obstacleCount > 0)) {
-        route.isRecommended = true;
+        route.isRecommended = !unverified;
         route.label = 'Evita ostacoli';
       } else if (i == 0) {
-        route.isRecommended = true;
-        route.label = 'Consigliato';
+        route.isRecommended = !unverified;
+        route.label = unverified ? 'Da verificare' : 'Consigliato';
       } else if (route.distance <= shortest + 10) {
         route.label = 'Più corto';
       } else {
@@ -211,6 +218,24 @@ class RoutingService {
     }
     return unique;
   }
+
+  /// Quanto sono affidabili i dati di accessibilità di un percorso in sedia
+  /// a rotelle: completi con OpenRouteService e i dati sul terreno,
+  /// parziali con Valhalla (o ORS senza dati sul terreno), non verificati
+  /// con OSRM, che calcola un normale percorso a piedi.
+  @visibleForTesting
+  static RouteDataLevel dataLevelFor(RouteOption route) =>
+      switch (route.provider) {
+        'openrouteservice' => route.hasTerrainData
+            ? RouteDataLevel.complete
+            : RouteDataLevel.partial,
+        'valhalla' => RouteDataLevel.partial,
+        _ => RouteDataLevel.unverified,
+      };
+
+  /// Chiave di ordinamento: prima i percorsi con dati verificati.
+  static int _dataRank(RouteOption route) =>
+      route.dataLevel == RouteDataLevel.unverified ? 1 : 0;
 
   /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo.
   Future<List<RouteOption>> _osrmCandidates(
@@ -559,6 +584,8 @@ class RoutingService {
       }
       final points = <LatLng>[];
       final legs = <List<RouteStep>>[];
+      // Metri di scale e scale mobili, dalle manovre di Valhalla.
+      var stairsMeters = 0.0;
       for (final rawLeg in trip['legs'] as List? ?? const []) {
         final leg = rawLeg as Map<String, dynamic>;
         final shape = decodePolyline(leg['shape'] as String? ?? '', 6);
@@ -570,8 +597,12 @@ class RoutingService {
         legs.add(steps);
         for (final rawManeuver in leg['maneuvers'] as List? ?? const []) {
           final maneuver = rawManeuver as Map<String, dynamic>;
-          final (type, modifier) =
-              valhallaManeuver((maneuver['type'] as num?)?.toInt());
+          final rawType = (maneuver['type'] as num?)?.toInt();
+          final (type, modifier) = valhallaManeuver(rawType);
+          if (rawType == valhallaStepsEnter ||
+              rawType == valhallaEscalatorEnter) {
+            stairsMeters += _maneuverMeters(maneuver, points, offset);
+          }
           final names = maneuver['street_names'];
           final name = names is List && names.isNotEmpty
               ? '${names.first}'
@@ -592,15 +623,52 @@ class RoutingService {
       }
       if (points.length < 2) continue;
       final summary = trip['summary'] as Map<String, dynamic>? ?? const {};
-      result.add(RouteOption(
-        points: points,
-        distance: ((summary['length'] as num?)?.toDouble() ?? 0) * 1000,
-        duration: (summary['time'] as num?)?.toDouble() ?? 0,
-        steps: joinLegs(legs, keepStops: true),
-        index: result.length,
-      )..provider = 'valhalla');
+      result.add(
+        RouteOption(
+            points: points,
+            distance: ((summary['length'] as num?)?.toDouble() ?? 0) * 1000,
+            duration: (summary['time'] as num?)?.toDouble() ?? 0,
+            steps: joinLegs(legs, keepStops: true),
+            index: result.length,
+          )
+          ..provider = 'valhalla'
+          // Valhalla non dà pendenze e fondi: hasTerrainData resta falso.
+          ..warnings = [
+            if (stairsMeters > 0)
+              RouteWarning(RouteWarningKind.steps, stairsMeters),
+          ],
+      );
     }
     return result;
+  }
+
+  /// Manovre di Valhalla «entra nelle scale» e «entra nella scala mobile».
+  @visibleForTesting
+  static const int valhallaStepsEnter = 40;
+  @visibleForTesting
+  static const int valhallaEscalatorEnter = 41;
+
+  /// Metri coperti da una manovra di Valhalla: dai punti del tracciato tra
+  /// `begin_shape_index` e `end_shape_index` (relativi al tratto, che nel
+  /// tracciato unito parte da [offset]); senza indici, dalla sua lunghezza.
+  static double _maneuverMeters(
+    Map<String, dynamic> maneuver,
+    List<LatLng> points,
+    int offset,
+  ) {
+    final begin = (maneuver['begin_shape_index'] as num?)?.toInt();
+    final end = (maneuver['end_shape_index'] as num?)?.toInt();
+    var meters = 0.0;
+    if (begin != null && end != null && points.length >= 2) {
+      final from = (offset + begin).clamp(0, points.length - 1);
+      final to = (offset + end).clamp(0, points.length - 1);
+      for (var i = from; i < to; i++) {
+        meters += haversineDistance(points[i], points[i + 1]);
+      }
+    }
+    if (meters > 0) return meters;
+    // Valhalla misura in chilometri.
+    return ((maneuver['length'] as num?)?.toDouble() ?? 0) * 1000;
   }
 
   /// Tipi di manovra di Valhalla tradotti in tipo e modificatore OSRM.
@@ -767,9 +835,12 @@ class RoutingService {
     }
     if (result.isEmpty) throw Exception('Nessun percorso trovato');
 
-    // Prima i tratti a piedi senza ostacoli né gradini, poi il più breve
-    // da percorrere in sedia a rotelle, poi il più veloce in tutto.
+    // Prima i tratti a piedi con dati verificati (parcheggi diversi possono
+    // avere servizi diversi), poi senza ostacoli né gradini, poi il più
+    // breve da percorrere in sedia a rotelle, poi il più veloce in tutto.
     result.sort((a, b) {
+      final byData = _dataRank(a).compareTo(_dataRank(b));
+      if (byData != 0) return byData;
       final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
@@ -779,9 +850,12 @@ class RoutingService {
       return a.duration.compareTo(b.duration);
     });
     for (var i = 0; i < result.length; i++) {
+      final unverified = result[i].dataLevel == RouteDataLevel.unverified;
       result[i]
-        ..isRecommended = i == 0
-        ..label = i == 0 ? 'Consigliato' : 'Altro parcheggio';
+        ..isRecommended = i == 0 && !unverified
+        ..label = i == 0
+            ? (unverified ? 'Da verificare' : 'Consigliato')
+            : 'Altro parcheggio';
     }
     return result;
   }
@@ -844,7 +918,8 @@ class RoutingService {
       ]
       ..warnings = walk.warnings
       ..hasTerrainData = walk.hasTerrainData
-      ..provider = walk.provider;
+      ..provider = walk.provider
+      ..dataLevel = walk.dataLevel;
   }
 
   /// Percorso in auto con OSRM.

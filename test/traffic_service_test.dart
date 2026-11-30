@@ -130,6 +130,29 @@ void main() {
       ];
       expect(rankByTraffic(routes, walking: false), isFalse);
     });
+
+    test('in sedia a rotelle non preferisce un percorso non verificato', () {
+      final checked = route(duration: 600, warnings: [busy(3)])
+        ..dataLevel = RouteDataLevel.complete
+        ..isRecommended = true;
+      final unchecked = route(duration: 620)
+        ..dataLevel = RouteDataLevel.unverified;
+      final routes = [checked, unchecked];
+      expect(rankByTraffic(routes, walking: false), isFalse);
+      expect(routes.first, same(checked));
+      expect(checked.isRecommended, isTrue);
+    });
+
+    test('un percorso non verificato con meno traffico non è consigliato', () {
+      final first = route(duration: 600, warnings: [busy(3)])
+        ..dataLevel = RouteDataLevel.unverified;
+      final calm = route(duration: 620)..dataLevel = RouteDataLevel.unverified;
+      final routes = [first, calm];
+      expect(rankByTraffic(routes, walking: false), isTrue);
+      expect(routes.first, same(calm));
+      expect(calm.isRecommended, isFalse);
+      expect(calm.label, 'Meno traffico');
+    });
   });
 
   group('TrafficService', () {

@@ -333,6 +333,123 @@ void main() {
     });
   });
 
+  group('livello dei dati', () {
+    /// La stessa risposta di [straight] con i dati sul terreno (`extras`).
+    Map<String, dynamic> withExtras(Map<String, dynamic> response) {
+      final copy = jsonDecode(jsonEncode(response)) as Map<String, dynamic>;
+      final feature = (copy['features'] as List).single as Map;
+      (feature['properties'] as Map)['extras'] = <String, dynamic>{};
+      return copy;
+    }
+
+    test('senza chiave e senza Valhalla il percorso OSRM non è verificato',
+        () async {
+      final client = MockClient((request) async {
+        if (request.url.host == 'valhalla1.openstreetmap.de') {
+          return http.Response('errore', 500);
+        }
+        return http.Response(jsonEncode(osrmResponse), 200);
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+
+      final route = (await service.getRoutes(start, end, [])).single;
+
+      expect(route.provider, 'osrm');
+      expect(route.dataLevel, RouteDataLevel.unverified);
+      expect(route.accessibilityScore, isNull);
+      expect(route.isRecommended, isFalse);
+      expect(route.label, 'Da verificare');
+      expect(route.providerName, 'OSRM');
+    });
+
+    test('un percorso OSRM non riceve mai 100, con o senza ostacoli',
+        () async {
+      final client = MockClient(
+        (request) async => http.Response(jsonEncode(osrmResponse), 200),
+      );
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        useValhalla: false,
+      );
+      for (final obstacles in [<Obstacle>[], [obstacle]]) {
+        final routes = await service.getRoutes(start, end, obstacles);
+        expect(routes, isNotEmpty);
+        for (final route in routes) {
+          expect(route.accessibilityScore, isNot(100));
+          expect(route.accessibilityScore, isNull);
+          expect(route.isRecommended, isFalse);
+        }
+      }
+    });
+
+    test('OpenRouteService: completi con i dati sul terreno, se no parziali',
+        () async {
+      for (final (response, level) in [
+        (withExtras(straight), RouteDataLevel.complete),
+        (straight, RouteDataLevel.partial),
+      ]) {
+        final client = MockClient(
+          (request) async => http.Response(jsonEncode(response), 200),
+        );
+        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final route = (await service.getRoutes(start, end, [])).single;
+        expect(route.dataLevel, level);
+        expect(route.accessibilityScore, 100);
+        expect(route.isRecommended, isTrue);
+        expect(route.label, 'Consigliato');
+      }
+    });
+
+    test('a piedi il livello dei dati non si classifica', () async {
+      final client = MockClient(
+        (request) async => http.Response(jsonEncode(osrmResponse), 200),
+      );
+      final service = RoutingService(client: client, orsApiKey: '');
+      final route = (await service.getRoutes(
+        start,
+        end,
+        [],
+        mode: TravelMode.walking,
+      )).single;
+      expect(route.dataLevel, isNull);
+      expect(route.accessibilityScore, 100);
+      expect(route.isRecommended, isTrue);
+      expect(route.label, 'Più veloce');
+    });
+
+    test('dataLevelFor dipende dal servizio e dai dati sul terreno', () {
+      RouteOption option(String provider, {bool terrain = false}) =>
+          RouteOption(
+              points: const [start, end],
+              distance: 470,
+              duration: 400,
+              steps: const [],
+              index: 0,
+            )
+            ..provider = provider
+            ..hasTerrainData = terrain;
+      expect(
+        RoutingService.dataLevelFor(option('openrouteservice', terrain: true)),
+        RouteDataLevel.complete,
+      );
+      expect(
+        RoutingService.dataLevelFor(option('openrouteservice')),
+        RouteDataLevel.partial,
+      );
+      expect(
+        RoutingService.dataLevelFor(option('valhalla')),
+        RouteDataLevel.partial,
+      );
+      expect(
+        RoutingService.dataLevelFor(option('osrm')),
+        RouteDataLevel.unverified,
+      );
+      expect(RouteDataLevel.unverified.label, 'non verificati');
+      expect(option('valhalla').providerName, 'Valhalla (FOSSGIS)');
+    });
+  });
+
   group('tappe intermedie', () {
     RouteStep step(String type, String street) => RouteStep(
           instruction: '$type||$street',

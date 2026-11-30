@@ -117,6 +117,28 @@ class RouteWarning {
   }
 }
 
+/// Quanto sappiamo dell'accessibilità di un percorso in sedia a rotelle,
+/// secondo il servizio che l'ha calcolato.
+enum RouteDataLevel {
+  /// OpenRouteService con pendenze, fondi e tipi di via.
+  complete,
+
+  /// Valhalla: vincoli per la sedia a rotelle, ma pochi avvisi sul terreno.
+  partial,
+
+  /// OSRM a piedi: nessun controllo per la sedia a rotelle.
+  unverified,
+}
+
+extension RouteDataLevelText on RouteDataLevel {
+  /// Per la riga «Calcolato con … · dati …».
+  String get label => switch (this) {
+    RouteDataLevel.complete => 'completi',
+    RouteDataLevel.partial => 'parziali',
+    RouteDataLevel.unverified => 'non verificati',
+  };
+}
+
 /// Un ostacolo segnalato che il percorso incontra.
 class ObstacleOnRoute {
   const ObstacleOnRoute(this.obstacle, this.along, this.offset);
@@ -172,6 +194,19 @@ class RouteOption {
   /// oppure `osrm`.
   String provider = '';
 
+  /// In sedia a rotelle: quanto sono affidabili i dati di accessibilità.
+  /// `null` se non classificato (a piedi, con i mezzi, solo in auto).
+  RouteDataLevel? dataLevel;
+
+  /// Nome del servizio da mostrare all'utente.
+  String get providerName => switch (provider) {
+    'openrouteservice' => 'OpenRouteService',
+    'valhalla' => 'Valhalla (FOSSGIS)',
+    'osrm' => 'OSRM',
+    'transitous' => 'Transitous',
+    _ => '',
+  };
+
   /// In auto: il posto per disabili dove si lascia la macchina. Il tratto
   /// in auto arriva fino al punto [driveEndIndex] di [points]; da lì si
   /// prosegue in sedia a rotelle.
@@ -226,6 +261,7 @@ class RouteOption {
       ..hasTerrainData = hasTerrainData
       ..ignoresPreferences = ignoresPreferences
       ..provider = provider
+      ..dataLevel = dataLevel
       ..parking = parking
       ..driveEndIndex = driveEndIndex
       ..walkDistance = walkDistance
@@ -256,7 +292,10 @@ class RouteOption {
 
   /// Punteggio di accessibilità (0-100) in base agli ostacoli segnalati e
   /// alle difficoltà gravi (gradini, salite ripide, lavori) sul tragitto.
-  int get accessibilityScore {
+  /// `null` se i dati non sono verificati ([RouteDataLevel.unverified]):
+  /// senza dati sul terreno l'assenza di avvisi non vuol dire nulla.
+  int? get accessibilityScore {
+    if (dataLevel == RouteDataLevel.unverified) return null;
     final int base;
     switch (obstacleCount) {
       case 0:

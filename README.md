@@ -62,7 +62,13 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   qui con gli ostacoli come zone da evitare). Se anche Valhalla non risponde
   usa il profilo pedonale di OSRM su `routing.openstreetmap.de` e prova una
   deviazione intorno al primo ostacolo. Ogni percorso riceve un punteggio di accessibilità
-  in base agli ostacoli lungo il tragitto. Con "A piedi" l'app cerca il
+  in base agli ostacoli lungo il tragitto (misurati dal tratto più vicino, non
+  dai soli vertici). La scheda dice quale servizio ha calcolato il percorso e
+  quanto sono completi i dati: completi con OpenRouteService, parziali con
+  Valhalla (che segnala solo le scale), non verificati con OSRM. Un percorso
+  OSRM non ha punteggio («Non verificato»), non è mai «Consigliato» e passa
+  dopo quelli verificati, con l'avviso «Percorso a piedi non controllato per
+  la sedia a rotelle: possibili gradini». Con "A piedi" l'app cerca il
   percorso più veloce (profilo `foot-walking` o pedonale di OSRM) e conta
   gli ostacoli senza deviare.
 - Modalità "In auto", per chi guida o viene accompagnato: l'app cerca su
@@ -139,8 +145,9 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   via e segnala gradini, salite e discese oltre il 7%, pendenze del 4–6% e
   fondi sconnessi (ghiaia, ciottoli, sterrato…), con i metri. In sedia a
   rotelle i percorsi con gradini, salite ripide o lavori scendono in classifica
-  e perdono punti di accessibilità. Con OSRM questi dati non ci sono e la
-  scheda lo dice.
+  e perdono punti di accessibilità. Valhalla segnala solo scale e scale
+  mobili (dalle sue manovre); con OSRM questi dati non ci sono e la scheda
+  mostra «Non verificato» al posto del punteggio.
 - Accessibilità del luogo nella sua scheda, come le voci "Accessible
   entrance / restroom / parking" di Google Maps: da OpenStreetMap (tramite
   Overpass) l'app legge se il luogo è accessibile in sedia a rotelle

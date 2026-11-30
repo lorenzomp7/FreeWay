@@ -50,13 +50,18 @@ double _pow10(int n) {
   return r;
 }
 
-/// Risposta `/route` di Valhalla con un tratto e tre manovre.
-Map<String, dynamic> valhallaTrip(List<LatLng> points, {double km = 0.47}) => {
+/// Risposta `/route` di Valhalla con un tratto e tre manovre (oppure le
+/// [maneuvers] date).
+Map<String, dynamic> valhallaTrip(
+  List<LatLng> points, {
+  double km = 0.47,
+  List<Map<String, dynamic>>? maneuvers,
+}) => {
   'legs': [
     {
       'shape': encodePolyline(points),
       'summary': {'length': km, 'time': 420.0},
-      'maneuvers': [
+      'maneuvers': maneuvers ?? [
         {
           'type': 1,
           'instruction': 'Cammina verso est su Via Branze.',
@@ -262,6 +267,106 @@ void main() {
       expect(routes.single.label, 'Consigliato');
     });
 
+    group('scale dalle manovre', () {
+      // 12 m di scale tra il secondo e il terzo punto.
+      const withStairs = [
+        start,
+        LatLng(45.54, 10.2215),
+        LatLng(45.54, 10.221654),
+        end,
+      ];
+      Map<String, dynamic> maneuver(int type, int begin, int end, double km) =>
+          {
+            'type': type,
+            'length': km,
+            'time': km * 1000,
+            'begin_shape_index': begin,
+            'end_shape_index': end,
+          };
+      final stairsManeuvers = [
+        maneuver(1, 0, 1, 0.115),
+        maneuver(RoutingService.valhallaStepsEnter, 1, 2, 0.012),
+        maneuver(8, 2, 3, 0.343),
+        maneuver(4, 3, 3, 0),
+      ];
+      RoutingService valhallaService(Map<String, dynamic> response) =>
+          RoutingService(
+            client: MockClient((request) async {
+              expect(request.url.host, 'valhalla1.openstreetmap.de');
+              return http.Response(jsonEncode(response), 200);
+            }),
+            orsApiKey: '',
+          );
+
+      test('una scalinata diventa l\'avviso «scale»', () async {
+        final parsed = RoutingService.parseValhallaRoutes({
+          'trip': valhallaTrip(withStairs, maneuvers: stairsManeuvers),
+        }).single;
+        final warning = parsed.warnings.single;
+        expect(warning.kind, RouteWarningKind.steps);
+        expect(warning.meters, closeTo(12, 0.5));
+        expect(warning.label, 'Gradini o scale per 15 m');
+        expect(parsed.hasTerrainData, isFalse);
+
+        final route = (await valhallaService({
+          'trip': valhallaTrip(withStairs, maneuvers: stairsManeuvers),
+        }).getRoutes(start, end, const [])).single;
+        expect(route.dataLevel, RouteDataLevel.partial);
+        expect(route.accessibilityScore, 85);
+        expect(route.warnings.single.kind, RouteWarningKind.steps);
+      });
+
+      test('una scala mobile senza indici usa la lunghezza', () {
+        final route = RoutingService.parseValhallaRoutes({
+          'trip': valhallaTrip(
+            withStairs,
+            maneuvers: [
+              maneuver(1, 0, 1, 0.115),
+              {
+                'type': RoutingService.valhallaEscalatorEnter,
+                'length': 0.02,
+                'time': 30.0,
+              },
+              maneuver(4, 3, 3, 0),
+            ],
+          ),
+        }).single;
+        expect(route.warnings.single.kind, RouteWarningKind.steps);
+        expect(route.warnings.single.meters, closeTo(20, 0.01));
+      });
+
+      test('senza scale nessun avviso: punteggio 100, dati parziali', () async {
+        final route = (await valhallaService({
+          'trip': valhallaTrip(const [start, LatLng(45.5405, 10.223), end]),
+        }).getRoutes(start, end, const [])).single;
+        expect(route.warnings, isEmpty);
+        expect(route.accessibilityScore, 100);
+        expect(route.dataLevel, RouteDataLevel.partial);
+        expect(route.label, 'Consigliato');
+      });
+
+      test('tra due alternative passa prima quella senza scale', () async {
+        final routes = await valhallaService({
+          'trip': valhallaTrip(withStairs, maneuvers: stairsManeuvers),
+          'alternates': [
+            {
+              'trip': valhallaTrip(const [
+                start,
+                LatLng(45.5405, 10.223),
+                end,
+              ], km: 0.6),
+            },
+          ],
+        }).getRoutes(start, end, const []);
+        expect(routes, hasLength(2));
+        expect(routes.first.warnings, isEmpty);
+        expect(routes.first.distance, closeTo(600, 0.01));
+        expect(routes.first.label, 'Consigliato');
+        expect(routes.last.warnings.single.kind, RouteWarningKind.steps);
+        expect(routes.last.isRecommended, isFalse);
+      });
+    });
+
     test('manovre di Valhalla in tipi OSRM', () {
       expect(RoutingService.valhallaManeuver(1), ('depart', ''));
       expect(RoutingService.valhallaManeuver(10), ('turn', 'right'));
@@ -359,6 +464,89 @@ void main() {
       expect(hit.obstacle.id, 'walk');
       expect(hit.along, greaterThanOrEqualTo(driveLength));
       expect(hit.along, closeTo(driveLength + 22, 2));
+    });
+
+    test('un parcheggio con il tratto a piedi verificato passa davanti',
+        () async {
+      // A è più vicino alla destinazione, ma il tratto a piedi arriva da
+      // OSRM; da B lo calcola OpenRouteService con i dati sul terreno.
+      const parkingA = DisabledParking(
+        id: 'node/A',
+        position: LatLng(45.5402, 10.2255),
+      );
+      const parkingB = DisabledParking(
+        id: 'node/B',
+        position: LatLng(45.5395, 10.2250),
+      );
+      final client = MockClient((request) async {
+        switch (request.url.host) {
+          case 'router.project-osrm.org':
+            final to = request.url.path.split(';').last.split(',');
+            final parkingPosition = LatLng(
+              double.parse(to[1]),
+              double.parse(to[0]),
+            );
+            return http.Response(
+              jsonEncode(osrm([start, parkingPosition], 900)),
+              200,
+            );
+          case 'api.openrouteservice.org':
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final from = (body['coordinates'] as List).first as List;
+            if ((from[0] as num).toDouble() == parkingA.position.longitude) {
+              return http.Response('{"error":"quota"}', 403);
+            }
+            return http.Response(
+              jsonEncode({
+                'type': 'FeatureCollection',
+                'features': [
+                  {
+                    'type': 'Feature',
+                    'geometry': {
+                      'type': 'LineString',
+                      'coordinates': [
+                        [parkingB.position.longitude, parkingB.position.latitude],
+                        [end.longitude, end.latitude],
+                      ],
+                    },
+                    'properties': {
+                      'summary': {'distance': 100.0, 'duration': 90.0},
+                      'segments': [],
+                      'extras': {},
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          case 'routing.openstreetmap.de':
+            return http.Response(
+              jsonEncode(osrm([parkingA.position, end], 45)),
+              200,
+            );
+        }
+        fail('Non doveva chiamare ${request.url.host}');
+      });
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        useValhalla: false,
+      );
+      final routes = await service.getCarRoutes(
+        start,
+        end,
+        const [],
+        parkings: const [parkingA, parkingB],
+      );
+      expect(routes, hasLength(2));
+      expect(routes.first.parking, parkingB);
+      expect(routes.first.dataLevel, RouteDataLevel.complete);
+      expect(routes.first.isRecommended, isTrue);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.last.parking, parkingA);
+      expect(routes.last.dataLevel, RouteDataLevel.unverified);
+      expect(routes.last.isRecommended, isFalse);
+      expect(routes.last.accessibilityScore, isNull);
     });
 
     test('senza parcheggi porta in auto fino alla destinazione', () async {
