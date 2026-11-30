@@ -82,7 +82,9 @@ build locale o su `FREEWAY_QA_URL`, a 1280×800 e 390×844:
    Loggia → Piazza della Vittoria, Brescia; cambiabili con
    `FREEWAY_SMOKE_START` e `FREEWAY_SMOKE_END`) e sceglie «Sedia a rotelle»;
 3. aspetta «Avvia navigazione» e controlla che il percorso abbia il punteggio
-   di accessibilità (nn%);
+   di accessibilità (nn%) oppure, se arriva da OSRM senza dati per la sedia a
+   rotelle, «Non verificato» (anche nell'etichetta accessibile «Accessibilità
+   non verificata»);
 4. solo su desktop: Ctrl + rotellina (lo stesso evento del pizzico sul
    touchpad), tasto «−» e rotazione con Ctrl + trascinamento, con la bussola
    che riporta il nord; lo zoom si legge dall'etichetta accessibile «Livello

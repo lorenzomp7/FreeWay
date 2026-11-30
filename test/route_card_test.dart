@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/theme/app_theme.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -75,6 +76,75 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('senza ostacoli un percorso OSRM non ha il badge verde', (
+    tester,
+  ) async {
+    Future<void> pumpCard(RouteOption r) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              height: 134,
+              child: RouteCard(route: r, isSelected: true, onTap: () {}),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await pumpCard(
+      route(provider: 'osrm', level: RouteDataLevel.unverified, obstacles: 0),
+    );
+    final neutral = tester.widget<Text>(find.text('Nessun ostacolo'));
+    expect(neutral.style?.color, AppColors.light.textSecondary);
+    expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
+    expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Con dati verificati resta la spunta verde.
+    await pumpCard(
+      route(
+        provider: 'openrouteservice',
+        level: RouteDataLevel.complete,
+        obstacles: 0,
+        terrain: true,
+      ),
+    );
+    final checked = tester.widget<Text>(find.text('Nessun ostacolo'));
+    expect(checked.style?.color, AppColors.light.success);
+    expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('chip «Consigliato» e orario d\'arrivo senza overflow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              height: 134,
+              child: RouteCard(
+                route: route(
+                  provider: 'openrouteservice',
+                  level: RouteDataLevel.complete,
+                  terrain: true,
+                ),
+                isSelected: true,
+                onTap: () {},
+                departure: DateTime(2026, 11, 30, 12, 30),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Consigliato'), findsOneWidget);
+    expect(find.text('Arrivo 12:36'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

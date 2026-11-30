@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/route_option.dart';
@@ -392,21 +394,33 @@ class RouteOptionsSheet extends StatelessWidget {
 }
 
 class _ObstacleBadge {
-  const _ObstacleBadge(this.color, this.label, this.background);
+  const _ObstacleBadge(this.color, this.label, this.background, this.icon);
 
   final Color color;
   final String label;
   final Color background;
+  final IconData icon;
 }
 
 _ObstacleBadge _obstacleBadge(BuildContext context, RouteOption route) {
   final colors = AppColors.of(context);
   final count = route.obstacleCount;
+  if (count == 0 && route.dataLevel == RouteDataLevel.unverified) {
+    // Percorso non controllato: nessuna segnalazione non vuol dire via
+    // libera, quindi niente verde né spunta.
+    return _ObstacleBadge(
+      colors.textSecondary,
+      'Nessun ostacolo',
+      colors.surfaceMuted,
+      Icons.info_outline_rounded,
+    );
+  }
   if (count == 0) {
     return _ObstacleBadge(
       colors.success,
       'Nessun ostacolo',
       colors.successSoft,
+      Icons.check_circle_outline_rounded,
     );
   }
   if (count <= 2) {
@@ -414,9 +428,15 @@ _ObstacleBadge _obstacleBadge(BuildContext context, RouteOption route) {
       colors.warning,
       '$count ostacol${count == 1 ? 'o' : 'i'}',
       colors.warningSoft,
+      Icons.warning_amber_rounded,
     );
   }
-  return _ObstacleBadge(colors.danger, '$count ostacoli', colors.dangerSoft);
+  return _ObstacleBadge(
+    colors.danger,
+    '$count ostacoli',
+    colors.dangerSoft,
+    Icons.warning_amber_rounded,
+  );
 }
 
 class RouteCard extends StatelessWidget {
@@ -434,6 +454,10 @@ class RouteCard extends StatelessWidget {
 
   /// Con l'ora di partenza la scheda dice anche a che ora si arriva.
   final DateTime? departure;
+
+  /// Spazio minimo per l'etichetta o il chip «Consigliato» (icona,
+  /// margini e qualche lettera) accanto all'orario d'arrivo.
+  static const double _minLabelWidth = 56;
 
   @override
   Widget build(BuildContext context) {
@@ -471,47 +495,62 @@ class RouteCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                if (route.isRecommended)
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: RecommendedChip(
-                        label: route.label.isNotEmpty
+            // L'orario d'arrivo tiene la sua larghezza finché lascia almeno
+            // [_minLabelWidth] all'etichetta; se no si accorcia con i puntini.
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  if (route.isRecommended)
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: RecommendedChip(
+                          label: route.label.isNotEmpty
+                              ? route.label
+                              : 'Consigliato',
+                          color: colors.success,
+                          background: colors.successSoft,
+                          icon: Icons.verified_rounded,
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: Text(
+                        route.label.isNotEmpty
                             ? route.label
-                            : 'Consigliato',
-                        color: colors.success,
-                        background: colors.successSoft,
-                        icon: Icons.verified_rounded,
+                            : 'Percorso ${route.index + 1}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium,
                       ),
                     ),
-                  )
-                else
-                  Expanded(
-                    child: Text(
-                      route.label.isNotEmpty
-                          ? route.label
-                          : 'Percorso ${route.index + 1}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelMedium,
+                  if (arrival != null) ...[
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.max(
+                          0.0,
+                          constraints.maxWidth - 6 - _minLabelWidth,
+                        ),
+                      ),
+                      child: Text(
+                        route.usesTransit ? arrival : 'Arrivo $arrival',
+                        semanticsLabel: route.usesTransit
+                            ? 'Parte alle ${formatClock(leaves!)}, arriva alle '
+                                  '${formatClock(arrives!)}'
+                            : 'Arrivo alle $arrival',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
                     ),
-                  ),
-                if (arrival != null) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    route.usesTransit ? arrival : 'Arrivo $arrival',
-                    semanticsLabel: route.usesTransit
-                        ? 'Parte alle ${formatClock(leaves!)}, arriva alle '
-                              '${formatClock(arrives!)}'
-                        : 'Arrivo alle $arrival',
-                    style: textTheme.labelMedium?.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -583,13 +622,7 @@ class RouteCard extends StatelessWidget {
             ),
             Row(
               children: [
-                Icon(
-                  route.obstacleCount == 0
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.warning_amber_rounded,
-                  color: badge.color,
-                  size: 14,
-                ),
+                Icon(badge.icon, color: badge.color, size: 14),
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(
