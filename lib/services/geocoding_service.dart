@@ -192,6 +192,39 @@ class GeocodingService {
     return null;
   }
 
+  /// Solo il nome della via in [position] («Via Musei»), per dire al lettore
+  /// di schermo dove è centrata la mappa; `null` se non c'è o in caso di
+  /// errore. Usa la stessa coda di [reverse]: al massimo una richiesta al
+  /// secondo a Nominatim.
+  Future<String?> streetName(LatLng position) async {
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
+        'format': 'json',
+        'lat': '${position.latitude}',
+        'lon': '${position.longitude}',
+        'zoom': '17',
+        'addressdetails': '1',
+        'accept-language': 'it',
+      });
+      final response = await _getReverse(uri);
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map<String, dynamic>) return null;
+      final address = data['address'];
+      if (address is! Map<String, dynamic>) return null;
+      final street =
+          address['road'] ??
+          address['pedestrian'] ??
+          address['footway'] ??
+          address['square'] ??
+          address['suburb'];
+      if (street is! String || street.trim().isEmpty) return null;
+      return street.trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
   void dispose() {
     cancelSearch();
     _client.close();

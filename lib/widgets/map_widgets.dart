@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/camera_motion.dart' show PanDirection;
+import '../services/map_announcements.dart' show markerSemanticsLabel;
 import '../services/map_tiles.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -562,6 +563,8 @@ class RouteEndpointMarker extends StatelessWidget {
     required this.color,
     required this.icon,
     required this.label,
+    this.selected = false,
+    this.saved = false,
   });
 
   final Color color;
@@ -570,10 +573,18 @@ class RouteEndpointMarker extends StatelessWidget {
   /// "Partenza" o "Arrivo", per i lettori di schermo.
   final String label;
 
+  /// Il luogo aperto nella sua scheda: il lettore di schermo dice
+  /// «selezionato».
+  final bool selected;
+
+  /// Il punto è tra i luoghi salvati: il lettore di schermo dice «salvato».
+  final bool saved;
+
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: label,
+      label: markerSemanticsLabel(label, selected: selected, saved: saved),
+      selected: selected ? true : null,
       excludeSemantics: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1013,7 +1024,8 @@ class ParkingMarker extends StatelessWidget {
       message: label,
       child: Semantics(
         button: onTap != null,
-        label: label,
+        selected: isSelected ? true : null,
+        label: markerSemanticsLabel(label, selected: isSelected),
         excludeSemantics: true,
         child: onTap == null
             ? marker

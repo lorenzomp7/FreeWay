@@ -83,7 +83,10 @@ class _MapAccessibilitySheetState extends State<MapAccessibilitySheet> {
             SwitchListTile(
               value: _screenReader,
               title: const Text('Uso un lettore di schermo'),
-              subtitle: const Text('Mostra le frecce per spostare la mappa.'),
+              subtitle: const Text(
+                'Annuncia il nome della via quando la mappa si ferma e mostra '
+                'le frecce.',
+              ),
               onChanged: (value) {
                 setState(() => _screenReader = value);
                 widget.onScreenReaderChanged(value);

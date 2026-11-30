@@ -31,6 +31,7 @@ import '../services/geo_utils.dart';
 import '../services/geocoding_service.dart';
 import '../services/location_service.dart';
 import '../services/map_a11y_prefs.dart';
+import '../services/map_announcements.dart';
 import '../services/map_tiles.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
@@ -71,6 +72,7 @@ import '../widgets/place_sheet.dart';
 import '../widgets/route_details_sheets.dart';
 import '../widgets/route_options_sheet.dart';
 import '../widgets/saved_places_widgets.dart';
+import '../widgets/screen_reader_announcer.dart';
 import '../widgets/search_panel.dart';
 import '../widgets/top_bar.dart';
 import '../widgets/trip_share_widgets.dart';
@@ -106,6 +108,22 @@ class _MapScreenState extends State<MapScreen>
   final MapA11yPrefs _mapA11yPrefs = MapA11yPrefs();
   bool _arrowsPref = false;
   bool _screenReaderPref = false;
+
+  /// Annunci al lettore di schermo quando la mappa si ferma.
+  late final MapAnnouncer _mapAnnouncer = MapAnnouncer(
+    announce: _announce,
+    readView: _readMapView,
+    lookupStreet: _geocodingService.streetName,
+    maxZoom: _maxZoom.toInt(),
+  );
+
+  /// Testo della regione live per TalkBack (Android non ha più l'annuncio
+  /// diretto).
+  String _liveMessage = '';
+
+  /// Dita (o pulsanti del mouse) premuti sulla mappa: finché ce n'è uno la
+  /// mappa non è «ferma».
+  final Set<int> _mapPointers = {};
 
   /// Focus della mappa: con un clic sulla mappa i tasti + e − la zoomano.
   final FocusNode _mapFocus = FocusNode(debugLabel: 'mappa');
@@ -424,8 +442,11 @@ class _MapScreenState extends State<MapScreen>
       if (!mounted) return;
       // Se l'utente tocca la mappa, l'animazione si ferma e comanda lui.
       if (_userGestures.contains(event.source)) _cameraAnimation?.stop();
+      final moved =
+          event.camera.center != _center || event.camera.zoom != _zoom;
       _center = event.camera.center;
       _zoom = event.camera.zoom;
+      if (moved) _mapAnnouncer.cameraMoved();
       _onMapRotated(event);
     });
   }
@@ -433,6 +454,7 @@ class _MapScreenState extends State<MapScreen>
   @override
   void dispose() {
     _cameraAnimation?.stop();
+    _mapAnnouncer.dispose();
     _mapFocus.dispose();
     if (_isNavigating) _keepScreenOn(false);
     _ttsService.stop();
@@ -648,6 +670,9 @@ class _MapScreenState extends State<MapScreen>
     final lon = double.parse(place['lon'].toString());
     final point = LatLng(lat, lon);
     FocusScope.of(context).unfocus();
+    _mapAnnouncer.announceNow(
+      endpointAnnouncement(isStart: isStart, name: _fieldText(place)),
+    );
     setState(() {
       _setPoint(isStart, point, _fieldText(place));
       if (_stage != SearchPhase.directions) {
@@ -1016,6 +1041,9 @@ class _MapScreenState extends State<MapScreen>
       _choosingOnMapFor = null;
       _setPoint(isStart, point, 'Punto sulla mappa');
     });
+    _mapAnnouncer.announceNow(
+      isStart ? 'Partenza scelta sulla mappa' : 'Arrivo scelto sulla mappa',
+    );
     if (_startPoint != null && _endPoint != null) {
       _calculateRoute();
     } else {
@@ -1027,6 +1055,9 @@ class _MapScreenState extends State<MapScreen>
     if ((isStart ? _startPoint : _endPoint) != point) return;
     setState(
       () => (isStart ? _startController : _endController).text = address,
+    );
+    _mapAnnouncer.announceNow(
+      endpointAnnouncement(isStart: isStart, name: address),
     );
   }
 
@@ -1144,6 +1175,16 @@ class _MapScreenState extends State<MapScreen>
         _isCalculating = false;
         _isSearchExpanded = routes.isEmpty;
       });
+      // Prima dell'inquadratura: la mappa che si ferma non lo copre.
+      if (!startNavigation) {
+        _mapAnnouncer.announceNow(
+          routesReadyAnnouncement(
+            count: routes.length,
+            firstDistance: routes.isEmpty ? 0 : routes.first.distance,
+            firstObstacles: routes.isEmpty ? 0 : routes.first.obstacleCount,
+          ),
+        );
+      }
       _fitRoute();
       if (routes.isEmpty && mode == TravelMode.transit) {
         _showSnack(
@@ -1612,6 +1653,8 @@ class _MapScreenState extends State<MapScreen>
         ..addAll(_obstacles.map((o) => o.id));
       _clearRouteAlert();
     });
+    // In navigazione parla la guida vocale: niente annunci della mappa.
+    _mapAnnouncer.cancel();
     _keepScreenOn(true);
     _gpsSignalLost = false;
     _restartGpsWatchdog();
@@ -3206,6 +3249,9 @@ class _MapScreenState extends State<MapScreen>
 
   /// Tocchi sullo schermo per il tocco con due dita (allontana).
   void _onPointerDown(PointerDownEvent event) {
+    // Con un dito (o il mouse) premuto la mappa non è ferma: niente annunci.
+    _mapPointers.add(event.pointer);
+    _mapAnnouncer.holding = true;
     if (!_mapFocus.hasFocus) _mapFocus.requestFocus();
     if (event.kind != PointerDeviceKind.touch) return;
     _twoFingerTap.down(event.pointer, event.localPosition, event.timeStamp);
@@ -3217,6 +3263,8 @@ class _MapScreenState extends State<MapScreen>
   }
 
   void _onPointerUp(PointerUpEvent event) {
+    _mapPointers.remove(event.pointer);
+    _mapAnnouncer.holding = _mapPointers.isNotEmpty;
     if (event.kind != PointerDeviceKind.touch) return;
     final focus = _twoFingerTap.up(event.pointer, event.timeStamp);
     if (focus == null) return;
@@ -3244,13 +3292,21 @@ class _MapScreenState extends State<MapScreen>
   static const double _minZoom = 3;
   static const double _maxZoom = 19;
 
+  void _onPointerCancel(PointerCancelEvent event) {
+    _mapPointers.remove(event.pointer);
+    _mapAnnouncer.holding = _mapPointers.isNotEmpty;
+    _twoFingerTap.cancel(event.pointer);
+  }
+
   void _zoomIn() {
     _zoom = (_zoom + 1).clamp(_minZoom, _maxZoom).toDouble();
+    _mapAnnouncer.buttonMoved();
     _animateCamera(_center, _zoom);
   }
 
   void _zoomOut() {
     _zoom = (_zoom - 1).clamp(_minZoom, _maxZoom).toDouble();
+    _mapAnnouncer.buttonMoved();
     _animateCamera(_center, _zoom);
   }
 
@@ -3272,8 +3328,67 @@ class _MapScreenState extends State<MapScreen>
       size.width,
       size.height,
     );
-    if (haversineDistance(camera.center, to) < 1) return;
+    if (haversineDistance(camera.center, to) < 1) {
+      _mapAnnouncer.announceNow(panBlockedAnnouncement(direction));
+      return;
+    }
+    _mapAnnouncer.panned(direction, camera.center);
     _animateCamera(to, camera.zoom);
+  }
+
+  /// Quello che si vede ora: centro, zoom, ostacoli e luoghi accessibili
+  /// lungo il percorso dentro lo schermo; `null` se la mappa non è pronta.
+  MapViewSnapshot? _readMapView() {
+    if (!mounted) return null;
+    MapCamera camera;
+    try {
+      camera = _mapController.camera;
+    } catch (_) {
+      return null;
+    }
+    final bounds = camera.visibleBounds;
+    final south = bounds.southWest.latitude;
+    final west = bounds.southWest.longitude;
+    final north = bounds.northEast.latitude;
+    final east = bounds.northEast.longitude;
+    bool inView(LatLng p) =>
+        p.latitude >= south &&
+        p.latitude <= north &&
+        p.longitude >= west &&
+        p.longitude <= east;
+    var places = 0;
+    for (final list in _along.values) {
+      places += list.where((place) => inView(place.position)).length;
+    }
+    return MapViewSnapshot(
+      center: camera.center,
+      zoom: camera.zoom,
+      obstacles: _filteredObstacles.where((o) => inView(o.position)).length,
+      accessiblePlaces: places,
+    );
+  }
+
+  /// Fa leggere [message] al lettore di schermo: annuncio diretto sul web e
+  /// su iOS, regione live su Android.
+  void _announce(String message) {
+    if (!mounted) return;
+    final live = announceToScreenReader(
+      context,
+      message,
+      previousLive: _liveMessage,
+    );
+    if (live != null) setState(() => _liveMessage = live);
+  }
+
+  /// Il punto coincide (entro 15 m) con un luogo salvato.
+  bool _isSavedPoint(LatLng point) {
+    for (final saved in _saved) {
+      final lat = double.tryParse('${saved.place['lat']}');
+      final lon = double.tryParse('${saved.place['lon']}');
+      if (lat == null || lon == null) continue;
+      if (haversineDistance(LatLng(lat, lon), point) <= 15) return true;
+    }
+    return false;
   }
 
   /// «Accessibilità della mappa» dal menu in alto.
@@ -3309,6 +3424,9 @@ class _MapScreenState extends State<MapScreen>
       arrowsPref: _arrowsPref,
       navigating: _isNavigating,
     );
+    _mapAnnouncer
+      ..enabled = a11y.announceMapChanges
+      ..streetNames = a11y.lookUpStreetNames;
     final hasRoutes = _routes.isNotEmpty;
     final choosing = _choosingOnMapFor;
     final showPlaceSheet =
@@ -3752,6 +3870,17 @@ class _MapScreenState extends State<MapScreen>
       );
     }
 
+    // Annunci per TalkBack (vuota sul web e su iOS, che li ricevono subito).
+    children.add(
+      Positioned(
+        left: 0,
+        top: 0,
+        width: 1,
+        height: 1,
+        child: ScreenReaderLiveRegion(message: _liveMessage),
+      ),
+    );
+
     return Scaffold(
       backgroundColor: colors.background,
       resizeToAvoidBottomInset: false,
@@ -3981,10 +4110,11 @@ class _MapScreenState extends State<MapScreen>
               width: 44,
               height: 48,
               alignment: Alignment.bottomCenter,
-              child: const RouteEndpointMarker(
+              child: RouteEndpointMarker(
                 color: AppPalette.startGreen,
                 icon: Icons.trip_origin_rounded,
                 label: 'Partenza',
+                saved: _isSavedPoint(_startPoint!),
               ),
             ),
           if (_endPoint != null && _choosingOnMapFor != false)
@@ -3994,15 +4124,18 @@ class _MapScreenState extends State<MapScreen>
               height: 48,
               alignment: Alignment.bottomCenter,
               child: _stage == SearchPhase.directions
-                  ? const RouteEndpointMarker(
+                  ? RouteEndpointMarker(
                       color: AppPalette.primary,
                       icon: Icons.flag_rounded,
                       label: 'Arrivo',
+                      saved: _isSavedPoint(_endPoint!),
                     )
-                  : const RouteEndpointMarker(
+                  : RouteEndpointMarker(
                       color: AppPalette.primary,
                       icon: Icons.place_rounded,
                       label: 'Luogo cercato',
+                      selected: _stage == SearchPhase.place,
+                      saved: _isSavedPoint(_endPoint!),
                     ),
             ),
           if (_stage != SearchPhase.search && _choosingOnMapFor == null)
@@ -4109,7 +4242,7 @@ class _MapScreenState extends State<MapScreen>
       onPointerDown: _onPointerDown,
       onPointerMove: _onPointerMove,
       onPointerUp: _onPointerUp,
-      onPointerCancel: (event) => _twoFingerTap.cancel(event.pointer),
+      onPointerCancel: _onPointerCancel,
       child: Shortcuts(
         shortcuts: _zoomKeys,
         child: Actions(
