@@ -1380,8 +1380,10 @@ class _MapScreenState extends State<MapScreen>
     unawaited(chosen.save());
     if (_routes.isEmpty) return;
     if (!chosen.sameRestrictions(before) &&
-        _travelMode == TravelMode.wheelchair) {
-      // Pendenza, cordoli o fondo diversi: serve un nuovo percorso.
+        (_travelMode == TravelMode.wheelchair ||
+            _travelMode == TravelMode.car)) {
+      // Pendenza, cordoli, fondo o ostacoli da evitare diversi: serve un
+      // nuovo percorso (in auto per il tratto in sedia a rotelle).
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
       // Cambia solo la velocità: si correggono i tempi.
@@ -1411,7 +1413,9 @@ class _MapScreenState extends State<MapScreen>
           ? null
           : 'Velocità ${prefs.pace.label.toLowerCase()}';
     }
-    if (prefs.hasDefaultRestrictions && prefs.pace == TravelPace.normal) {
+    if (prefs.hasDefaultRestrictions &&
+        prefs.hasDefaultBlocking &&
+        prefs.pace == TravelPace.normal) {
       return null;
     }
     return 'Opzioni: ${prefs.summary}';

@@ -74,6 +74,10 @@ class RoutePreferences {
       maxKerb == MaxKerb.six &&
       !avoidRoughSurfaces;
 
+  /// L'elenco «Ostacoli che non posso superare» è quello predefinito.
+  bool get hasDefaultBlocking =>
+      setEquals(blockingTypes, kDefaultBlockingTypes);
+
   /// Cambiano il percorso (non solo i tempi).
   bool sameRestrictions(RoutePreferences other) =>
       maxIncline == other.maxIncline &&
@@ -111,10 +115,22 @@ class RoutePreferences {
     if (maxIncline != MaxIncline.six) 'pendenza max ${maxIncline.label}',
     if (maxKerb != MaxKerb.six) 'cordoli max ${maxKerb.label}',
     if (avoidRoughSurfaces) 'niente ciottoli',
+    if (!hasDefaultBlocking)
+      blockingTypes.length == 1
+          ? 'evita 1 tipo di ostacolo'
+          : 'evita ${blockingTypes.length} tipi di ostacolo',
     if (pace != TravelPace.normal) 'velocità ${pace.label.toLowerCase()}',
   ].join(' · ');
 
+  /// Pendenza, cordoli, fondo e velocità: sempre quattro valori, come nelle
+  /// versioni precedenti.
   static const String _key = 'freeway.route_preferences';
+
+  /// «Ostacoli che non posso superare», salvati come differenza dall'elenco
+  /// predefinito: tipi aggiunti e tipi tolti.
+  static const String _avoidAddedKey = 'freeway.route_preferences.avoid_added';
+  static const String _avoidRemovedKey =
+      'freeway.route_preferences.avoid_removed';
 
   static Future<RoutePreferences> load({
     Future<SharedPreferences> Function()? preferences,
@@ -122,15 +138,24 @@ class RoutePreferences {
     try {
       final prefs = await (preferences ?? SharedPreferences.getInstance)();
       final raw = prefs.getStringList(_key);
-      if (raw == null || raw.length != 4) return defaults;
       T pick<T extends Enum>(List<T> values, String name, T fallback) =>
           values.firstWhere((v) => v.name == name, orElse: () => fallback);
-      return RoutePreferences(
-        maxIncline: pick(MaxIncline.values, raw[0], MaxIncline.six),
-        maxKerb: pick(MaxKerb.values, raw[1], MaxKerb.six),
-        avoidRoughSurfaces: raw[2] == 'true',
-        pace: pick(TravelPace.values, raw[3], TravelPace.normal),
-      );
+      final base = raw == null || raw.length != 4
+          ? defaults
+          : RoutePreferences(
+              maxIncline: pick(MaxIncline.values, raw[0], MaxIncline.six),
+              maxKerb: pick(MaxKerb.values, raw[1], MaxKerb.six),
+              avoidRoughSurfaces: raw[2] == 'true',
+              pace: pick(TravelPace.values, raw[3], TravelPace.normal),
+            );
+      final added = prefs.getStringList(_avoidAddedKey) ?? const <String>[];
+      final removed =
+          prefs.getStringList(_avoidRemovedKey) ?? const <String>[];
+      // Solo i tipi che l'app conosce ancora.
+      final types = {...kDefaultBlockingTypes, ...added}
+        ..removeAll(removed)
+        ..retainAll(kObstacleImpact.keys);
+      return base.copyWith(blockingTypes: types);
     } catch (_) {
       return defaults;
     }
@@ -144,6 +169,14 @@ class RoutePreferences {
         maxKerb.name,
         '$avoidRoughSurfaces',
         pace.name,
+      ]);
+      await prefs.setStringList(_avoidAddedKey, [
+        for (final type in blockingTypes)
+          if (!kDefaultBlockingTypes.contains(type)) type,
+      ]);
+      await prefs.setStringList(_avoidRemovedKey, [
+        for (final type in kDefaultBlockingTypes)
+          if (!blockingTypes.contains(type)) type,
       ]);
     } catch (_) {
       // Le scelte valgono comunque fino alla chiusura.
