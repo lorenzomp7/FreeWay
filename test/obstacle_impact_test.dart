@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
+import 'package:freeway/services/obstacle_service.dart';
 import 'package:latlong2/latlong.dart';
 
 const step = 'Gradino che rende impossibile il passaggio';
@@ -114,5 +117,59 @@ void main() {
       obstacle(potholes, no: ['a', 'b'], hard: ['c']).isVotedImpassable,
       isTrue,
     );
+  });
+
+  group('dati salvati su Firestore', () {
+    const position = LatLng(45.54, 10.22);
+
+    test('impact si salva solo con blocca o rallenta', () {
+      Map<String, Object?> data(ObstacleImpact? impact) =>
+          ObstacleService.reportData(
+            position,
+            potholes,
+            'alice',
+            impact: impact,
+            timestamp: 0,
+          );
+      expect(data(ObstacleImpact.blocks)['impact'], 'blocca');
+      expect(data(ObstacleImpact.slows)['impact'], 'rallenta');
+      expect(data(ObstacleImpact.informs).containsKey('impact'), isFalse);
+      expect(data(null).containsKey('impact'), isFalse);
+      expect(data(null)['category'], 'Dislivello e pavimentazione');
+      expect(
+        ObstacleService.reportData(
+          position,
+          potholes,
+          'alice',
+          withCategory: false,
+          timestamp: 0,
+        ).keys,
+        unorderedEquals(['lat', 'lng', 'type', 'timestamp', 'userId']),
+      );
+    });
+
+    test('le regole accettano tutti i campi che l\'app scrive', () {
+      final rules = File('firestore.rules').readAsStringSync();
+      final function = rules.substring(
+        rules.indexOf('function validReport('),
+      );
+      final match = RegExp(
+        r'data\.keys\(\)\.hasOnly\(\[([^\]]*)\]\)',
+      ).firstMatch(function);
+      expect(match, isNotNull);
+      final allowed = RegExp(
+        r"'([^']+)'",
+      ).allMatches(match!.group(1)!).map((m) => m.group(1)).toSet();
+      final written = ObstacleService.reportData(
+        position,
+        step,
+        'alice',
+        impact: ObstacleImpact.blocks,
+        withPhoto: true,
+        timestamp: 0,
+      ).keys.toSet();
+      expect(allowed.containsAll(written), isTrue, reason: '$written');
+      expect(allowed, contains('impact'));
+    });
   });
 }

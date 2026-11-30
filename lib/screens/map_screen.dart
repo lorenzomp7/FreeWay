@@ -2257,6 +2257,7 @@ class _MapScreenState extends State<MapScreen>
         type,
         userId,
         photo: draft.photo,
+        impact: draft.impact,
       );
       _lastReportAt = DateTime.now();
     } on FirebaseException catch (error) {
