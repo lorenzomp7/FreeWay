@@ -187,7 +187,9 @@ class TransitService {
     final legs = <TransitLeg>[];
     final steps = <RouteStep>[];
     final points = <LatLng>[];
-    final walkPoints = <LatLng>[];
+    // I tratti a piedi restano separati: unirli creerebbe un tratto finto
+    // tra la fine di uno e l'inizio del successivo.
+    final walkLegs = <List<LatLng>>[];
     var distance = 0.0;
     var stairsMeters = 0.0;
 
@@ -197,7 +199,7 @@ class TransitService {
       legs.add(leg);
       points.addAll(leg.points);
       if (leg.isWalk) {
-        walkPoints.addAll(leg.points);
+        walkLegs.add(leg.points);
         distance += leg.distance > 0 ? leg.distance : _length(leg.points);
         stairsMeters += _walkSteps(raw, leg, steps, first: steps.isEmpty);
       } else {
@@ -253,10 +255,11 @@ class TransitService {
       ..departureTime = start
       ..arrivalTime = end
       // MOTIS non conosce le segnalazioni: le contiamo sui tratti a piedi.
-      ..obstacleCount = RoutingService.countObstaclesAlong(
-        walkPoints,
-        obstacles,
-      )
+      ..obstacleCount = {
+        for (final walkLeg in walkLegs)
+          for (final hit in RoutingService.obstaclesAlong(walkLeg, obstacles))
+            hit.obstacle.id,
+      }.length
       ..warnings = [
         if (stairsMeters > 0)
           RouteWarning(RouteWarningKind.steps, stairsMeters),

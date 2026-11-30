@@ -54,17 +54,22 @@ int nearestPointIndex(List<LatLng> points, LatLng position) {
   return index;
 }
 
-/// `true` se il tracciato [points] passa entro [radius] metri da [obstacle].
+/// `true` se il tracciato [points] passa entro [radius] metri da [obstacle],
+/// misurando dal tratto più vicino e non dai soli vertici.
 bool routePassesNear(
   List<LatLng> points,
   Obstacle obstacle, {
   double radius = kOnRouteRadius,
 }) {
-  return points.any((p) => haversineDistance(p, obstacle.position) <= radius);
+  return distanceToPolyline(points, obstacle.position, maxDistance: radius) <=
+      radius;
 }
 
 /// Ostacoli di [obstacles] sul tratto di percorso ancora da fare, cioè dal
-/// punto più vicino a [position] all'arrivo.
+/// punto del tracciato più vicino a [position] all'arrivo.
+///
+/// Un ostacolo fino a [radius] metri alle spalle risulta ancora davanti: il
+/// tratto rimasto parte dal punto proiettato.
 List<Obstacle> obstaclesAhead(
   List<LatLng> points,
   LatLng position,
@@ -72,9 +77,16 @@ List<Obstacle> obstaclesAhead(
   double radius = kOnRouteRadius,
 }) {
   if (points.isEmpty) return const [];
-  final remaining = points.sublist(nearestPointIndex(points, position));
+  final hit = PolylineMeasure(points).nearest(position);
+  if (hit == null) return const [];
+  final remaining = points.length == 1
+      ? [points.first]
+      : [hit.snapped, ...points.sublist(hit.segment + 1)];
+  final measure = PolylineMeasure(remaining);
   return obstacles
-      .where((o) => routePassesNear(remaining, o, radius: radius))
+      .where(
+        (o) => measure.nearest(o.position, maxDistance: radius) != null,
+      )
       .toList();
 }
 

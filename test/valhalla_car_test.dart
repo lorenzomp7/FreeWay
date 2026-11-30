@@ -6,6 +6,7 @@ import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/disabled_parking_service.dart';
+import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/instruction_translator.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
@@ -322,6 +323,42 @@ void main() {
       expect(types.last, 'arrive');
       expect(types.where((t) => t == 'arrive'), hasLength(1));
       expect(hosts.first, 'router.project-osrm.org');
+    });
+
+    test('gli ostacoli a piedi si misurano dalla partenza in auto', () async {
+      // A metà del tratto tra il parcheggio e la destinazione.
+      final obstacle = Obstacle(
+        id: 'walk',
+        position: const LatLng(45.5401, 10.22575),
+        type: 'Gradino',
+      );
+      final client = MockClient((request) async {
+        if (request.url.host == 'router.project-osrm.org') {
+          return http.Response(
+            jsonEncode(osrm(const [start, parkingPoint], 900)),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip(const [parkingPoint, end], km: 0.05),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      final route = (await service.getCarRoutes(
+        start,
+        end,
+        [obstacle],
+        parkings: const [parking],
+      )).single;
+      final driveLength = haversineDistance(start, parkingPoint);
+      expect(route.obstacleCount, 1);
+      final hit = route.obstaclesOnRoute.single;
+      expect(hit.obstacle.id, 'walk');
+      expect(hit.along, greaterThanOrEqualTo(driveLength));
+      expect(hit.along, closeTo(driveLength + 22, 2));
     });
 
     test('senza parcheggi porta in auto fino alla destinazione', () async {

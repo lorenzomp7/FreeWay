@@ -154,7 +154,10 @@ class RoutingService {
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
 
     for (final route in candidates) {
-      route.obstacleCount = _countObstacles(route.points, obstacles);
+      final hits = obstaclesAlong(route.points, obstacles);
+      route
+        ..obstaclesOnRoute = hits
+        ..obstacleCount = hits.length;
       // "La destinazione è sulla sinistra/destra", come in Google Maps.
       applyArrivalSide(route, end);
     }
@@ -818,6 +821,11 @@ class RoutingService {
     }
     steps.addAll(walk.steps);
     final points = [...drive.points, ...walk.points];
+    // Gli ostacoli del tratto a piedi, misurati dalla partenza in auto.
+    final driveLength = PolylineMeasure(drive.points).length +
+        (drive.points.isEmpty || walk.points.isEmpty
+            ? 0.0
+            : haversineDistance(drive.points.last, walk.points.first));
     return RouteOption(
       points: points,
       distance: drive.distance + walk.distance,
@@ -830,6 +838,10 @@ class RoutingService {
       ..walkDistance = walk.distance
       ..walkDuration = walk.duration
       ..obstacleCount = walk.obstacleCount
+      ..obstaclesOnRoute = [
+        for (final hit in walk.obstaclesOnRoute)
+          ObstacleOnRoute(hit.obstacle, hit.along + driveLength, hit.offset),
+      ]
       ..warnings = walk.warnings
       ..hasTerrainData = walk.hasTerrainData
       ..provider = walk.provider;
@@ -901,9 +913,7 @@ class RoutingService {
               await _fetchRoutes([start, waypoint, end], userStops: false);
           if (routes.isNotEmpty) {
             final candidate = routes.first;
-            final clearance = candidate.points
-                .map((p) => haversineDistance(p, target))
-                .reduce(math.min);
+            final clearance = distanceToPolyline(candidate.points, target);
             if (clearance > 35) {
               final count = _countObstacles(candidate.points, obstacles);
               if (count < originalCount) {
@@ -1054,32 +1064,39 @@ class RoutingService {
     return joined;
   }
 
-  Obstacle? _firstObstacleOnRoute(List<LatLng> points, List<Obstacle> obstacles) {
-    for (final obstacle in obstacles) {
-      for (var i = 0; i < points.length; i += 3) {
-        if (haversineDistance(points[i], obstacle.position) <= obstacleRadius) {
-          return obstacle;
-        }
-      }
-    }
-    return null;
-  }
+  /// Il primo ostacolo lungo il percorso (il più vicino alla partenza).
+  Obstacle? _firstObstacleOnRoute(
+    List<LatLng> points,
+    List<Obstacle> obstacles,
+  ) => obstaclesAlong(points, obstacles).firstOrNull?.obstacle;
 
   int _countObstacles(List<LatLng> points, List<Obstacle> obstacles) =>
       countObstaclesAlong(points, obstacles);
 
   /// Ostacoli entro [obstacleRadius] metri dal tracciato [points].
   static int countObstaclesAlong(
-      List<LatLng> points, List<Obstacle> obstacles) {
-    var count = 0;
+    List<LatLng> points,
+    List<Obstacle> obstacles,
+  ) => obstaclesAlong(points, obstacles).length;
+
+  /// Ostacoli entro [radius] metri dal tracciato [points], misurati dal
+  /// tratto più vicino (non dai soli vertici, che sui rettilinei possono
+  /// distare 100-200 m), in ordine di distanza dalla partenza.
+  static List<ObstacleOnRoute> obstaclesAlong(
+    List<LatLng> points,
+    List<Obstacle> obstacles, {
+    double radius = obstacleRadius,
+  }) {
+    if (points.isEmpty || obstacles.isEmpty) return const [];
+    final measure = PolylineMeasure(points);
+    final hits = <ObstacleOnRoute>[];
     for (final obstacle in obstacles) {
-      for (var i = 0; i < points.length; i += 3) {
-        if (haversineDistance(points[i], obstacle.position) <= obstacleRadius) {
-          count++;
-          break;
-        }
+      final hit = measure.nearest(obstacle.position, maxDistance: radius);
+      if (hit != null) {
+        hits.add(ObstacleOnRoute(obstacle, hit.along, hit.offset));
       }
     }
-    return count;
+    hits.sort((a, b) => a.along.compareTo(b.along));
+    return hits;
   }
 }

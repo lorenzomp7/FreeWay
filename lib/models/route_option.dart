@@ -1,6 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
 import 'disabled_parking.dart';
+import 'obstacle.dart';
 import 'transit.dart';
 
 /// Singola manovra restituita da OSRM.
@@ -116,6 +117,20 @@ class RouteWarning {
   }
 }
 
+/// Un ostacolo segnalato che il percorso incontra.
+class ObstacleOnRoute {
+  const ObstacleOnRoute(this.obstacle, this.along, this.offset);
+
+  final Obstacle obstacle;
+
+  /// Metri lungo il percorso dalla partenza al punto più vicino
+  /// all'ostacolo.
+  final double along;
+
+  /// Metri tra l'ostacolo e il tracciato.
+  final double offset;
+}
+
 /// Percorso pedonale proposto all'utente.
 class RouteOption {
   RouteOption({
@@ -137,6 +152,12 @@ class RouteOption {
   final int index;
 
   int obstacleCount = 0;
+
+  /// Gli ostacoli segnalati sul percorso, in ordine di distanza dalla
+  /// partenza. Serviranno per gli avvisi sulla mappa e per spiegare una
+  /// deviazione.
+  List<ObstacleOnRoute> obstaclesOnRoute = const [];
+
   bool isRecommended = false;
   String label = '';
 
@@ -198,6 +219,7 @@ class RouteOption {
         index: index,
       )
       ..obstacleCount = obstacleCount
+      ..obstaclesOnRoute = obstaclesOnRoute
       ..isRecommended = isRecommended
       ..label = label
       ..warnings = warnings

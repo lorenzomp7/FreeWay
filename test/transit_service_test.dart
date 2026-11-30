@@ -265,6 +265,23 @@ void main() {
     expect(route.obstacleCount, 1);
   });
 
+  test('non unisce i tratti a piedi con una linea finta', () {
+    // Sulla retta tra la fine del primo tratto a piedi (Fermata A) e
+    // l'inizio del secondo (Fermata B), lontano da entrambi.
+    final between = Obstacle(
+      id: 'between',
+      position: const LatLng(45.55, 10.2355),
+      type: 'Gradino',
+    );
+    final route = TransitService.parse(
+      {
+        'itineraries': [itinerary()],
+      },
+      obstacles: [between],
+    ).single;
+    expect(route.obstacleCount, 0);
+  });
+
   test('modalità di MOTIS', () {
     expect(TransitVehicle.fromMode('SUBWAY'), TransitVehicle.metro);
     expect(TransitVehicle.fromMode('REGIONAL_RAIL'), TransitVehicle.train);

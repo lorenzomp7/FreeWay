@@ -119,7 +119,74 @@ void main() {
     expect(near.map((o) => o.id), ['o1']);
   });
 
+  group('countObstaclesAlong', () {
+    // Tratto dritto di circa 300 m con due soli vertici, come i rettilinei
+    // di OpenRouteService e Valhalla.
+    const a = LatLng(45.54, 10.22);
+    const b = LatLng(45.54, 10.22385);
+    const midLng = (10.22 + 10.22385) / 2;
+    final dense = [
+      for (var i = 0; i <= 30; i++) LatLng(45.54, 10.22 + i * 0.00385 / 30),
+    ];
+    Obstacle at(String id, double lat, double lng) =>
+        Obstacle(id: id, position: LatLng(lat, lng), type: 'Gradino');
+
+    test('conta un ostacolo a metà del tratto, a 5 m dalla linea', () {
+      final near = at('near', 45.540045, midLng);
+      expect(RoutingService.countObstaclesAlong(const [a, b], [near]), 1);
+      expect(RoutingService.countObstaclesAlong(dense, [near]), 1);
+    });
+
+    test('non conta un ostacolo a 40 m dalla linea', () {
+      final far = at('far', 45.540362, midLng);
+      expect(RoutingService.countObstaclesAlong(const [a, b], [far]), 0);
+      expect(RoutingService.countObstaclesAlong(dense, [far]), 0);
+    });
+
+    test('obstaclesAlong li mette in ordine lungo il percorso', () {
+      // A circa 250 m e 50 m dalla partenza, passati al contrario.
+      final later = at('later', 45.540045, 10.22321);
+      final sooner = at('sooner', 45.540045, 10.220642);
+      final hits = RoutingService.obstaclesAlong(const [a, b], [
+        later,
+        sooner,
+      ]);
+      expect(hits.map((h) => h.obstacle.id), ['sooner', 'later']);
+      expect(hits.first.along, closeTo(50, 2));
+      expect(hits.last.along, closeTo(250, 2));
+      expect(hits.first.offset, closeTo(5, 0.5));
+    });
+  });
+
   group('getRoutes', () {
+    test(
+      'un ostacolo tra due vertici lontani conta nel punteggio',
+      () async {
+        // Due soli punti a circa 470 m: l'ostacolo è a metà, a 5 m.
+        final twoPoints = orsResponse([
+          [10.2200, 45.5400],
+          [10.2260, 45.5400],
+        ], 470);
+        final client = MockClient(
+          (request) async => http.Response(jsonEncode(twoPoints), 200),
+        );
+        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final between = Obstacle(
+          id: 'between',
+          position: const LatLng(45.540045, 10.2230),
+          type: 'Gradino',
+        );
+
+        final routes = await service.getRoutes(start, end, [between]);
+
+        final route = routes.single;
+        expect(route.obstacleCount, 1);
+        expect(route.accessibilityScore, 85);
+        expect(route.obstaclesOnRoute.single.obstacle.id, 'between');
+        expect(route.obstaclesOnRoute.single.along, closeTo(235, 3));
+      },
+    );
+
     test(
       'con la chiave usa il profilo sedia a rotelle ed evita gli ostacoli',
       () async {

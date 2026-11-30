@@ -68,6 +68,25 @@ void main() {
       expect(routePassesNear(route, offRoute), isFalse);
       expect(nearestPointIndex(route, position), 15);
     });
+
+    test('trova un ostacolo a metà di un tratto con due soli vertici', () {
+      // Circa 300 m verso est senza punti intermedi; l'ostacolo è a metà,
+      // a 5 m dalla linea e a 150 m da entrambi i vertici.
+      const straight = [LatLng(45.54, 10.22), LatLng(45.54, 10.22385)];
+      final middle = Obstacle(
+        id: 'middle',
+        position: const LatLng(45.540045, 10.221925),
+        type: 'Gradino',
+      );
+      expect(routePassesNear(straight, middle), isTrue);
+      expect(
+        obstaclesAhead(straight, straight.first, [middle]).map((o) => o.id),
+        ['middle'],
+      );
+      // A circa 200 m dalla partenza l'ostacolo è già alle spalle.
+      const later = LatLng(45.54, 10.222568);
+      expect(obstaclesAhead(straight, later, [middle]), isEmpty);
+    });
   });
 
   group('riquadri della navigazione', () {
