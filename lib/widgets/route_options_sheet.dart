@@ -402,9 +402,12 @@ class _ObstacleBadge {
   final IconData icon;
 }
 
+/// Il testo conta tutti gli ostacoli sul percorso; il colore dipende solo da
+/// quelli che non si superano ([RouteOption.blockingCount]).
 _ObstacleBadge _obstacleBadge(BuildContext context, RouteOption route) {
   final colors = AppColors.of(context);
   final count = route.obstacleCount;
+  final blocking = route.blockingCount;
   if (count == 0 && route.dataLevel == RouteDataLevel.unverified) {
     // Percorso non controllato: nessuna segnalazione non vuol dire via
     // libera, quindi niente verde né spunta.
@@ -423,17 +426,26 @@ _ObstacleBadge _obstacleBadge(BuildContext context, RouteOption route) {
       Icons.check_circle_outline_rounded,
     );
   }
-  if (count <= 2) {
+  if (blocking == 0) {
+    return _ObstacleBadge(
+      colors.info,
+      count == 1 ? '1 ostacolo superabile' : '$count ostacoli superabili',
+      colors.infoSoft,
+      Icons.info_outline_rounded,
+    );
+  }
+  final label = '$count ostacol${count == 1 ? 'o' : 'i'}';
+  if (blocking <= 2) {
     return _ObstacleBadge(
       colors.warning,
-      '$count ostacol${count == 1 ? 'o' : 'i'}',
+      label,
       colors.warningSoft,
       Icons.warning_amber_rounded,
     );
   }
   return _ObstacleBadge(
     colors.danger,
-    '$count ostacoli',
+    label,
     colors.dangerSoft,
     Icons.warning_amber_rounded,
   );

@@ -65,7 +65,9 @@ void main() {
       duration: 3900,
       steps: const [],
       index: 0,
-    )..obstacleCount = 1;
+    )
+      ..obstacleCount = 1
+      ..blockingCount = 1;
     expect(route.distanceText, '1.5 km');
     expect(route.durationText, '1h 5min');
     expect(route.accessibilityScore, 85);

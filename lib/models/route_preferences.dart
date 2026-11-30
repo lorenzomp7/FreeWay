@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'obstacle.dart';
 
 /// Pendenza massima che si riesce a fare in sedia a rotelle.
 enum MaxIncline {
@@ -48,6 +51,7 @@ class RoutePreferences {
     this.maxKerb = MaxKerb.six,
     this.avoidRoughSurfaces = false,
     this.pace = TravelPace.normal,
+    this.blockingTypes = kDefaultBlockingTypes,
   });
 
   final MaxIncline maxIncline;
@@ -56,6 +60,10 @@ class RoutePreferences {
   /// Evita ciottoli, ghiaia e sterrato.
   final bool avoidRoughSurfaces;
   final TravelPace pace;
+
+  /// «Ostacoli che non posso superare»: solo i tipi di questo elenco
+  /// diventano zone da evitare (vedi `blocksFor` in obstacle_avoidance.dart).
+  final Set<String> blockingTypes;
 
   static const RoutePreferences defaults = RoutePreferences();
 
@@ -70,18 +78,21 @@ class RoutePreferences {
   bool sameRestrictions(RoutePreferences other) =>
       maxIncline == other.maxIncline &&
       maxKerb == other.maxKerb &&
-      avoidRoughSurfaces == other.avoidRoughSurfaces;
+      avoidRoughSurfaces == other.avoidRoughSurfaces &&
+      setEquals(blockingTypes, other.blockingTypes);
 
   RoutePreferences copyWith({
     MaxIncline? maxIncline,
     MaxKerb? maxKerb,
     bool? avoidRoughSurfaces,
     TravelPace? pace,
+    Set<String>? blockingTypes,
   }) => RoutePreferences(
     maxIncline: maxIncline ?? this.maxIncline,
     maxKerb: maxKerb ?? this.maxKerb,
     avoidRoughSurfaces: avoidRoughSurfaces ?? this.avoidRoughSurfaces,
     pace: pace ?? this.pace,
+    blockingTypes: blockingTypes ?? this.blockingTypes,
   );
 
   /// Limiti del profilo carrozzina di OpenRouteService

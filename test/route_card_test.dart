@@ -23,6 +23,7 @@ RouteOption route({
     ..dataLevel = level
     ..hasTerrainData = terrain
     ..obstacleCount = obstacles
+    ..blockingCount = obstacles
     ..label = level == RouteDataLevel.unverified
         ? 'Da verificare'
         : 'Consigliato'

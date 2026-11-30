@@ -32,6 +32,7 @@ import '../services/location_service.dart';
 import '../services/map_tiles.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
+import '../services/obstacle_avoidance.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
 import '../services/camera_motion.dart';
@@ -2928,12 +2929,18 @@ class _MapScreenState extends State<MapScreen>
         .where((o) => !o.isReportedBy(userId))
         .toList();
     _knownObstacleIds.addAll(active.map((o) => o.id));
-    if (fresh.isEmpty || _routeAlertObstacle != null) return;
+    // In sedia a rotelle (anche dopo il parcheggio, in auto) si avvisa e si
+    // devia solo per gli ostacoli che l'utente non può superare.
+    final relevant =
+        _travelMode == TravelMode.wheelchair || _travelMode == TravelMode.car
+        ? blockingFor(fresh, _routePrefs.blockingTypes)
+        : fresh;
+    if (relevant.isEmpty || _routeAlertObstacle != null) return;
 
     final position = _navigationUpdate?.position ?? _userLocation;
     if (position == null) return;
     final route = _routes[_selectedRouteIndex];
-    final blocking = obstaclesAhead(route.points, position, fresh);
+    final blocking = obstaclesAhead(route.points, position, relevant);
     if (blocking.isEmpty) return;
 
     final obstacle = blocking.first;
