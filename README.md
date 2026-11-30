@@ -55,15 +55,30 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   ricerche già fatte restano in memoria. Nominatim restituisce l'indirizzo
   dei punti scelti sulla mappa.
 - Calcolo dei percorsi in sedia a rotelle con il profilo di OpenRouteService,
-  che evita gradini, pendenze e fondi sconnessi; gli ostacoli segnalati vengono
-  passati come zone da evitare. Senza chiave OpenRouteService (o se il servizio
-  non risponde) l'app usa Valhalla sul server pubblico di FOSSGIS, con il
-  costo pedonale di tipo `wheelchair` (evita gradini e pendenze ripide, anche
-  qui con gli ostacoli come zone da evitare). Se anche Valhalla non risponde
-  usa il profilo pedonale di OSRM su `routing.openstreetmap.de` e prova una
-  deviazione intorno al primo ostacolo. Ogni percorso riceve un punteggio di accessibilità
-  in base agli ostacoli lungo il tragitto (misurati dal tratto più vicino, non
-  dai soli vertici). La scheda dice quale servizio ha calcolato il percorso e
+  che evita gradini, pendenze e fondi sconnessi; gli ostacoli segnalati che
+  bloccano vengono passati come zone da evitare. Senza chiave OpenRouteService
+  (o se il servizio non risponde) l'app usa Valhalla sul server pubblico di
+  FOSSGIS, con il costo pedonale di tipo `wheelchair` (evita gradini e
+  pendenze ripide, anche qui con gli ostacoli che bloccano come zone da
+  evitare). Se anche Valhalla non risponde usa il profilo pedonale di OSRM su
+  `routing.openstreetmap.de` e prova una deviazione intorno al primo ostacolo
+  che blocca. Ogni percorso riceve un punteggio di accessibilità in base agli
+  ostacoli che bloccano lungo il tragitto (misurati dal tratto più vicino, non
+  dai soli vertici).
+- Gravità degli ostacoli: ogni tipo ha una gravità tipica (`kObstacleImpact`
+  in `lib/models/obstacle.dart`): «blocca» (mancanza di rampa o ascensore,
+  gradino, tratto troppo ripido, tornelli, ascensore fuori servizio,
+  cantieri), «rallenta» (buche, ghiaia, porte strette, pali, auto sul
+  marciapiede, ingombri) o «informa» (incroci con scarsa visibilità,
+  segnaletica). In sedia a rotelle diventano zone da evitare solo gli
+  ostacoli di «Ostacoli che non posso superare» (all'inizio quelli che
+  bloccano), quelli per cui chi ha segnalato ha risposto «Blocca il
+  passaggio» e quelli per cui la maggioranza ha risposto «No» a «Si riesce a
+  passare?»; una risposta «Si passa, ma rallenta» di chi segnala li toglie.
+  Gli altri restano sulla mappa e nel conteggio («2 ostacoli superabili»).
+  Se gli ostacoli da evitare superano il limite del servizio (100 per
+  OpenRouteService, 60 per Valhalla) entrano prima i più gravi, poi i più
+  vicini alla linea che unisce partenza, tappe e arrivo. La scheda dice quale servizio ha calcolato il percorso e
   quanto sono completi i dati: completi con OpenRouteService, parziali con
   Valhalla (che segnala solo le scale), non verificati con OSRM. Un percorso
   OSRM non ha punteggio («Non verificato»), non è mai «Consigliato» e passa
@@ -107,6 +122,12 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   un tempo che dipende dal tipo: 1 giorno per un'auto in sosta, 3 giorni per
   rifiuti e ingombri, 30 giorni per un cantiere (14 per gli altri). Ogni
   conferma fa ripartire il conteggio; i dati restano su Firestore.
+- Nella segnalazione, scelto il tipo, la domanda facoltativa "Si passa?"
+  ("Blocca il passaggio" o "Si passa, ma rallenta") parte dal valore tipico
+  del tipo; si salva solo se chi segnala la tocca (campo `impact`) e per
+  quella segnalazione vale più della gravità del tipo. La scheda
+  dell'ostacolo la mostra ("Secondo chi l'ha segnalato: …"). Confermando una
+  segnalazione già presente la risposta non si salva.
 - Filtri per categoria e raggruppamento degli ostacoli vicini.
 - Navigazione passo-passo con istruzioni vocali in italiano o inglese, ricalcolo
   quando si esce dal percorso e schermo sempre acceso durante il tragitto.
@@ -185,7 +206,9 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   dalla scheda dell'ostacolo oppure in navigazione, subito dopo aver detto
   "C'è ancora". La scheda riassume le risposte; quando almeno due persone
   dicono "Sì" e sono più di quelle che dicono "A fatica" o "No", i percorsi
-  in sedia a rotelle non evitano più quell'ostacolo e non lo contano.
+  in sedia a rotelle non evitano più quell'ostacolo e non lo contano. Se
+  invece chi dice "No" è più di chi dice "Sì" e "A fatica" insieme,
+  l'ostacolo si evita qualunque sia il tipo.
 - "Grazie a chi l'ha segnalato": dalla scheda di un ostacolo segnalato da
   altri si può ringraziare chi l'ha segnalato, una volta. La scheda mostra
   quante persone hanno ringraziato e chi ha segnalato, alla riapertura
@@ -243,9 +266,11 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   massima (3, 6, 10 o 15%), altezza massima di cordoli e scalini (3, 6 o
   10 cm) ed "Evita ciottoli, ghiaia e sterrato", passati al profilo
   carrozzina di OpenRouteService (`profile_params.restrictions`). Se nessun
-  percorso li rispetta l'app mostra il migliore senza limiti e lo dice. Nello
-  stesso pannello la velocità personale (lenta, normale, veloce) corregge
-  tutti i tempi. Le scelte restano sul dispositivo.
+  percorso li rispetta l'app mostra il migliore senza limiti e lo dice.
+  "Ostacoli che non posso superare" apre l'elenco dei 14 tipi di ostacolo:
+  solo quelli scelti diventano zone da evitare ("Predefiniti" riporta i 6 che
+  bloccano). Nello stesso pannello la velocità personale (lenta, normale,
+  veloce) corregge tutti i tempi. Le scelte restano sul dispositivo.
 - "Elenco indicazioni" nella scheda dei percorsi, come "Steps" di Google
   Maps: tutte le svolte con le distanze prima di partire, lette una per una
   dai lettori di schermo ("Passo 2 di 5: …").
@@ -315,7 +340,7 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
 - Sotto la casella di ricerca, "Incolla l'indirizzo copiato" mette nel campo
   il testo degli appunti e lo cerca.
 - Se durante la navigazione qualcuno segnala un ostacolo sul tratto ancora da
-  fare, l'app avvisa (anche a voce), cerca un percorso che lo eviti e propone
+  fare (in sedia a rotelle e in auto solo se blocca), l'app avvisa (anche a voce), cerca un percorso che lo eviti e propone
   "Usa il nuovo percorso" con i minuti in più o in meno; se non ce n'è uno lo
   dice.
 - Accessibilità: supporto ai lettori di schermo attivo da subito sul web,
@@ -421,7 +446,8 @@ installare nulla in locale. La guida, tutta da browser, è in
 - solo gli utenti che hanno fatto accesso (anche come ospiti) le vedono;
 - una segnalazione si crea solo a proprio nome, con l'ora del server e con i
   soli campi `lat`, `lng`, `type`, `category` (facoltativo), `timestamp`,
-  `userId` e `hasPhoto` (facoltativo) validi;
+  `userId`, `hasPhoto` (facoltativo) e `impact` (facoltativo, `blocca` o
+  `rallenta`, non modificabile) validi;
 - la foto (`foto/{id}`) si salva solo nella stessa scrittura della propria
   segnalazione con `hasPhoto`, è lunga al massimo 700.000 caratteri in base64
   (circa 500 KB), non si modifica e si cancella solo insieme alla
