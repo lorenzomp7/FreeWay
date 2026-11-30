@@ -146,6 +146,22 @@ await check('foto cancellata da sola rifiutata', assertFails(writeBatch(alice).d
 await age('alice', 'lastRemovalAt', 11);
 await check('foto cancellata con la segnalazione', assertSucceeds((() => { const b = writeBatch(alice); b.delete(doc(alice, 'segnalazioni/p1')); b.delete(doc(alice, 'foto/p1')); b.set(doc(alice, 'limiti/alice'), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
 
+// --- «Si passa?» di chi segnala (campo impact, facoltativo) ---
+await fresh();
+await check('segnalazione con impact blocca accettata', assertSucceeds(add(alice, 'alice', 'imp1', report('alice', { impact: 'blocca' }))));
+await fresh();
+await check('segnalazione con impact rallenta accettata', assertSucceeds(add(alice, 'alice', 'imp2', report('alice', { impact: 'rallenta' }))));
+await bad('impact informa rifiutato', report('alice', { impact: 'informa' }));
+await bad('impact sconosciuto rifiutato', report('alice', { impact: 'forse' }));
+await bad('impact booleano rifiutato', report('alice', { impact: true }));
+await bad('impact numerico rifiutato', report('alice', { impact: 1 }));
+await check('autrice non cambia impact', assertFails(updateDoc(doc(alice, 'segnalazioni/imp1'), { impact: 'rallenta' })));
+await check('altri non cambiano impact', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { impact: 'rallenta' })));
+await check('impact aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { impact: 'blocca' })));
+await check('voto insieme a impact rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { passNoBy: arrayUnion('guest1'), lastPassVoteAt: serverTimestamp(), impact: 'rallenta' })));
+await fresh();
+await check('foto con impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'imp3', { reportData: report('alice', { hasPhoto: true, impact: 'blocca' }) })));
+
 // --- viaggio condiviso ---
 const tripId = 'Tr1pAbCdEfGhIjKlMnOp';
 const inHours = h => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);

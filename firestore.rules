@@ -23,9 +23,11 @@ service cloud.firestore {
 
     // Una segnalazione valida ha i campi scritti dall'app; la categoria è
     // facoltativa perché le versioni precedenti non la salvavano. Con
-    // hasPhoto la foto va salvata nella stessa scrittura.
+    // hasPhoto la foto va salvata nella stessa scrittura. impact è la
+    // risposta facoltativa di chi segnala a «Si passa?» ('blocca' o
+    // 'rallenta'); non si può cambiare dopo.
     function validReport(data, reportId) {
-      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto'])
+      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto', 'impact'])
         && data.keys().hasAll(['lat', 'lng', 'type', 'timestamp', 'userId'])
         && (!('category' in data) || data.category in [
           'Dislivello e pavimentazione',
@@ -40,7 +42,8 @@ service cloud.firestore {
         && data.timestamp == request.time
         && data.userId == request.auth.uid
         && (!('hasPhoto' in data)
-          || (data.hasPhoto == true && existsAfter(photoPath(reportId))));
+          || (data.hasPhoto == true && existsAfter(photoPath(reportId))))
+        && (!('impact' in data) || data.impact in ['blocca', 'rallenta']);
     }
 
     // --- Limite di frequenza -------------------------------------------------
