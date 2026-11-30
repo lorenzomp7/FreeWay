@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -29,6 +30,7 @@ import '../services/entrance_report_service.dart';
 import '../services/geo_utils.dart';
 import '../services/geocoding_service.dart';
 import '../services/location_service.dart';
+import '../services/map_a11y_prefs.dart';
 import '../services/map_tiles.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
@@ -59,6 +61,7 @@ import '../services/voice_guidance.dart';
 import '../theme/app_theme.dart';
 import '../widgets/along_route_widgets.dart';
 import '../widgets/contributions_sheet.dart';
+import '../widgets/map_accessibility_sheet.dart';
 import '../widgets/weekly_review_sheet.dart';
 import '../widgets/map_widgets.dart';
 import '../widgets/navigation_panel.dart';
@@ -94,6 +97,15 @@ class _MapScreenState extends State<MapScreen>
 
   /// Livello di zoom arrotondato, mostrato al lettore di schermo.
   int _zoomLevel = 13;
+
+  /// Falsi allo zoom massimo (minimo): i pulsanti + e − si disattivano.
+  bool _canZoomIn = true;
+  bool _canZoomOut = true;
+
+  /// «Frecce sulla mappa» e «Uso un lettore di schermo», sul dispositivo.
+  final MapA11yPrefs _mapA11yPrefs = MapA11yPrefs();
+  bool _arrowsPref = false;
+  bool _screenReaderPref = false;
 
   /// Focus della mappa: con un clic sulla mappa i tasti + e − la zoomano.
   final FocusNode _mapFocus = FocusNode(debugLabel: 'mappa');
@@ -375,6 +387,13 @@ class _MapScreenState extends State<MapScreen>
           }
         })
         .catchError((_) {});
+    _mapA11yPrefs.load().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _arrowsPref = prefs.arrows;
+        _screenReaderPref = prefs.screenReader;
+      });
+    });
     _tripResume.load().then((trip) {
       if (mounted && trip != null) setState(() => _pendingTrip = trip);
     });
@@ -3130,12 +3149,18 @@ class _MapScreenState extends State<MapScreen>
         event is MapEventRotate &&
         event.source != MapEventSource.mapController;
     final level = event.camera.zoom.round();
+    final canZoomIn = event.camera.zoom < _maxZoom - 0.01;
+    final canZoomOut = event.camera.zoom > _minZoom + 0.01;
     final changed =
         (rotation - _mapRotation).abs() >= 1 ||
         isRotated(rotation) != isRotated(_mapRotation) ||
-        level != _zoomLevel;
+        level != _zoomLevel ||
+        canZoomIn != _canZoomIn ||
+        canZoomOut != _canZoomOut;
     _mapRotation = rotation;
     _zoomLevel = level;
+    _canZoomIn = canZoomIn;
+    _canZoomOut = canZoomOut;
     if (userTurned && _headingUp && !_isNavigating) {
       setState(() => _headingUp = false);
       SharedPreferences.getInstance()
@@ -3229,6 +3254,45 @@ class _MapScreenState extends State<MapScreen>
     _animateCamera(_center, _zoom);
   }
 
+  /// Frecce della mappa: un quinto dello schermo verso [direction], con lo
+  /// stesso movimento degli altri spostamenti (subito con «Riduci
+  /// movimento»).
+  void _pan(PanDirection direction) {
+    MapCamera camera;
+    try {
+      camera = _mapController.camera;
+    } catch (_) {
+      return; // La mappa non è ancora pronta.
+    }
+    final size = camera.nonRotatedSize;
+    final to = panCenter(
+      camera.center,
+      camera.zoom,
+      direction,
+      size.width,
+      size.height,
+    );
+    if (haversineDistance(camera.center, to) < 1) return;
+    _animateCamera(to, camera.zoom);
+  }
+
+  /// «Accessibilità della mappa» dal menu in alto.
+  void _openMapAccessibility() {
+    showMapAccessibilitySheet(
+      context,
+      arrows: _arrowsPref,
+      screenReader: _screenReaderPref,
+      onArrowsChanged: (value) {
+        setState(() => _arrowsPref = value);
+        unawaited(_mapA11yPrefs.setArrows(value));
+      },
+      onScreenReaderChanged: (value) {
+        setState(() => _screenReaderPref = value);
+        unawaited(_mapA11yPrefs.setScreenReader(value));
+      },
+    );
+  }
+
   int get _selectedRouteWarningCount => _selectedRouteIndex < _routes.length
       ? _routes[_selectedRouteIndex].warnings.length
       : 0;
@@ -3238,6 +3302,13 @@ class _MapScreenState extends State<MapScreen>
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final a11y = MapA11yPolicy(
+      isWeb: kIsWeb,
+      accessibleNavigation: MediaQuery.accessibleNavigationOf(context),
+      screenReaderPref: _screenReaderPref,
+      arrowsPref: _arrowsPref,
+      navigating: _isNavigating,
+    );
     final hasRoutes = _routes.isNotEmpty;
     final choosing = _choosingOnMapFor;
     final showPlaceSheet =
@@ -3357,6 +3428,7 @@ class _MapScreenState extends State<MapScreen>
                       onOpenContributions: Backend.available
                           ? _openContributions
                           : null,
+                      onOpenMapAccessibility: _openMapAccessibility,
                     ),
                   ],
                 ),
@@ -3530,6 +3602,13 @@ class _MapScreenState extends State<MapScreen>
           onZoomIn: _zoomIn,
           onZoomOut: _zoomOut,
           zoomLevel: _zoomLevel,
+          canZoomIn: _canZoomIn,
+          canZoomOut: _canZoomOut,
+          // Frecce anche mentre si sceglie un punto sulla mappa: portano il
+          // segnaposto al centro senza trascinare.
+          showPanArrows: a11y.showPanArrows,
+          onPan: _pan,
+          mapRotation: _mapRotation,
           onLocate: () => _locateUser(showErrors: true),
           isLocating: _isLocatingUser,
           onReport: _isNavigating || choosing != null || !Backend.available

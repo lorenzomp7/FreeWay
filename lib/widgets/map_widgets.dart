@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/camera_motion.dart' show PanDirection;
 import '../services/map_tiles.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -45,6 +46,11 @@ class MapControls extends StatelessWidget {
     this.onVoiceReport,
     this.isListening = false,
     this.compass,
+    this.canZoomIn = true,
+    this.canZoomOut = true,
+    this.showPanArrows = false,
+    this.onPan,
+    this.mapRotation = 0,
   });
 
   /// Mostra o nasconde i parcheggi per disabili della zona inquadrata.
@@ -74,6 +80,19 @@ class MapControls extends StatelessWidget {
   /// Il microfono sta ascoltando.
   final bool isListening;
 
+  /// Falso allo zoom massimo (minimo): il pulsante + (−) è disattivato e il
+  /// lettore di schermo lo dice.
+  final bool canZoomIn;
+  final bool canZoomOut;
+
+  /// Frecce per spostare la mappa senza trascinarla, a sinistra dello zoom.
+  final bool showPanArrows;
+  final ValueChanged<PanDirection>? onPan;
+
+  /// Rotazione della mappa in gradi: le frecce indicano i punti cardinali
+  /// veri, come l'ago della bussola.
+  final double mapRotation;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -83,35 +102,49 @@ class MapControls extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       boxShadow: softShadow(colors),
     );
+    final Widget zoom = Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: decoration(),
+      child: Semantics(
+        container: true,
+        label: zoomLevel == null ? null : 'Livello di zoom $zoomLevel',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MapControlButton(
+              icon: Icons.add_rounded,
+              onPressed: canZoomIn ? onZoomIn : null,
+              tooltip: canZoomIn ? 'Ingrandisci' : 'Ingrandisci (zoom massimo)',
+              semanticLabel: 'Ingrandisci',
+            ),
+            Divider(height: 1, thickness: 1, color: colors.border),
+            MapControlButton(
+              icon: Icons.remove_rounded,
+              onPressed: canZoomOut ? onZoomOut : null,
+              tooltip: canZoomOut ? 'Riduci' : 'Riduci (zoom minimo)',
+              semanticLabel: 'Riduci',
+            ),
+          ],
+        ),
+      ),
+    );
+    final pan = onPan;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         if (compass != null) ...[compass!, const SizedBox(height: 8)],
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: decoration(),
-          child: Semantics(
-            container: true,
-            label: zoomLevel == null ? null : 'Livello di zoom $zoomLevel',
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                MapControlButton(
-                  icon: Icons.add_rounded,
-                  onPressed: onZoomIn,
-                  tooltip: 'Ingrandisci',
-                ),
-                Divider(height: 1, thickness: 1, color: colors.border),
-                MapControlButton(
-                  icon: Icons.remove_rounded,
-                  onPressed: onZoomOut,
-                  tooltip: 'Riduci',
-                ),
-              ],
-            ),
-          ),
-        ),
+        if (showPanArrows && pan != null)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MapPanPad(onPan: pan, mapRotation: mapRotation),
+              const SizedBox(width: 8),
+              zoom,
+            ],
+          )
+        else
+          zoom,
         const SizedBox(height: 8),
         Container(
           clipBehavior: Clip.antiAlias,
@@ -181,35 +214,165 @@ class MapControlButton extends StatelessWidget {
     required this.tooltip,
     this.isLoading = false,
     this.color,
+    this.size = 32,
+    this.iconSize = 20,
+    this.iconAngle = 0,
+    this.semanticLabel,
   });
 
   final IconData icon;
-  final VoidCallback onPressed;
+
+  /// `null` per disattivare il pulsante: l'icona si spegne e il lettore di
+  /// schermo lo annuncia come disattivato.
+  final VoidCallback? onPressed;
   final String tooltip;
   final bool isLoading;
   final Color? color;
 
+  /// Lato del pulsante in pixel logici.
+  final double size;
+  final double iconSize;
+
+  /// Rotazione dell'icona in radianti.
+  final double iconAngle;
+
+  /// Etichetta per il lettore di schermo, se diversa dal [tooltip].
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final foreground = color ?? colors.textPrimary;
+    final enabled = onPressed != null;
+    final foreground = enabled
+        ? (color ?? colors.textPrimary)
+        : colors.textTertiary;
     final Widget child = isLoading
         ? SizedBox(
             width: 16,
             height: 16,
             child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
           )
-        : Icon(icon, color: foreground, size: 20);
+        : iconAngle == 0
+        ? Icon(icon, color: foreground, size: iconSize)
+        : Transform.rotate(
+            angle: iconAngle,
+            child: Icon(icon, color: foreground, size: iconSize),
+          );
     return Semantics(
       button: true,
-      label: tooltip,
+      enabled: enabled,
+      label: semanticLabel ?? tooltip,
       excludeSemantics: true,
       onTap: onPressed,
       child: Tooltip(
         message: tooltip,
         child: InkWell(
           onTap: onPressed,
-          child: SizedBox(width: 32, height: 32, child: Center(child: child)),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Center(child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quattro frecce a croce per spostare la mappa a nord, sud, est e ovest
+/// senza trascinarla: utili con un tremore, con una mano sola o con Switch
+/// Access. Ogni freccia è grande 48 x 48 dp, la misura minima dei tocchi.
+/// Nessuna animazione: lo spostamento della mappa segue «Riduci movimento».
+class MapPanPad extends StatelessWidget {
+  const MapPanPad({super.key, required this.onPan, this.mapRotation = 0});
+
+  final ValueChanged<PanDirection> onPan;
+
+  /// Rotazione della mappa in gradi (quella di flutter_map).
+  final double mapRotation;
+
+  /// Lato di una freccia in pixel logici.
+  static const double cell = 48;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final angle = mapRotation * math.pi / 180;
+    Widget arrow(PanDirection direction, IconData icon) => DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: softShadow(colors),
+      ),
+      child: Material(
+        color: colors.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: colors.border),
+        ),
+        child: MapControlButton(
+          icon: icon,
+          size: cell,
+          iconSize: 24,
+          iconAngle: angle,
+          onPressed: () => onPan(direction),
+          tooltip: 'Sposta a ${direction.label}',
+          semanticLabel: 'Sposta la mappa a ${direction.label}',
+        ),
+      ),
+    );
+
+    // Ordine di lettura: nord, ovest, est, sud (dall'alto in basso e da
+    // sinistra a destra, come sono sullo schermo).
+    return Semantics(
+      container: true,
+      label: 'Spostamento della mappa',
+      child: SizedBox(
+        width: cell * 3,
+        height: cell * 3,
+        child: Stack(
+          children: [
+            Positioned(
+              left: cell,
+              top: 0,
+              width: cell,
+              height: cell,
+              child: arrow(
+                PanDirection.north,
+                Icons.keyboard_arrow_up_rounded,
+              ),
+            ),
+            Positioned(
+              left: 0,
+              top: cell,
+              width: cell,
+              height: cell,
+              child: arrow(
+                PanDirection.west,
+                Icons.keyboard_arrow_left_rounded,
+              ),
+            ),
+            Positioned(
+              left: cell * 2,
+              top: cell,
+              width: cell,
+              height: cell,
+              child: arrow(
+                PanDirection.east,
+                Icons.keyboard_arrow_right_rounded,
+              ),
+            ),
+            Positioned(
+              left: cell,
+              top: cell * 2,
+              width: cell,
+              height: cell,
+              child: arrow(
+                PanDirection.south,
+                Icons.keyboard_arrow_down_rounded,
+              ),
+            ),
+          ],
         ),
       ),
     );

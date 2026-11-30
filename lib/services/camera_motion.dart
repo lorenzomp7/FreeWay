@@ -85,6 +85,62 @@ bool shouldAnimateCamera(
   return pixels <= maxAnimatedScreens * screen;
 }
 
+/// Direzione delle frecce che spostano la mappa senza trascinarla.
+enum PanDirection {
+  north('nord'),
+  south('sud'),
+  east('est'),
+  west('ovest');
+
+  const PanDirection(this.label);
+
+  /// Nome del punto cardinale, per tooltip e lettore di schermo.
+  final String label;
+}
+
+/// Parte dello schermo di cui si sposta la mappa con una freccia: un quinto,
+/// come le frecce della tastiera nelle mappe web.
+const double panFraction = 0.2;
+
+/// Centro della mappa dopo una freccia verso [direction], su uno schermo di
+/// [width] x [height] pixel logici a [zoom]: [fraction] dell'altezza verso
+/// nord e sud, della larghezza verso est e ovest.
+///
+/// Lo spostamento è geografico: con la mappa ruotata «nord» resta il nord
+/// vero. Ai bordi della proiezione la mappa si ferma (il centro non cambia
+/// più) e attraverso l'antimeridiano la longitudine si avvolge.
+LatLng panCenter(
+  LatLng center,
+  double zoom,
+  PanDirection direction,
+  double width,
+  double height, {
+  double fraction = panFraction,
+}) {
+  if (width <= 0 || height <= 0) return center;
+  final p = _project(center);
+  final scale = _tileSize * math.pow(2, zoom);
+  final vertical =
+      direction == PanDirection.north || direction == PanDirection.south;
+  final shift = fraction * (vertical ? height : width) / scale;
+  var x = p.x;
+  var y = p.y;
+  switch (direction) {
+    case PanDirection.north:
+      y -= shift;
+    case PanDirection.south:
+      y += shift;
+    case PanDirection.east:
+      x += shift;
+    case PanDirection.west:
+      x -= shift;
+  }
+  y = y.clamp(0.0, 1.0).toDouble();
+  // Il resto di Dart non è mai negativo: x torna in 0..1.
+  x = x % 1.0;
+  return _unproject((x: x, y: y));
+}
+
 /// Rotazione della mappa a metà strada tra [from] e [to] (gradi), girando
 /// dalla parte più corta: da 350° a 10° passa per 0°, non per 180°.
 double interpolateRotation(double from, double to, double t) {
