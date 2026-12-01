@@ -63,6 +63,12 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           DOWN: ${{ steps.vm.outputs.down }}
         run: |
+          # con le Issue disattivate nella repo la sentinella non deve fallire:
+          # lo stato resta nel riepilogo della run
+          if [ "$(gh repo view "$GH_REPO" --json hasIssuesEnabled --jq .hasIssuesEnabled)" != "true" ]; then
+            echo "::notice::Issue disattivate nella repo: nessuna segnalazione aperta"
+            exit 0
+          fi
           open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
           if [ -n "$DOWN" ] && [ -z "$open" ]; then
             gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER il server API di FreeWay sulla VM Oracle non risponde: $VM_URL
