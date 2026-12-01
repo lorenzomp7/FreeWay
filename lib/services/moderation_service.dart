@@ -88,6 +88,15 @@ class FlagConflictException implements Exception {
   String toString() => 'La segnalazione è cambiata nel frattempo';
 }
 
+/// Le regole hanno rifiutato la segnalazione di contenuti perché la
+/// precedente è di meno di 30 secondi fa (`limiti/{uid}.lastFlagAt`).
+class FlagTooSoonException implements Exception {
+  const FlagTooSoonException();
+
+  @override
+  String toString() => 'Segnalazione di contenuti troppo ravvicinata';
+}
+
 /// Una segnalazione da controllare nella vista dell'amministratore.
 typedef ModerationFlag = ({
   String userId,
@@ -172,6 +181,10 @@ class ModerationService {
     } on FirebaseException catch (error) {
       if (error.code != 'permission-denied') rethrow;
     }
+    // Il rifiuto per il limite di 30 secondi non è un conflitto.
+    if (isTooSoon(await _lastFlagAt(uid), DateTime.now())) {
+      throw const FlagTooSoonException();
+    }
     final fresh = await _reread(obstacle);
     if (fresh == null ||
         !(reason.photo
@@ -183,9 +196,32 @@ class ModerationService {
       return await _flagOnce(fresh, uid, reason, guest: guest);
     } on FirebaseException catch (error) {
       if (error.code != 'permission-denied') rethrow;
+      if (isTooSoon(await _lastFlagAt(uid), DateTime.now())) {
+        throw const FlagTooSoonException();
+      }
       throw const FlagConflictException();
     }
   }
+
+  /// L'ultima segnalazione di contenuti di [uid] secondo `limiti/{uid}`
+  /// (`null` se non c'è o non si legge).
+  Future<DateTime?> _lastFlagAt(String uid) async {
+    try {
+      final snapshot = await _firestore.collection('limiti').doc(uid).get();
+      final value = snapshot.data()?['lastFlagAt'];
+      return value is Timestamp ? value.toDate() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Con l'ultima segnalazione di contenuti a [last] le regole rifiutano
+  /// adesso ([now]) per il limite di [flagInterval]. Un secondo di margine
+  /// per la differenza tra l'orologio del dispositivo e quello del server.
+  @visibleForTesting
+  static bool isTooSoon(DateTime? last, DateTime now) =>
+      last != null &&
+      now.difference(last) < flagInterval + const Duration(seconds: 1);
 
   /// Le segnalazioni di [obstacle] come sono ora su Firestore (`null` se
   /// non ne resta nessuna).
@@ -312,22 +348,21 @@ class ModerationService {
   };
 
   /// «Mostra di nuovo la foto»: la foto torna visibile e le segnalazioni
-  /// della foto ripartono da zero (si cancellano anche i loro documenti di
-  /// moderazione, così chi l'aveva segnalata può farlo di nuovo); da qui ne
-  /// servono due anche per i motivi gravi (D2).
+  /// della foto ripartono da zero; poi si cancellano anche i loro documenti
+  /// di moderazione, così chi l'aveva segnalata può farlo di nuovo. Da qui
+  /// ne servono due anche per i motivi gravi (D2).
   Future<void> keepPhoto(String reportId) async {
-    await _deleteFlags(reportId, photoOnly: true);
     await _reports.doc(reportId).update({
       'photoHidden': false,
       ..._noPhotoFlags,
       ..._review('ok'),
     });
+    await _deleteFlags(reportId, photoOnly: true);
   }
 
-  /// «Elimina la foto»: la foto si cancella, la segnalazione resta; le
+  /// «Elimina la foto»: la foto si cancella, la segnalazione resta; poi le
   /// segnalazioni della foto si archiviano, così esce da «Da controllare».
   Future<void> deletePhoto(String reportId) async {
-    await _deleteFlags(reportId, photoOnly: true);
     final batch = _firestore.batch()
       ..delete(_firestore.collection('foto').doc(reportId))
       ..update(_reports.doc(reportId), {
@@ -337,30 +372,38 @@ class ModerationService {
         ..._review('rimossa'),
       });
     await batch.commit();
+    await _deleteFlags(reportId, photoOnly: true);
   }
 
   /// «Togli la segnalazione dalla mappa»: diventa risolta a nome
-  /// dell'amministratore, come «L'ostacolo non c'è più», e le sue
+  /// dell'amministratore, come «L'ostacolo non c'è più»; poi le sue
   /// segnalazioni di contenuti si archiviano.
   Future<void> dismissReport(String reportId, String adminUid) async {
-    await _deleteFlags(reportId);
     await _reports.doc(reportId).update({
       'resolvedAt': FieldValue.serverTimestamp(),
       'resolvedBy': adminUid,
       ..._noPhotoFlags,
       'unreliableBy': <String>[],
     });
+    await _deleteFlags(reportId);
   }
 
-  /// «Archivia le segnalazioni»: cancella i documenti di moderazione di
-  /// [reportId] e azzera gli elenchi di chi ha segnalato; se la foto è
-  /// nascosta resta nascosta.
-  Future<void> clearFlags(String reportId) async {
-    await _deleteFlags(reportId);
-    await _reports.doc(reportId).update({
-      ..._noPhotoFlags,
-      'unreliableBy': <String>[],
-    });
+  /// I campi che «Archivia le segnalazioni» azzera, solo quelli che in
+  /// [report] non sono già vuoti (vuoto se non c'è niente da cambiare).
+  @visibleForTesting
+  static Map<String, Object?> clearedFields(Obstacle report) => {
+    if (report.photoFlaggedBy.isNotEmpty) 'photoFlaggedBy': <String>[],
+    if (report.photoFlagRegistered) 'photoFlagRegistered': false,
+    if (report.unreliableBy.isNotEmpty) 'unreliableBy': <String>[],
+  };
+
+  /// «Archivia le segnalazioni»: azzera gli elenchi di chi ha segnalato
+  /// [report] (se c'è qualcosa da azzerare) e poi cancella i suoi documenti
+  /// di moderazione; se la foto è nascosta resta nascosta.
+  Future<void> clearFlags(Obstacle report) async {
+    final fields = clearedFields(report);
+    if (fields.isNotEmpty) await _reports.doc(report.id).update(fields);
+    await _deleteFlags(report.id);
   }
 
   /// Le segnalazioni da controllare tra [reports] (già lette dalla mappa,

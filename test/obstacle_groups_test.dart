@@ -262,6 +262,46 @@ void main() {
       expect(groupObstacles(left).single.id, 'p1');
     });
 
+    test('anche i voti «non c\'è più» vanno solo al tipo principale', () {
+      final mixed = Obstacle.merged([
+        report('s1', step, origin, by: 'a'),
+        report('p1', potholes, at(3), by: 'b', minutes: 1),
+        report('s2', step, at(0, 3), by: 'c', minutes: 2),
+      ]);
+      expect(ObstacleService.voteTargets(mixed, 'x', VoteKind.notThere), [
+        's1',
+        's2',
+      ]);
+      expect(
+        ObstacleService.voteTargets(
+          mixed,
+          'x',
+          VoteKind.notThere,
+          band: VoteBand.remote,
+        ),
+        ['s1', 's2'],
+      );
+      // Chi ha già votato su tutti i gradini non vota sulla buca.
+      final voted = Obstacle.merged([
+        Obstacle(
+          id: 's1',
+          position: origin,
+          type: step,
+          userId: 'a',
+          reportedAt: day0,
+          notThereBy: const ['x'],
+        ),
+        report('p1', potholes, at(3), by: 'b', minutes: 1),
+      ]);
+      expect(voted.canVoteNotThereBy('x'), isFalse);
+      expect(ObstacleService.voteTargets(voted, 'x', VoteKind.notThere), isEmpty);
+      // Le conferme invece vanno a tutte.
+      expect(ObstacleService.voteTargets(voted, 'x', VoteKind.confirm), [
+        's1',
+        'p1',
+      ]);
+    });
+
     test('un gruppo è tolto dai voti solo se lo sono tutte le segnalazioni', () {
       final voted = DateTime(2026, 11, 20);
       Obstacle withVotes(String id, List<String> votes, int minutes) => Obstacle(

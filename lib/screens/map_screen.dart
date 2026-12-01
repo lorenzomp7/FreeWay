@@ -2483,8 +2483,13 @@ class _MapScreenState extends State<MapScreen>
     }
     if (remote) {
       _showThanks(
-        'Ostacolo segnalato. Eri lontano dal punto scelto: resterà '
-        '"Segnalata da remoto" finché qualcuno non la conferma sul posto.',
+        _lastVoteLocated
+            ? 'Ostacolo segnalato. Eri lontano dal punto scelto: resterà '
+                  '"Segnalata da remoto" finché qualcuno non la conferma sul '
+                  'posto.'
+            : 'Ostacolo segnalato. Senza posizione la segnalazione vale da '
+                  'lontano: resterà "Segnalata da remoto" finché qualcuno non '
+                  'la conferma sul posto.',
         before,
         iconColor: AppColors.of(context).info,
         icon: Icons.info_outline_rounded,
@@ -2536,8 +2541,18 @@ class _MapScreenState extends State<MapScreen>
         }
       }
     }
+    _lastVoteLocated = fix != null;
     return voteBandFor(target: target, fix: fix, now: DateTime.now());
   }
+
+  /// L'ultima banda calcolata da [_voteBand] aveva una posizione: senza, i
+  /// messaggi dicono «Senza posizione il voto vale da lontano» invece di
+  /// «Sei lontano».
+  bool _lastVoteLocated = true;
+
+  /// Inizio dei messaggi dopo un voto da lontano.
+  String get _remoteLead =>
+      _lastVoteLocated ? 'Sei lontano' : 'Senza posizione il voto vale da lontano';
 
   /// Segnala un ostacolo nella posizione dell'utente o, se non è nota, al
   /// centro della mappa. Alternativa alla pressione prolungata, più comoda da
@@ -2650,7 +2665,7 @@ class _MapScreenState extends State<MapScreen>
       if (!mounted) return;
       _showThanks(
         remote
-            ? 'Grazie! Sei lontano: la conferma si vede ma non allunga la '
+            ? 'Grazie! $_remoteLead: la conferma si vede ma non allunga la '
                   'durata della segnalazione.'
             : "Grazie! Hai confermato che l'ostacolo c'è ancora.",
         before,
@@ -2879,6 +2894,12 @@ class _MapScreenState extends State<MapScreen>
         iconColor: AppColors.of(context).success,
         icon: Icons.check_circle_rounded,
       );
+    } on FlagTooSoonException {
+      if (!mounted) return;
+      _showError(
+        "Aspetta qualche secondo prima di un'altra segnalazione.",
+        Icons.hourglass_bottom_rounded,
+      );
     } on FlagConflictException {
       // Riletta e riprovata una volta: è cambiata davvero (per esempio
       // un'altra persona ha appena nascosto la foto).
@@ -3051,8 +3072,13 @@ class _MapScreenState extends State<MapScreen>
           obstacle.notThereBy.length + 1 >= Obstacle.notThereVotesToHide;
       _showSnack(
         remote
-            ? "Grazie! Sei lontano dall'ostacolo: il tuo voto si vede, ma non "
-                  "lo toglie dalla mappa. Conta chi lo verifica sul posto."
+            ? (_lastVoteLocated
+                  ? "Grazie! Sei lontano dall'ostacolo: il tuo voto si vede, "
+                        'ma non lo toglie dalla mappa. Conta chi lo verifica '
+                        'sul posto.'
+                  : 'Grazie! Senza posizione il voto vale da lontano: si '
+                        'vede, ma non toglie l\'ostacolo dalla mappa. Conta '
+                        'chi lo verifica sul posto.')
             : hides
             ? "Grazie! Anche altri l'avevano segnalato: l'ostacolo è stato "
                   'tolto dalla mappa.'
@@ -3273,8 +3299,8 @@ class _MapScreenState extends State<MapScreen>
       if (!mounted) return;
       _showThanks(
         remote
-            ? 'Grazie! Sei lontano: la tua risposta si vede, ma contano solo '
-                  'quelle date sul posto.'
+            ? 'Grazie! $_remoteLead: la tua risposta si vede, ma contano '
+                  'solo quelle date sul posto.'
             : 'Grazie! La tua risposta aiuta a scegliere i percorsi.',
         before,
       );

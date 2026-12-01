@@ -412,7 +412,13 @@ await check('l\'amministratore rimette visibile la foto', assertSucceeds((() => 
 await check('l\'amministratore elimina la foto e archivia le segnalazioni', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'foto/f2')); b.delete(doc(adminDb, 'moderazione/f2_r1')); b.update(doc(adminDb, 'segnalazioni/f2'), { hasPhoto: false, photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp() }); return b.commit(); })()));
 await check('chi non è amministratore non elimina la foto altrui', assertFails(writeBatch(r2).delete(doc(r2, 'foto/f7')).commit()));
 await check('l\'amministratore toglie la segnalazione dalla mappa', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f4'), { resolvedAt: serverTimestamp(), resolvedBy: 'admin1', photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
+await ageFlag('r3');
+await check('un secondo utente dice «falsa»', assertSucceeds(flag(r3, 'r3', 'u1', 'falsa', { unreliableBy: arrayUnion('r3') })));
 await check('l\'amministratore archivia «non affidabile»', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/u1'), { unreliableBy: [] })));
+await check('l\'amministratore archivia due volte (niente da cambiare)', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/u1'), { unreliableBy: [] })));
+await check('una scrittura che non cambia niente è rifiutata agli altri', assertFails(updateDoc(doc(r2, 'segnalazioni/u1'), { unreliableBy: [] })));
+await check('l\'amministratore segnala lui stesso una foto', assertSucceeds(flag(adminDb, 'admin1', 'f7', 'non_aggiornata', photoFlag('admin1', true, false))));
+await check('e poi la archivia', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f7'), { photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
 await check('l\'amministratore non cambia il tipo', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f5'), { type: 'Altro' })));
 await ageFlag('r2');
 await check('dopo il controllo «persona» da sola non nasconde (D2)', assertFails(flag(r2, 'r2', 'f3', 'persona', photoFlag('r2', true, true))));

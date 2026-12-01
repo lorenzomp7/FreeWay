@@ -206,8 +206,9 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   categoria entro 10 m (25 m tra due cantieri) diventano un solo ostacolo,
   con un pallino sul marker col numero di persone, "Segnalato da 3 persone"
   e gli altri tipi nella scheda, la scadenza più lontana e un solo ostacolo
-  nel conteggio del percorso. "L'ostacolo non c'è più" risolve le
-  segnalazioni del tipo principale; quelle di altri tipi restano. Il gruppo
+  nel conteggio del percorso. "L'ostacolo non c'è più" (che risolva o che
+  sia un voto, sul posto o da lontano) riguarda solo le segnalazioni del
+  tipo principale; quelle di altri tipi restano. Il gruppo
   sparisce per i voti "non c'è più" solo se ogni sua segnalazione ne ha
   abbastanza. La scheda mostra l'affidabilità (Da
   verificare, Segnalato, Confermato da più persone) calcolata da persone
@@ -551,7 +552,9 @@ installare nulla in locale. La guida, tutta da browser, è in
   casi previsti. Chi ha un account e si ritira da `photoFlaggedBy` azzera
   `photoFlagRegistered`. Ogni modifica di una segnalazione si controlla con
   una sola famiglia di regole, scelta dai campi che cambia (resta lontana dal
-  limite di 1000 espressioni). I documenti di moderazione li leggono e
+  limite di 1000 espressioni); una scrittura che non cambia niente è ammessa
+  solo all'amministratore. I test delle regole sono 264
+  (`firestore_tests/rules.test.mjs`). I documenti di moderazione li leggono e
   cancellano solo chi li ha
   scritti e l'amministratore (`amministratori/{uid}`, creato a mano dalla
   console), che può anche rimettere visibile o eliminare la foto e togliere

@@ -105,7 +105,7 @@ Alternative valutate:
     condivisi, limiti,
     dati del dispositivo (anche le mappe senza rete) e l'account (art. 17). Se Firebase chiede un accesso recente,
     l'app lo dice: si esce, si rientra e si ripete.
-- **Regole di Firestore** (259 test in tutto, punti 9, 32, 33 e 59
+- **Regole di Firestore** (264 test in tutto, punti 9, 32, 33 e 59
   compresi):
   - le proprie segnalazioni si cancellano sempre, anche tutte insieme;
   - ognuno può ritirare il proprio uid da `confirmedBy`, `notThereBy`,

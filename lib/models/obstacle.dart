@@ -513,10 +513,16 @@ class Obstacle {
       passYesRemoteBy.length + passHardRemoteBy.length + passNoRemoteBy.length;
 
   /// Le segnalazioni di questo ostacolo su cui [uid] può ancora votare: non
-  /// le proprie e non quelle per cui [done] dice che ha già votato.
-  List<Obstacle> votableBy(String uid, bool Function(Obstacle d) done) => [
+  /// le proprie e non quelle per cui [done] dice che ha già votato. Con
+  /// [principalOnly] solo quelle del tipo principale ([type]): «non c'è
+  /// più» riguarda solo loro.
+  List<Obstacle> votableBy(
+    String uid,
+    bool Function(Obstacle d) done, {
+    bool principalOnly = false,
+  }) => [
     for (final d in documents)
-      if (d.userId != uid && !done(d)) d,
+      if (d.userId != uid && !done(d) && (!principalOnly || d.type == type)) d,
   ];
 
   /// [uid] può ringraziare chi ha segnalato: una volta, e solo se la
@@ -683,6 +689,7 @@ class Obstacle {
         (d) =>
             d.notThereBy.contains(uid) ||
             (remote && d.notThereRemoteBy.contains(uid)),
+        principalOnly: true,
       ).isNotEmpty;
 
   /// La segnalazione è stata fatta da [uid]; per un gruppo, tutte le

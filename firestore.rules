@@ -380,7 +380,8 @@ service cloud.firestore {
     // al massimo 1000 espressioni per regola) e un rifiuto viene dalla
     // regola giusta. Le ore del server (lastConfirmedAt, lastRemoteVoteAt...)
     // dicono il tipo di voto; un solo elenco cambiato senza ora è il ritiro
-    // del proprio uid.
+    // del proprio uid. Una scrittura che non cambia niente (per esempio
+    // «Archivia» due volte) è ammessa solo all'amministratore.
     function validReportUpdate(reportId) {
       let keys = request.resource.data.diff(resource.data).affectedKeys();
       return keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
@@ -395,7 +396,8 @@ service cloud.firestore {
         : (keys.hasAny(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
           ? validPhotoChange(reportId)
         : (keys.hasAny(['unreliableBy']) ? validUnreliableChange(reportId)
-        : (keys.size() == 1 && validWithdrawal(keys))))))))));
+        : (keys.size() == 0 ? isAdmin()
+        : (keys.size() == 1 && validWithdrawal(keys)))))))))));
     }
 
     // Voto da remoto: conferma, «non c'è più» o «si passa?».
@@ -407,16 +409,17 @@ service cloud.firestore {
     }
 
     // photoFlaggedBy cambia: ritiro del proprio uid, segnalazione della foto
-    // o controllo dell'amministratore.
+    // o controllo dell'amministratore (anche se è nell'elenco perché ha
+    // segnalato lui stesso la foto).
     function validPhotoChange(reportId) {
       return request.auth.uid in resource.data.get('photoFlaggedBy', [])
-        ? withdrawsPhotoFlag()
+        ? (withdrawsPhotoFlag() || validAdminReview())
         : (validPhotoFlag(reportId) || validAdminReview());
     }
 
     function validUnreliableChange(reportId) {
       return request.auth.uid in resource.data.get('unreliableBy', [])
-        ? withdrawsOwnVote('unreliableBy')
+        ? (withdrawsOwnVote('unreliableBy') || validAdminReview())
         : (validUnreliableFlag(reportId) || validAdminReview());
     }
 

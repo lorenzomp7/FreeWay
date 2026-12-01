@@ -306,11 +306,13 @@ class ObstacleService {
             d.confirmedBy.contains(uid) ||
             (remote && d.confirmedRemoteBy.contains(uid)),
       ),
+      // Come la risoluzione: solo le segnalazioni del tipo principale.
       VoteKind.notThere => obstacle.votableBy(
         uid,
         (d) =>
             d.notThereBy.contains(uid) ||
             (remote && d.notThereRemoteBy.contains(uid)),
+        principalOnly: true,
       ),
       VoteKind.pass => obstacle.votableBy(
         uid,

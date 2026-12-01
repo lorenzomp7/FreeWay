@@ -218,6 +218,43 @@ void main() {
     });
   });
 
+  test('limite di 30 secondi tra due segnalazioni di contenuti', () {
+    final now = DateTime(2026, 12, 1, 12);
+    expect(ModerationService.isTooSoon(null, now), isFalse);
+    expect(
+      ModerationService.isTooSoon(
+        now.subtract(const Duration(seconds: 10)),
+        now,
+      ),
+      isTrue,
+    );
+    expect(
+      ModerationService.isTooSoon(
+        now.subtract(const Duration(seconds: 45)),
+        now,
+      ),
+      isFalse,
+    );
+  });
+
+  test('«Archivia» scrive solo i campi da azzerare', () {
+    expect(ModerationService.clearedFields(photoReport()), isEmpty);
+    expect(
+      ModerationService.clearedFields(
+        photoReport(flaggedBy: ['a'], registered: true, unreliable: ['b']),
+      ).keys,
+      unorderedEquals([
+        'photoFlaggedBy',
+        'photoFlagRegistered',
+        'unreliableBy',
+      ]),
+    );
+    expect(
+      ModerationService.clearedFields(photoReport(unreliable: ['b'])).keys,
+      ['unreliableBy'],
+    );
+  });
+
   test('da controllare: foto nascoste o segnalate, «falsa» da due persone', () {
     final list = ModerationService.toReview([
       photoReport(id: 'ok'),

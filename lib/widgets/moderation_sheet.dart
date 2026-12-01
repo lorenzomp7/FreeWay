@@ -230,7 +230,7 @@ class _ModerationSheetState extends State<ModerationSheet> {
             onPressed: _busy
                 ? null
                 : () => _run(
-                    () => widget.service.clearFlags(r.id),
+                    () => widget.service.clearFlags(r),
                     'Segnalazioni archiviate.',
                   ),
             icon: const Icon(Icons.archive_outlined, size: 18),
