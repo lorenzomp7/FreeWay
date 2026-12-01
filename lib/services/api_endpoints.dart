@@ -62,13 +62,15 @@ class ApiEndpoints {
     return [urls[_preferred], for (final u in urls) if (u != urls[_preferred]) u];
   }
 
-  /// Il server che ha risposto davvero.
+  /// Il server che ha risposto davvero. Il passaggio alla riserva dura
+  /// [stick] da quando avviene: le risposte successive della riserva non lo
+  /// allungano, così allo scadere si riprova il principale.
   void succeeded(String url) {
     final i = urls.indexOf(url);
     if (i <= 0) {
       _preferred = 0;
       _until = null;
-    } else {
+    } else if (i != _preferred || _until == null) {
       _preferred = i;
       _until = _clock().add(stick);
     }
