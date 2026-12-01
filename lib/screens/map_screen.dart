@@ -33,6 +33,7 @@ import '../services/location_service.dart';
 import '../services/map_a11y_prefs.dart';
 import '../services/map_announcements.dart';
 import '../services/map_tiles.dart';
+import '../services/moderation_service.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
 import '../services/obstacle_avoidance.dart';
@@ -70,6 +71,7 @@ import '../widgets/contributions_sheet.dart';
 import '../widgets/map_accessibility_sheet.dart';
 import '../widgets/weekly_review_sheet.dart';
 import '../widgets/map_widgets.dart';
+import '../widgets/moderation_sheet.dart';
 import '../widgets/navigation_panel.dart';
 import '../widgets/navigation_prompts.dart';
 import '../widgets/obstacle_sheets.dart';
@@ -192,6 +194,16 @@ class _MapScreenState extends State<MapScreen>
   final EntranceReportService? _entranceService = Backend.available
       ? EntranceReportService(FirebaseFirestore.instance)
       : null;
+  final ModerationService? _moderation = Backend.available
+      ? ModerationService(FirebaseFirestore.instance)
+      : null;
+
+  /// L'utente è un amministratore (documento `amministratori/{uid}`): vede
+  /// le foto nascoste e la voce «Da controllare».
+  bool _isAdmin = false;
+
+  /// Ultima segnalazione di contenuti, per l'attesa di 30 secondi.
+  DateTime? _lastFlagAt;
   final ArrivalQuestionPolicy _arrivalPolicy = ArrivalQuestionPolicy();
   final ThanksNotifier _thanksNotifier = ThanksNotifier();
 
@@ -444,6 +456,14 @@ class _MapScreenState extends State<MapScreen>
         _contributionLogLoaded = true;
         _maybeShowWeeklyReview();
       });
+      // Gli ospiti non sono mai amministratori: niente lettura.
+      final anonymous =
+          FirebaseAuth.instance.currentUser?.isAnonymous ?? true;
+      if (!anonymous) {
+        _moderation?.isAdmin(userId).then((admin) {
+          if (mounted && admin) setState(() => _isAdmin = true);
+        });
+      }
     }
     _obstacleService?.listen((obstacles) {
       // Gli ostacoli temporanei non confermati da tempo non compaiono né
@@ -2772,8 +2792,13 @@ class _MapScreenState extends State<MapScreen>
       distance: fix == null
           ? null
           : haversineDistance(fix.position, obstacle.position),
+      isAdmin: _isAdmin,
     );
     if (action == null || !mounted) return;
+    if (action == ObstacleAction.flag) {
+      if (userId != null) await _flagObstacle(obstacle, userId);
+      return;
+    }
     if (action == ObstacleAction.confirm) {
       if (userId != null) await _confirmObstacle(obstacle, userId);
       return;
@@ -2793,6 +2818,82 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     await _removeObstacle(obstacle, userId);
+  }
+
+  /// «Segnala un problema»: chiede il motivo e lo salva (vedi
+  /// `moderation_service.dart`), al massimo una volta ogni 30 secondi.
+  Future<void> _flagObstacle(Obstacle obstacle, String userId) async {
+    final moderation = _moderation;
+    if (moderation == null) return;
+    final wait = _secondsToWait(_lastFlagAt, ModerationService.flagInterval);
+    if (wait != null) {
+      _showError(
+        'Puoi fare una segnalazione ogni 30 secondi: riprova tra $wait s.',
+        Icons.hourglass_bottom_rounded,
+      );
+      return;
+    }
+    final reason = await showFlagSheet(
+      context,
+      canFlagPhoto: obstacle.canFlagPhotoBy(userId),
+      canFlagReport: obstacle.canFlagReportBy(userId),
+    );
+    if (reason == null || !mounted) return;
+    final guest = FirebaseAuth.instance.currentUser?.isAnonymous ?? true;
+    try {
+      final outcome = await moderation.flag(
+        obstacle,
+        userId,
+        reason,
+        guest: guest,
+      );
+      _lastFlagAt = DateTime.now();
+      if (!mounted) return;
+      _showSnack(
+        switch (outcome) {
+          FlagOutcome.photoHidden =>
+            'Grazie: la foto resta nascosta finché non viene controllata.',
+          FlagOutcome.photoNeedsAnother =>
+            "Grazie: se anche un'altra persona la segnala, la foto viene "
+                'nascosta finché non viene controllata.',
+          FlagOutcome.lessReliable =>
+            'Grazie: la segnalazione ora risulta meno affidabile.',
+        },
+        iconColor: AppColors.of(context).success,
+        icon: Icons.check_circle_rounded,
+      );
+    } on FirebaseException catch (error) {
+      if (!mounted) return;
+      _showError(
+        error.code == 'permission-denied'
+            ? 'Non è stato possibile inviare la segnalazione: forse ne hai '
+                  'appena fatta una. Riprova tra qualche secondo.'
+            : 'Non è stato possibile inviare la segnalazione. Riprova.',
+        Icons.error_outline_rounded,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showError(
+        'Non è stato possibile inviare la segnalazione. Riprova.',
+        Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  /// «Da controllare» (solo amministratori): le segnalazioni con foto
+  /// nascoste o segnalate e quelle dette non affidabili, già lette dalla
+  /// mappa.
+  Future<void> _openModeration() async {
+    final moderation = _moderation;
+    final userId = Backend.userId;
+    if (moderation == null || userId == null || !_isAdmin) return;
+    await showModerationSheet(
+      context,
+      reports: ModerationService.toReview(_allObstacles),
+      service: moderation,
+      adminUid: userId,
+      loadPhoto: _obstacleService?.loadPhoto,
+    );
   }
 
   /// La propria segnalazione era sbagliata: si cancella davvero e non conta
@@ -3859,6 +3960,7 @@ class _MapScreenState extends State<MapScreen>
                           ? _openContributions
                           : null,
                       onOpenMapAccessibility: _openMapAccessibility,
+                      onOpenModeration: _isAdmin ? _openModeration : null,
                     ),
                   ],
                 ),

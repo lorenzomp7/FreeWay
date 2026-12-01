@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/obstacle.dart';
+import '../services/moderation_service.dart';
 import '../services/obstacle_reliability.dart';
 import '../services/obstacle_service.dart';
 import '../services/vote_band.dart';
@@ -72,6 +73,9 @@ enum ObstacleAction {
   /// cancella e non conta più nei punti.
   delete,
   thank,
+
+  /// «Segnala un problema»: foto o segnalazione non affidabile.
+  flag,
   passYes,
   passHard,
   passNo;
@@ -102,6 +106,7 @@ Future<ObstacleAction?> showObstacleDetailsSheet(
   PhotoLoader? loadPhoto,
   VoteBand? band,
   double? distance,
+  bool isAdmin = false,
 }) {
   return showAppBottomSheet<ObstacleAction>(
     context,
@@ -111,8 +116,114 @@ Future<ObstacleAction?> showObstacleDetailsSheet(
       loadPhoto: loadPhoto,
       band: band,
       distance: distance,
+      isAdmin: isAdmin,
     ),
   );
+}
+
+/// «Cosa non va?»: chiede il motivo della segnalazione di contenuti. I
+/// motivi della foto ci sono solo con [canFlagPhoto]; `null` se annullato.
+Future<FlagReason?> showFlagSheet(
+  BuildContext context, {
+  required bool canFlagPhoto,
+  required bool canFlagReport,
+}) {
+  return showAppBottomSheet<FlagReason>(
+    context,
+    (_) => FlagSheet(canFlagPhoto: canFlagPhoto, canFlagReport: canFlagReport),
+  );
+}
+
+class FlagSheet extends StatefulWidget {
+  const FlagSheet({
+    super.key,
+    required this.canFlagPhoto,
+    this.canFlagReport = true,
+  });
+
+  final bool canFlagPhoto;
+  final bool canFlagReport;
+
+  @override
+  State<FlagSheet> createState() => _FlagSheetState();
+}
+
+class _FlagSheetState extends State<FlagSheet> {
+  FlagReason? _selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final reasons = [
+      for (final reason in FlagReason.values)
+        if (reason.photo ? widget.canFlagPhoto : widget.canFlagReport) reason,
+    ];
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Center(child: DragHandle()),
+          const SheetHeader(
+            title: 'Cosa non va?',
+            subtitle: 'La segnalazione resta anonima per chi l\'ha fatta.',
+            icon: Icons.flag_outlined,
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Semantics(
+                container: true,
+                label: 'Motivo della segnalazione',
+                child: RadioGroup<FlagReason>(
+                  groupValue: _selected,
+                  onChanged: (value) => setState(() => _selected = value),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final reason in reasons)
+                        RadioListTile<FlagReason>(
+                          value: reason,
+                          title: Text(reason.label),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              border: Border(top: BorderSide(color: colors.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Annulla'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _selected == null
+                        ? null
+                        : () => Navigator.of(context).pop(_selected),
+                    child: const Text('Invia'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String _people(int n) => n == 1 ? '1 persona' : '$n persone';
@@ -576,10 +687,14 @@ class ObstacleDetailsSheet extends StatelessWidget {
     this.loadPhoto,
     this.band,
     this.distance,
+    this.isAdmin = false,
   });
 
   final Obstacle obstacle;
   final String? currentUserId;
+
+  /// L'amministratore vede anche le foto nascoste.
+  final bool isAdmin;
 
   /// Per leggere la foto, se la segnalazione ne ha una.
   final PhotoLoader? loadPhoto;
@@ -657,278 +772,356 @@ class ObstacleDetailsSheet extends StatelessWidget {
         ? _formattedDate
         : '$_formattedDate · $_timeAgo';
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+    final photoDoc = obstacle.photoDocument;
+    // Una foto nascosta in attesa di controllo la vedono solo chi l'ha
+    // scattata e l'amministratore: agli altri non si carica nemmeno.
+    final photoHiddenForMe =
+        photoDoc != null &&
+        photoDoc.photoHidden &&
+        !photoDoc.isReportedBy(currentUserId) &&
+        !isAdmin;
+    final canFlag =
+        !obstacle.isReportedBy(currentUserId) &&
+        (obstacle.canFlagPhotoBy(currentUserId) ||
+            obstacle.canFlagReportBy(currentUserId));
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+      ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Center(child: DragHandle()),
+              SheetHeader(
+                title: 'Ostacolo segnalato',
+                subtitle: obstacle.category,
+                icon: obstacle.icon,
+                color: obstacle.color,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (photoDoc != null && loadPhoto != null) ...[
+                            if (photoHiddenForMe)
+                              const HiddenPhotoPlaceholder()
+                            else ...[
+                              ObstaclePhoto(load: () => loadPhoto!(photoDoc.id)),
+                              if (photoDoc.photoHidden)
+                                _infoRow(
+                                  context,
+                                  Icons.visibility_off_outlined,
+                                  photoDoc.isReportedBy(currentUserId)
+                                      ? 'La tua foto è in revisione: gli altri '
+                                            'non la vedono'
+                                      : 'Foto nascosta agli altri in attesa di '
+                                            'controllo',
+                                ),
+                            ],
+                            const SizedBox(height: 12),
+                          ],
+                          Text(obstacle.type, style: textTheme.titleMedium),
+                          if (obstacle.reporterCount >= 2)
+                            _infoRow(
+                              context,
+                              Icons.groups_outlined,
+                              'Segnalato da ${obstacle.reporterCount} persone',
+                            ),
+                          if (obstacle.otherTypes.isNotEmpty)
+                            _infoRow(
+                              context,
+                              Icons.layers_outlined,
+                              'Anche: ${obstacle.otherTypes.join('; ')}',
+                            ),
+                          _infoRow(
+                            context,
+                            Icons.fact_check_outlined,
+                            'Affidabilità: '
+                            '${reliabilityOf(obstacle, DateTime.now()).level.label}',
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.schedule_rounded,
+                                color: colors.textTertiary,
+                                size: 15,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(when, style: textTheme.bodySmall),
+                              ),
+                            ],
+                          ),
+                          if (obstacle.expiresAt != null) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.hourglass_bottom_rounded,
+                                  color: colors.textTertiary,
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Ostacolo temporaneo: sparisce dalla mappa il '
+                                    '${_formatExpiry(obstacle)} se nessuno '
+                                    "conferma che c'è ancora.",
+                                    style: textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (obstacle.isRemoteUnconfirmed)
+                            _infoRow(
+                              context,
+                              Icons.travel_explore_rounded,
+                              'Segnalata da remoto: manca una conferma sul posto',
+                            ),
+                          if (notThereText(
+                                obstacle.notThereBy.length,
+                                obstacle.notThereRemoteBy.length,
+                              )
+                              case final text?)
+                            _infoRow(context, Icons.remove_done_rounded, text),
+                          if (obstacle.thankedBy.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.favorite_border_rounded,
+                                  color: colors.textTertiary,
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    thanksText(
+                                      obstacle.thankedBy.length,
+                                      mine: obstacle.hasReportBy(currentUserId),
+                                    ),
+                                    style: textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (obstacle.reportedImpact case final reported?) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Icon(
+                                  reported == ObstacleImpact.blocks
+                                      ? Icons.block_rounded
+                                      : Icons.speed_rounded,
+                                  color: colors.textTertiary,
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    reported == ObstacleImpact.blocks
+                                        ? "Secondo chi l'ha segnalato: blocca il "
+                                              'passaggio'
+                                        : "Secondo chi l'ha segnalato: si passa, "
+                                              'ma rallenta',
+                                    style: textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (passText(obstacle) case final text?)
+                            _infoRow(context, Icons.accessible_rounded, text),
+                          if (obstacle.confirmationCount > 0 ||
+                              obstacle.confirmedRemoteBy.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.verified_outlined,
+                                  color: colors.textTertiary,
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    _confirmationText,
+                                    style: textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (_remote &&
+                        distance != null &&
+                        !obstacle.isReportedBy(currentUserId)) ...[
+                      Text(
+                        'Sei a ${distanceText(distance!)}: le tue risposte si '
+                        'vedono, ma contano solo quelle date sul posto.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (obstacle.canVotePassBy(currentUserId, remote: _remote)) ...[
+                      Text(
+                        'Si riesce a passare in sedia a rotelle?',
+                        style: textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final vote in PassVote.values)
+                            OutlinedButton(
+                              onPressed: () => Navigator.of(
+                                context,
+                              ).pop(ObstacleAction.forVote(vote)),
+                              child: Text(vote.label),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    if (obstacle.canBeThankedBy(currentUserId)) ...[
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            Navigator.of(context).pop(ObstacleAction.thank),
+                        icon: const Icon(Icons.favorite_border_rounded, size: 19),
+                        label: const Text("Grazie a chi l'ha segnalato"),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (!obstacle.isReportedBy(currentUserId)) ...[
+                      OutlinedButton.icon(
+                        onPressed:
+                            obstacle.canBeConfirmedBy(
+                              currentUserId,
+                              remote: _remote,
+                            )
+                            ? () =>
+                                  Navigator.of(context).pop(ObstacleAction.confirm)
+                            : null,
+                        icon: const Icon(Icons.visibility_outlined, size: 19),
+                        label: Text(
+                          obstacle.canBeConfirmedBy(currentUserId, remote: _remote)
+                              ? (obstacle.isOutOfService
+                                    ? 'Confermo, è ancora fermo'
+                                    : "Confermo, c'è ancora")
+                              : 'Hai già confermato questo ostacolo',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    FilledButton.icon(
+                      onPressed: () =>
+                          Navigator.of(context).pop(ObstacleAction.remove),
+                      icon: const Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 19,
+                      ),
+                      label: Text(
+                        obstacle.isOutOfService
+                            ? 'Funziona di nuovo'
+                            : "L'ostacolo non c'è più",
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors.successSoft,
+                        foregroundColor: colors.success,
+                      ),
+                    ),
+                    if (obstacle.hasReportBy(currentUserId)) ...[
+                      const SizedBox(height: 4),
+                      TextButton.icon(
+                        onPressed: () =>
+                            Navigator.of(context).pop(ObstacleAction.delete),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                        label: const Text('Elimina la segnalazione: era sbagliata'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Rimuovendolo aiuti le altre persone a ricevere percorsi aggiornati.',
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.textTertiary,
+                      ),
+                    ),
+                    if (canFlag) ...[
+                      const SizedBox(height: 4),
+                      TextButton.icon(
+                        onPressed: () =>
+                            Navigator.of(context).pop(ObstacleAction.flag),
+                        icon: const Icon(Icons.flag_outlined, size: 19),
+                        label: const Text('Segnala un problema'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Al posto di una foto nascosta in attesa di controllo (non si carica).
+class HiddenPhotoPlaceholder extends StatelessWidget {
+  const HiddenPhotoPlaceholder({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Container(
+      height: 180,
+      width: double.infinity,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(14),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Center(child: DragHandle()),
-          SheetHeader(
-            title: 'Ostacolo segnalato',
-            subtitle: obstacle.category,
-            icon: obstacle.icon,
-            color: obstacle.color,
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceMuted,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (obstacle.hasPhoto && loadPhoto != null) ...[
-                        ObstaclePhoto(load: () => loadPhoto!(obstacle.id)),
-                        const SizedBox(height: 12),
-                      ],
-                      Text(obstacle.type, style: textTheme.titleMedium),
-                      if (obstacle.reporterCount >= 2)
-                        _infoRow(
-                          context,
-                          Icons.groups_outlined,
-                          'Segnalato da ${obstacle.reporterCount} persone',
-                        ),
-                      if (obstacle.otherTypes.isNotEmpty)
-                        _infoRow(
-                          context,
-                          Icons.layers_outlined,
-                          'Anche: ${obstacle.otherTypes.join('; ')}',
-                        ),
-                      _infoRow(
-                        context,
-                        Icons.fact_check_outlined,
-                        'Affidabilità: '
-                        '${reliabilityOf(obstacle, DateTime.now()).level.label}',
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.schedule_rounded,
-                            color: colors.textTertiary,
-                            size: 15,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(when, style: textTheme.bodySmall),
-                          ),
-                        ],
-                      ),
-                      if (obstacle.expiresAt != null) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.hourglass_bottom_rounded,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Ostacolo temporaneo: sparisce dalla mappa il '
-                                '${_formatExpiry(obstacle)} se nessuno '
-                                "conferma che c'è ancora.",
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (obstacle.isRemoteUnconfirmed)
-                        _infoRow(
-                          context,
-                          Icons.travel_explore_rounded,
-                          'Segnalata da remoto: manca una conferma sul posto',
-                        ),
-                      if (notThereText(
-                            obstacle.notThereBy.length,
-                            obstacle.notThereRemoteBy.length,
-                          )
-                          case final text?)
-                        _infoRow(context, Icons.remove_done_rounded, text),
-                      if (obstacle.thankedBy.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.favorite_border_rounded,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                thanksText(
-                                  obstacle.thankedBy.length,
-                                  mine: obstacle.hasReportBy(currentUserId),
-                                ),
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (obstacle.reportedImpact case final reported?) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              reported == ObstacleImpact.blocks
-                                  ? Icons.block_rounded
-                                  : Icons.speed_rounded,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                reported == ObstacleImpact.blocks
-                                    ? "Secondo chi l'ha segnalato: blocca il "
-                                          'passaggio'
-                                    : "Secondo chi l'ha segnalato: si passa, "
-                                          'ma rallenta',
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (passText(obstacle) case final text?)
-                        _infoRow(context, Icons.accessible_rounded, text),
-                      if (obstacle.confirmationCount > 0 ||
-                          obstacle.confirmedRemoteBy.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.verified_outlined,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                _confirmationText,
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                if (_remote &&
-                    distance != null &&
-                    !obstacle.isReportedBy(currentUserId)) ...[
-                  Text(
-                    'Sei a ${distanceText(distance!)}: le tue risposte si '
-                    'vedono, ma contano solo quelle date sul posto.',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (obstacle.canVotePassBy(currentUserId, remote: _remote)) ...[
-                  Text(
-                    'Si riesce a passare in sedia a rotelle?',
-                    style: textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final vote in PassVote.values)
-                        OutlinedButton(
-                          onPressed: () => Navigator.of(
-                            context,
-                          ).pop(ObstacleAction.forVote(vote)),
-                          child: Text(vote.label),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                if (obstacle.canBeThankedBy(currentUserId)) ...[
-                  OutlinedButton.icon(
-                    onPressed: () =>
-                        Navigator.of(context).pop(ObstacleAction.thank),
-                    icon: const Icon(Icons.favorite_border_rounded, size: 19),
-                    label: const Text("Grazie a chi l'ha segnalato"),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                if (!obstacle.isReportedBy(currentUserId)) ...[
-                  OutlinedButton.icon(
-                    onPressed:
-                        obstacle.canBeConfirmedBy(
-                          currentUserId,
-                          remote: _remote,
-                        )
-                        ? () =>
-                              Navigator.of(context).pop(ObstacleAction.confirm)
-                        : null,
-                    icon: const Icon(Icons.visibility_outlined, size: 19),
-                    label: Text(
-                      obstacle.canBeConfirmedBy(currentUserId, remote: _remote)
-                          ? (obstacle.isOutOfService
-                                ? 'Confermo, è ancora fermo'
-                                : "Confermo, c'è ancora")
-                          : 'Hai già confermato questo ostacolo',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                FilledButton.icon(
-                  onPressed: () =>
-                      Navigator.of(context).pop(ObstacleAction.remove),
-                  icon: const Icon(
-                    Icons.check_circle_outline_rounded,
-                    size: 19,
-                  ),
-                  label: Text(
-                    obstacle.isOutOfService
-                        ? 'Funziona di nuovo'
-                        : "L'ostacolo non c'è più",
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.successSoft,
-                    foregroundColor: colors.success,
-                  ),
-                ),
-                if (obstacle.hasReportBy(currentUserId)) ...[
-                  const SizedBox(height: 4),
-                  TextButton.icon(
-                    onPressed: () =>
-                        Navigator.of(context).pop(ObstacleAction.delete),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                    label: const Text('Elimina la segnalazione: era sbagliata'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors.textSecondary,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Text(
-                  'Rimuovendolo aiuti le altre persone a ricevere percorsi aggiornati.',
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textTertiary,
-                  ),
-                ),
-              ],
-            ),
+          Icon(Icons.visibility_off_outlined, color: colors.textTertiary),
+          const SizedBox(height: 8),
+          Text(
+            'Foto nascosta in attesa di controllo',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),

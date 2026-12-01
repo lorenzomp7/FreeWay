@@ -13,6 +13,7 @@ class TopBar extends StatelessWidget {
     this.onLogout,
     this.onOpenContributions,
     this.onOpenMapAccessibility,
+    this.onOpenModeration,
   });
 
   /// "Esci"; senza (nessun servizio dati, quindi nessun account) mancano
@@ -25,8 +26,15 @@ class TopBar extends StatelessWidget {
   /// "Accessibilità della mappa" nel menu; senza, la voce non c'è.
   final VoidCallback? onOpenMapAccessibility;
 
+  /// «Da controllare» nel menu, solo per l'amministratore; senza, la voce
+  /// non c'è.
+  final VoidCallback? onOpenModeration;
+
   /// Valore della voce "Accessibilità della mappa" nel menu.
   static const String mapAccessibilityValue = 'map-a11y';
+
+  /// Valore della voce «Da controllare» nel menu.
+  static const String moderationValue = 'moderation';
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +68,8 @@ class TopBar extends StatelessWidget {
                 showInfoSheet(context, value);
               } else if (value == mapAccessibilityValue) {
                 onOpenMapAccessibility?.call();
+              } else if (value == moderationValue) {
+                onOpenModeration?.call();
               } else {
                 showAccountSheet(context);
               }
@@ -78,6 +88,15 @@ class TopBar extends StatelessWidget {
                   child: const _MenuRow(
                     icon: Icons.accessibility_new_rounded,
                     text: 'Accessibilità della mappa',
+                  ),
+                ),
+              if (onOpenModeration != null)
+                PopupMenuItem<Object>(
+                  value: moderationValue,
+                  height: 46,
+                  child: const _MenuRow(
+                    icon: Icons.flag_outlined,
+                    text: 'Da controllare',
                   ),
                 ),
               if (onLogout != null) const PopupMenuDivider(),

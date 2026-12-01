@@ -193,6 +193,10 @@ class Obstacle {
     this.passNoRemoteBy = const [],
     this.members = const [],
     this.unreliableBy = const [],
+    this.photoFlaggedBy = const [],
+    this.photoHidden = false,
+    this.photoFlagRegistered = false,
+    this.photoReview,
   }) : _storedCategory = category;
 
   /// Più segnalazioni dello stesso problema raggruppate in lettura (vedi
@@ -238,6 +242,11 @@ class Obstacle {
       return best;
     }
 
+    // La foto del gruppo: la prima segnalazione con foto, preferendo quella
+    // del tipo principale.
+    final photo =
+        docs.where((d) => d.hasPhoto && d.type == principal.type).firstOrNull ??
+        docs.where((d) => d.hasPhoto).firstOrNull;
     ObstacleImpact? reported;
     for (final d in docs) {
       final impact = d.reportedImpact;
@@ -269,6 +278,10 @@ class Obstacle {
       passHardRemoteBy: union((d) => d.passHardRemoteBy),
       passNoRemoteBy: union((d) => d.passNoRemoteBy),
       unreliableBy: union((d) => d.unreliableBy),
+      photoFlaggedBy: photo?.photoFlaggedBy ?? const [],
+      photoHidden: photo?.photoHidden ?? false,
+      photoFlagRegistered: photo?.photoFlagRegistered ?? false,
+      photoReview: photo?.photoReview,
       members: List.unmodifiable(docs),
     );
   }
@@ -341,6 +354,22 @@ class Obstacle {
   /// 33): abbassa l'affidabilità mostrata, non nasconde nulla.
   final List<String> unreliableBy;
 
+  /// Chi ha segnalato un problema della foto (punto 33): persona o targa
+  /// riconoscibile, contenuto offensivo, foto non pertinente o non
+  /// aggiornata. I motivi sono in `moderazione/{id}_{uid}`.
+  final List<String> photoFlaggedBy;
+
+  /// La foto è nascosta in attesa di controllo: la vede solo chi l'ha
+  /// scattata (e l'amministratore).
+  final bool photoHidden;
+
+  /// Almeno una delle segnalazioni della foto viene da un account registrato.
+  final bool photoFlagRegistered;
+
+  /// Esito del controllo dell'amministratore: `'ok'` (la foto resta) o
+  /// `'rimossa'`.
+  final String? photoReview;
+
   final String? _storedCategory;
 
   /// Le segnalazioni raggruppate in questo ostacolo; vuoto per una
@@ -361,6 +390,38 @@ class Obstacle {
   };
 
   int get reporterCount => reporterIds.length;
+
+  /// La segnalazione di cui mostrare la foto: questa, o nel gruppo la prima
+  /// con foto preferendo quella del tipo principale; `null` senza foto.
+  Obstacle? get photoDocument {
+    if (members.isEmpty) return hasPhoto ? this : null;
+    return members.where((d) => d.hasPhoto && d.type == type).firstOrNull ??
+        members.where((d) => d.hasPhoto).firstOrNull;
+  }
+
+  /// [uid] può segnalare un problema della foto: non la propria, non
+  /// nascosta e una volta sola (un solo documento di moderazione per persona
+  /// e segnalazione, anche con «non affidabile»).
+  bool canFlagPhotoBy(String? uid) {
+    final doc = photoDocument;
+    return uid != null &&
+        doc != null &&
+        doc.userId != uid &&
+        !doc.photoHidden &&
+        !doc.photoFlaggedBy.contains(uid) &&
+        !doc.unreliableBy.contains(uid);
+  }
+
+  /// Le segnalazioni altrui che [uid] può ancora dire false o non
+  /// affidabili.
+  List<Obstacle> unreliableTargetsFor(String uid) => votableBy(
+    uid,
+    (d) => d.unreliableBy.contains(uid) || d.photoFlaggedBy.contains(uid),
+  );
+
+  /// [uid] può dire che la segnalazione è falsa o non affidabile.
+  bool canFlagReportBy(String? uid) =>
+      uid != null && unreliableTargetsFor(uid).isNotEmpty;
 
   /// Gli altri tipi segnalati nel gruppo, oltre a [type].
   List<String> get otherTypes => [
@@ -413,6 +474,14 @@ class Obstacle {
       passHardRemoteBy: _uids(data[PassVote.hard.remoteField]),
       passNoRemoteBy: _uids(data[PassVote.no.remoteField]),
       unreliableBy: _uids(data['unreliableBy']),
+      photoFlaggedBy: _uids(data['photoFlaggedBy']),
+      photoHidden: data['photoHidden'] == true,
+      photoFlagRegistered: data['photoFlagRegistered'] == true,
+      photoReview: switch (data['photoReview']) {
+        final String review when review == 'ok' || review == 'rimossa' =>
+          review,
+        _ => null,
+      },
     );
   }
 

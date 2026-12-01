@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
+import 'package:freeway/services/moderation_service.dart';
 import 'package:freeway/services/obstacle_reliability.dart';
 import 'package:freeway/services/vote_band.dart';
 import 'package:freeway/widgets/map_widgets.dart';
@@ -14,6 +17,8 @@ Widget sheet(
   String? userId = 'io',
   VoteBand? band,
   double? distance,
+  PhotoLoader? loadPhoto,
+  bool isAdmin = false,
 }) => MaterialApp(
   home: Scaffold(
     body: SingleChildScrollView(
@@ -22,6 +27,8 @@ Widget sheet(
         currentUserId: userId,
         band: band,
         distance: distance,
+        loadPhoto: loadPhoto,
+        isAdmin: isAdmin,
       ),
     ),
   ),
@@ -193,6 +200,99 @@ void main() {
         findsOneWidget,
       );
       handle.dispose();
+    });
+  });
+
+  group('segnalare foto e segnalazioni', () {
+    Obstacle withPhoto({bool hidden = false, String by = 'autore'}) => Obstacle(
+      id: 'p',
+      position: const LatLng(45.54, 10.22),
+      type: step,
+      userId: by,
+      hasPhoto: true,
+      photoHidden: hidden,
+      photoFlaggedBy: hidden ? const ['x'] : const [],
+    );
+
+    testWidgets('foto nascosta: agli altri non si carica', (tester) async {
+      final loaded = <String>[];
+      Future<Uint8List?> load(String id) async {
+        loaded.add(id);
+        return null;
+      }
+
+      await tester.pumpWidget(
+        sheet(withPhoto(hidden: true), loadPhoto: load),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Foto nascosta in attesa di controllo'), findsOneWidget);
+      expect(loaded, isEmpty);
+    });
+
+    testWidgets("l'autore vede la sua foto in revisione", (tester) async {
+      final loaded = <String>[];
+      Future<Uint8List?> load(String id) async {
+        loaded.add(id);
+        return null;
+      }
+
+      await tester.pumpWidget(
+        sheet(withPhoto(hidden: true, by: 'io'), loadPhoto: load),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('La tua foto è in revisione: gli altri non la vedono'),
+        findsOneWidget,
+      );
+      expect(find.text('Foto nascosta in attesa di controllo'), findsNothing);
+      expect(loaded, ['p']);
+      // L'autore non segnala la propria.
+      expect(find.text('Segnala un problema'), findsNothing);
+    });
+
+    testWidgets('«Segnala un problema» per chi non è l\'autore', (
+      tester,
+    ) async {
+      await tester.pumpWidget(sheet(withPhoto()));
+      expect(find.text('Segnala un problema'), findsOneWidget);
+    });
+
+    Future<void> openFlagSheet(
+      WidgetTester tester, {
+      required bool canFlagPhoto,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FlagSheet(canFlagPhoto: canFlagPhoto),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('«Cosa non va?»: 5 motivi con la foto, 1 senza', (
+      tester,
+    ) async {
+      await openFlagSheet(tester, canFlagPhoto: true);
+      expect(find.text('Cosa non va?'), findsOneWidget);
+      expect(find.byType(RadioListTile<FlagReason>), findsNWidgets(5));
+      for (final reason in FlagReason.values) {
+        expect(find.text(reason.label), findsOneWidget);
+      }
+      await openFlagSheet(tester, canFlagPhoto: false);
+      expect(find.byType(RadioListTile<FlagReason>), findsOneWidget);
+      expect(find.text(FlagReason.unreliable.label), findsOneWidget);
+    });
+
+    testWidgets('«Invia» si attiva solo dopo aver scelto', (tester) async {
+      await openFlagSheet(tester, canFlagPhoto: true);
+      FilledButton send() => tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Invia'),
+      );
+      expect(send().onPressed, isNull);
+      await tester.tap(find.text(FlagReason.outdated.label));
+      await tester.pump();
+      expect(send().onPressed, isNotNull);
     });
   });
 }

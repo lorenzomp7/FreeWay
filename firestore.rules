@@ -21,6 +21,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/foto/$(reportId);
     }
 
+    // Amministratore: chi ha un documento amministratori/{uid}, creato a mano
+    // dalla console di Firebase (vedi docs/firebase-setup.md). Costa una
+    // lettura: va sempre come ultima condizione di un ||.
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/amministratori/$(request.auth.uid));
+    }
+
     // Una segnalazione valida ha i campi scritti dall'app; la categoria è
     // facoltativa perché le versioni precedenti non la salvavano. Con
     // hasPhoto la foto va salvata nella stessa scrittura. impact è la
@@ -249,6 +257,97 @@ service cloud.firestore {
           || (!isGuest() && stampsNow('lastRemovalAt')));
     }
 
+    // --- Segnalazioni di contenuti (punti 33 e 59) --------------------------
+    // Chi segnala una foto o una segnalazione scrive moderazione/{id}_{uid}
+    // col motivo e, nella stessa scrittura, aggiunge il proprio uid alla
+    // segnalazione (photoFlaggedBy o unreliableBy) e l'ora in limiti/{uid}.
+
+    function flagPath(reportId) {
+      let flagId = reportId + '_' + request.auth.uid;
+      return /databases/$(database)/documents/moderazione/$(flagId);
+    }
+
+    // Motivi che riguardano la foto; 'falsa' riguarda la segnalazione.
+    function photoReasons() {
+      return ['persona', 'offensiva', 'non_pertinente', 'non_aggiornata'];
+    }
+
+    // Segnalazione della foto. photoFlagRegistered diventa vero se chi
+    // segnala ha un account. photoHidden resta vero o diventa
+    // esattamente: motivo grave ('persona', 'offensiva') non ancora
+    // controllato dall'amministratore (photoReview != 'ok'), oppure almeno
+    // due persone diverse di cui una registrata. La foto non si nasconde a
+    // piacere e non si lascia visibile quando va nascosta.
+    function validPhotoFlag(reportId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let registered = after.get('photoFlagRegistered', false);
+      let hidden = after.get('photoHidden', false);
+      return after.diff(before).affectedKeys()
+          .hasOnly(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
+        && before.get('hasPhoto', false) == true
+        && before.get('userId', '') != request.auth.uid
+        && addsOwnUid('photoFlaggedBy')
+        && registered is bool
+        && registered == (before.get('photoFlagRegistered', false) || !isGuest())
+        && hidden is bool
+        && photoFlagHides(getAfter(flagPath(reportId)), before, after, registered, hidden);
+    }
+
+    // [flag] è il documento di moderazione scritto insieme (una sola
+    // lettura per tutta la verifica).
+    function photoFlagHides(flag, before, after, registered, hidden) {
+      return flag != null
+        && flag.data.userId == request.auth.uid
+        && flag.data.reason in photoReasons()
+        && hidden == (before.get('photoHidden', false)
+          || (flag.data.reason in ['persona', 'offensiva']
+            && before.get('photoReview', '') != 'ok')
+          || (after.get('photoFlaggedBy', []).size() >= 2 && registered));
+    }
+
+    // «Falsa o non affidabile»: si aggiunge il proprio uid a unreliableBy,
+    // insieme al documento di moderazione. Non nasconde nulla.
+    function validUnreliableFlag(reportId) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['unreliableBy'])
+        && resource.data.get('userId', '') != request.auth.uid
+        && addsOwnUid('unreliableBy')
+        && isFalseFlag(getAfter(flagPath(reportId)));
+    }
+
+    function isFalseFlag(flag) {
+      return flag != null
+        && flag.data.userId == request.auth.uid
+        && flag.data.reason == 'falsa';
+    }
+
+    // Controllo dell'amministratore: mostra di nuovo la foto (photoReview
+    // 'ok'), la elimina (hasPhoto false, 'rimossa'), toglie la segnalazione
+    // dalla mappa (risolta a suo nome) o archivia le segnalazioni.
+    function validAdminReview() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let after = request.resource.data;
+      return changed.hasOnly(['photoHidden', 'photoFlaggedBy',
+          'photoFlagRegistered', 'photoReview', 'photoReviewedAt', 'hasPhoto',
+          'resolvedAt', 'resolvedBy', 'unreliableBy'])
+        && after.get('photoHidden', false) is bool
+        && after.get('photoFlaggedBy', []) is list
+        && after.get('unreliableBy', []) is list
+        && after.get('photoFlagRegistered', false) is bool
+        && (!('photoReview' in changed)
+          || (after.photoReview in ['ok', 'rimossa']
+            && after.get('photoReviewedAt', null) == request.time))
+        && (!('photoReviewedAt' in changed) || 'photoReview' in changed)
+        && (!('hasPhoto' in changed) || after.hasPhoto == false)
+        && (!('resolvedAt' in changed && 'resolvedBy' in changed)
+          || (!('resolvedAt' in resource.data)
+            && after.resolvedAt == request.time
+            && after.resolvedBy == request.auth.uid))
+        && (('resolvedAt' in changed) == ('resolvedBy' in changed))
+        && isAdmin();
+    }
+
     match /segnalazioni/{reportId} {
       // Le segnalazioni sono visibili a tutti gli utenti dell'app (ospiti inclusi).
       allow read: if signedIn();
@@ -261,9 +360,10 @@ service cloud.firestore {
 
       // Le uniche modifiche ammesse sono la conferma che l'ostacolo c'è
       // ancora, il voto "non c'è più", la risposta "si riesce a passare?"
-      // (sul posto o da remoto),
-      // il "grazie" a chi ha segnalato, "l'ostacolo non c'è più" (risolta) e
-      // il ritiro del proprio uid quando si eliminano i propri dati.
+      // (sul posto o da remoto), il "grazie" a chi ha segnalato, "l'ostacolo
+      // non c'è più" (risolta), il ritiro del proprio uid quando si
+      // eliminano i propri dati, le segnalazioni di contenuti e il controllo
+      // dell'amministratore.
       allow update: if signedIn()
         && (validConfirmation() || validNotThere() || validPassVote()
           || validRemoteConfirmation() || validRemoteNotThere()
@@ -276,7 +376,11 @@ service cloud.firestore {
           || withdrawsOwnVote('notThereRemoteBy')
           || withdrawsOwnVote('passYesRemoteBy')
           || withdrawsOwnVote('passHardRemoteBy')
-          || withdrawsOwnVote('passNoRemoteBy'));
+          || withdrawsOwnVote('passNoRemoteBy')
+          || withdrawsOwnVote('photoFlaggedBy')
+          || withdrawsOwnVote('unreliableBy')
+          || validPhotoFlag(reportId) || validUnreliableFlag(reportId)
+          || validAdminReview());
 
       // Le proprie segnalazioni si cancellano sempre, anche tutte insieme
       // ("Elimina account e dati"). "L'ostacolo non c'è più" su quelle degli
@@ -290,7 +394,14 @@ service cloud.firestore {
     // circa 500 KB). Sta in una collezione a parte perché la mappa carica le
     // segnalazioni senza le foto, che si leggono solo aprendo la scheda.
     match /foto/{reportId} {
-      allow read: if signedIn();
+      // Si legge una foto alla volta (nessun elenco): l'autore sempre, gli
+      // altri finché non è nascosta in attesa di controllo, l'amministratore
+      // sempre.
+      allow get: if signedIn()
+        && (resource.data.userId == request.auth.uid
+          || !get(reportPath(reportId)).data.get('photoHidden', false)
+          || isAdmin());
+      allow list: if false;
 
       // Solo insieme alla propria segnalazione, nella stessa scrittura.
       allow create: if signedIn()
@@ -304,8 +415,50 @@ service cloud.firestore {
         && getAfter(reportPath(reportId)).data.userId == request.auth.uid
         && getAfter(reportPath(reportId)).data.get('hasPhoto', false) == true;
 
-      // Si cancella solo insieme alla segnalazione.
-      allow delete: if signedIn() && !existsAfter(reportPath(reportId));
+      // Si cancella insieme alla segnalazione, o dall'amministratore
+      // («Elimina la foto»).
+      allow delete: if signedIn()
+        && (!existsAfter(reportPath(reportId)) || isAdmin());
+    }
+
+    // Segnalazioni di contenuti: un documento per segnalazione e persona
+    // (id = idSegnalazione + '_' + uid), con il motivo. Si crea insieme
+    // all'aggiornamento della segnalazione e di limiti/{uid}, al massimo una
+    // ogni 30 secondi; non si modifica. Leggono e cancellano solo chi l'ha
+    // scritto e l'amministratore.
+    match /moderazione/{flagId} {
+      function validFlag(data) {
+        let report = get(reportPath(data.reportId)).data;
+        let reportAfter = getAfter(reportPath(data.reportId)).data;
+        let field = data.reason == 'falsa' ? 'unreliableBy' : 'photoFlaggedBy';
+        return data.keys().hasOnly(['reportId', 'userId', 'reason', 'timestamp', 'guest'])
+          && data.keys().hasAll(['reportId', 'userId', 'reason', 'timestamp', 'guest'])
+          && data.reportId is string
+          && flagId == data.reportId + '_' + request.auth.uid
+          && data.userId == request.auth.uid
+          && data.timestamp == request.time
+          && data.reason in ['persona', 'offensiva', 'non_pertinente', 'non_aggiornata', 'falsa']
+          && data.guest == isGuest()
+          && report.get('userId', '') != request.auth.uid
+          && (data.reason == 'falsa' || report.get('hasPhoto', false) == true)
+          && !(request.auth.uid in report.get(field, []))
+          && request.auth.uid in reportAfter.get(field, []);
+      }
+
+      allow create: if signedIn()
+        && validFlag(request.resource.data)
+        && stampsNow('lastFlagAt');
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow delete: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Amministratori: documenti creati a mano dalla console di Firebase.
+    // Ognuno legge solo il proprio (per sapere se lo è); nessuno li scrive
+    // dall'app.
+    match /amministratori/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
     }
 
     // Viaggio condiviso in tempo reale ("Condividi il viaggio"). L'id del
@@ -386,10 +539,11 @@ service cloud.firestore {
       allow read: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['lastReportAt', 'lastRemovalAt', 'lastEntranceAt'])
+        && request.resource.data.keys().hasOnly(['lastReportAt', 'lastRemovalAt', 'lastEntranceAt', 'lastFlagAt'])
         && validStamp('lastReportAt', 30)
         && validStamp('lastRemovalAt', 10)
-        && validStamp('lastEntranceAt', 60);
+        && validStamp('lastEntranceAt', 60)
+        && validStamp('lastFlagAt', 30);
       // Si cancellano con l'account, ma non per saltare l'attesa: solo
       // quando i tempi minimi sono già passati.
       allow delete: if signedIn()
@@ -399,7 +553,9 @@ service cloud.firestore {
         && resource.data.get('lastRemovalAt', request.time - duration.value(1, 'h'))
           + duration.value(10, 's') <= request.time
         && resource.data.get('lastEntranceAt', request.time - duration.value(1, 'h'))
-          + duration.value(60, 's') <= request.time;
+          + duration.value(60, 's') <= request.time
+        && resource.data.get('lastFlagAt', request.time - duration.value(1, 'h'))
+          + duration.value(30, 's') <= request.time;
     }
 
     // Tutto il resto del database è chiuso.
