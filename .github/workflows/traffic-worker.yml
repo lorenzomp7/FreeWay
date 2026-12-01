@@ -5,9 +5,10 @@ name: Worker del traffico
 #   CLOUDFLARE_API_TOKEN  token Cloudflare con il modello "Edit Cloudflare Workers"
 #   CLOUDFLARE_ACCOUNT_ID ID dell'account Cloudflare
 #   TOMTOM_KEY            chiave API di TomTom (resta segreta nel Worker)
-#   HERE_API_KEY          chiave API di HERE (resta segreta nel Worker);
-#                         facoltativa: senza, le funzioni HERE restano spente
-# Senza i primi tre, prova il Worker ma non pubblica nulla. Avviato a mano,
+#   HERE_API_KEY          chiave API di HERE (resta segreta nel Worker)
+# Serve almeno una delle due chiavi: senza TomTom il traffico resta spento,
+# senza HERE le funzioni HERE. Senza i due secret di Cloudflare o senza
+# nessuna chiave, prova il Worker ma non pubblica nulla. Avviato a mano,
 # prova anche i servizi HERE dal vivo (4 richieste). Guida:
 # tools/traffic-worker/README.md
 on:
@@ -69,8 +70,8 @@ jobs:
         id: check
         working-directory: .
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$TOMTOM_KEY" ]; then
-            echo "::notice::Mancano CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID o TOMTOM_KEY: Worker non pubblicato."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || { [ -z "$TOMTOM_KEY" ] && [ -z "$HERE_API_KEY" ]; }; then
+            echo "::notice::Mancano CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID o una chiave (TOMTOM_KEY o HERE_API_KEY): Worker non pubblicato."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -86,7 +87,7 @@ jobs:
         run: |
           npx --yes wrangler@4 deploy | tee "$RUNNER_TEMP/deploy.log"
       - name: Salva la chiave TomTom come segreto del Worker
-        if: steps.check.outputs.enabled == 'true'
+        if: steps.check.outputs.enabled == 'true' && env.TOMTOM_KEY != ''
         run: printf '%s' "$TOMTOM_KEY" | npx --yes wrangler@4 secret put TOMTOM_KEY
       - name: Salva la chiave HERE come segreto del Worker
         if: steps.check.outputs.enabled == 'true' && env.HERE_API_KEY != ''
