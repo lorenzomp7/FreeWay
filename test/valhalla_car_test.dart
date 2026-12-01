@@ -398,6 +398,12 @@ void main() {
         expect(warning.meters, closeTo(12, 0.5));
         expect(warning.label, 'Gradini o scale per 15 m');
         expect(parsed.hasTerrainData, isFalse);
+        // Con gli indici del tracciato la scalinata ha anche una posizione:
+        // dopo circa 117 m, per 12 m.
+        final span = parsed.terrainSpans.single;
+        expect(span.kind, TerrainKind.steps);
+        expect(span.from, closeTo(116.8, 0.5));
+        expect(span.to, closeTo(128.8, 0.5));
 
         final route = (await valhallaService({
           'trip': valhallaTrip(withStairs, maneuvers: stairsManeuvers),
@@ -424,6 +430,8 @@ void main() {
         }).single;
         expect(route.warnings.single.kind, RouteWarningKind.steps);
         expect(route.warnings.single.meters, closeTo(20, 0.01));
+        // Senza indici non si sa dove sia.
+        expect(route.terrainSpans, isEmpty);
       });
 
       test('senza scale nessun avviso: punteggio 100, dati parziali', () async {
@@ -661,6 +669,44 @@ void main() {
           RoutingService.combineCarAndWalk(drive, walk, parking, 0);
       expect(combined.obstacleCount, 3);
       expect(combined.blockingCount, 1);
+    });
+
+    test('combineCarAndWalk sposta i tratti e copia «blocca»', () {
+      final drive = RouteOption(
+        points: const [start, parkingPoint],
+        distance: 900,
+        duration: 90,
+        steps: const [],
+        index: 0,
+      );
+      final step = Obstacle(
+        id: 'g',
+        position: const LatLng(45.5401, 10.22575),
+        type: 'Gradino che rende impossibile il passaggio',
+      );
+      final walk = RouteOption(
+        points: const [parkingPoint, end],
+        distance: 50,
+        duration: 40,
+        steps: const [],
+        index: 0,
+      )
+        ..obstaclesOnRoute = [ObstacleOnRoute(step, 22, 3, blocks: true)]
+        ..terrainSpans = const [
+          TerrainSpan(TerrainKind.slope, 10, 30, value: 2),
+        ];
+      final combined =
+          RoutingService.combineCarAndWalk(drive, walk, parking, 0);
+      // Il tratto in auto è lungo circa 429 m.
+      final driveLength = haversineDistance(start, parkingPoint);
+      final hit = combined.obstaclesOnRoute.single;
+      expect(hit.blocks, isTrue);
+      expect(hit.along, closeTo(driveLength + 22, 0.01));
+      final span = combined.terrainSpans.single;
+      expect(span.kind, TerrainKind.slope);
+      expect(span.value, 2);
+      expect(span.from, closeTo(driveLength + 10, 0.01));
+      expect(span.to, closeTo(driveLength + 30, 0.01));
     });
 
     test('tra due parcheggi conta chi ha meno ostacoli che bloccano',

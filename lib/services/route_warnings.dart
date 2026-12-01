@@ -25,6 +25,10 @@ const Map<int, String> _roughSurfaces = {
   18: 'grigliato erboso',
 };
 
+/// Nome italiano di un fondo sconnesso di OpenRouteService (per esempio
+/// "ghiaia"); `null` se il fondo non è sconnesso.
+String? roughSurfaceName(int code) => _roughSurfaces[code];
+
 const int _waytypeSteps = 8;
 const int _waytypeConstruction = 10;
 
@@ -152,6 +156,55 @@ List<RouteWarning> parseRouteWarnings(
         detail: _moderateDetail(maxModerateClass),
       ),
   ];
+}
+
+/// I tratti con una posizione dal campo `extras` di OpenRouteService, in
+/// metri dalla partenza di [points]: pendenze con classe diversa da 0
+/// (oltre i limiti solo se ci sono [limits]), fondi sconnessi, gradini e
+/// lavori. A differenza di [parseRouteWarnings] non somma e non scarta i
+/// tratti brevi: servono all'accessibilità per pezzi, agli avvisi sulla
+/// mappa e alla linea colorata per tratti.
+List<TerrainSpan> parseTerrainSpans(
+  Map<String, dynamic> extras,
+  List<LatLng> points, {
+  SlopeLimits? limits,
+}) {
+  if (points.length < 2) return const [];
+  final measure = PolylineMeasure(points);
+  final spans = <TerrainSpan>[];
+  void add(
+    TerrainKind kind,
+    int from,
+    int to, {
+    int value = 0,
+    bool over = false,
+  }) {
+    final start = measure.alongAtIndex(from);
+    final end = measure.alongAtIndex(to);
+    if (end <= start) return;
+    spans.add(TerrainSpan(kind, start, end, value: value, overLimit: over));
+  }
+
+  for (final (from, to, value) in _ranges(extras['waytype'])) {
+    if (value == _waytypeSteps) add(TerrainKind.steps, from, to);
+    if (value == _waytypeConstruction) add(TerrainKind.construction, from, to);
+  }
+  for (final (from, to, value) in _ranges(extras['steepness'])) {
+    if (value == 0) continue;
+    add(
+      TerrainKind.slope,
+      from,
+      to,
+      value: value,
+      over: limits != null && exceedsSlope(value, limits),
+    );
+  }
+  for (final (from, to, value) in _ranges(extras['surface'])) {
+    if (_roughSurfaces.containsKey(value)) {
+      add(TerrainKind.surface, from, to, value: value);
+    }
+  }
+  return spans;
 }
 
 Iterable<(int, int, int)> _ranges(Object? extra) sync* {

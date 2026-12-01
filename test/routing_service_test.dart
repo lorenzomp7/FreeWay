@@ -940,6 +940,39 @@ void main() {
       }
     });
 
+    test('ogni ostacolo sul percorso dice se blocca', () async {
+      final pothole = Obstacle(
+        id: 'p',
+        position: const LatLng(45.5400, 10.2215),
+        type: potholes,
+      );
+      final (client, _) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+
+      // In sedia a rotelle: il gradino è nell'elenco predefinito, le buche
+      // no.
+      final routes = await service.getRoutes(start, end, [obstacle, pothole]);
+      final both = routes.singleWhere((r) => r.obstacleCount == 2);
+      final blocks = {
+        for (final hit in both.obstaclesOnRoute) hit.obstacle.id: hit.blocks,
+      };
+      expect(blocks, {'o1': true, 'p': false});
+      expect(both.blockingCount, 1);
+
+      // A piedi blocca solo chi ha gravità «blocca», ma contano tutti.
+      final walk = (await service.getRoutes(
+        start,
+        end,
+        [obstacle, pothole],
+        mode: TravelMode.walking,
+      )).single;
+      final onFoot = {
+        for (final hit in walk.obstaclesOnRoute) hit.obstacle.id: hit.blocks,
+      };
+      expect(onFoot, {'o1': true, 'p': false});
+      expect(walk.blockingCount, 2);
+    });
+
     test('RouteOption.withPace copia gli ostacoli che bloccano', () {
       final route = RouteOption(
         points: const [start, end],

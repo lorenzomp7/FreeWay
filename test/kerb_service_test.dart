@@ -317,6 +317,32 @@ void main() {
       )!;
       expect(warning.count, 2);
       expect(warning.label, '2 cordoli oltre i tuoi limiti (fino a 6 cm)');
+      // Senza spostamento le posizioni sono quelle del tratto controllato.
+      expect(warning.positions, [10, 20]);
+    });
+
+    test('le posizioni sono solo dei cordoli oltre i limiti, spostate', () {
+      final warning = kerbWarning(
+        const [
+          KerbOnRoute(
+            position: k1,
+            along: 10,
+            heightCm: 4,
+            direction: KerbDirection.down,
+          ),
+          KerbOnRoute(
+            position: k2,
+            along: 20,
+            heightCm: 2,
+            direction: KerbDirection.up,
+          ),
+        ],
+        up: MaxKerb.three,
+        down: MaxKerb.three,
+        offset: 100,
+      )!;
+      expect(warning.count, 1);
+      expect(warning.positions, [110]);
     });
   });
 
@@ -480,6 +506,37 @@ void main() {
       expect(KerbService.walkPoints(car), hasLength(2));
       await service.annotate([car], RoutePreferences.defaults);
       expect(car.warnings, isEmpty);
+    });
+
+    test('in auto le posizioni contano anche il tratto in macchina', () async {
+      final service = KerbService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(overpassResponse), 200),
+        ),
+      );
+      // Circa 111 m in auto verso nord fino all'inizio di [eastward].
+      const driveStart = LatLng(45.539, 10.2200);
+      final car = option([
+        driveStart,
+        const LatLng(45.5395, 10.2200),
+        ...eastward,
+      ])..driveEndIndex = 1;
+      final offset = KerbService.walkOffset(car);
+      expect(
+        offset,
+        closeTo(haversineDistance(driveStart, eastward.first), 0.01),
+      );
+      expect(KerbService.walkOffset(option(eastward)), 0);
+
+      await service.annotate([car], RoutePreferences.defaults);
+
+      final warning = car.warnings.single;
+      expect(warning.kind, RouteWarningKind.highKerb);
+      // k1 (4 cm da scendere) è a circa 156 m dall'inizio del tratto a piedi.
+      expect(
+        warning.positions.single,
+        closeTo(offset + haversineDistance(eastward.first, k1), 0.5),
+      );
     });
 
     test('se Overpass non risponde i percorsi restano come sono', () async {

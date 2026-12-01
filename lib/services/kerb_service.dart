@@ -254,12 +254,16 @@ int _limitCm(MaxKerb limit) => (limit.meters * 100).round();
 
 /// Avviso «cordolo alto» per i cordoli più alti del limite di quel verso
 /// ([up] per salire, [down] per scendere, il più basso se il verso non si
-/// sa); `null` se sono tutti entro i limiti.
+/// sa); `null` se sono tutti entro i limiti. Le posizioni dei cordoli
+/// oltre i limiti ([RouteWarning.positions]) sono quelle di
+/// [KerbOnRoute.along] più [offset] (in auto, i metri prima del tratto a
+/// piedi).
 @visibleForTesting
 RouteWarning? kerbWarning(
   List<KerbOnRoute> kerbs, {
   required MaxKerb up,
   required MaxKerb down,
+  double offset = 0,
 }) {
   final strictest = up.meters <= down.meters ? up : down;
   final over = <(KerbOnRoute, int)>[];
@@ -272,6 +276,7 @@ RouteWarning? kerbWarning(
     if (kerb.heightCm > limit) over.add((kerb, limit));
   }
   if (over.isEmpty) return null;
+  final positions = [for (final (kerb, _) in over) kerb.along + offset];
   if (over.length == 1) {
     final (kerb, limit) = over.single;
     final where = switch (kerb.direction) {
@@ -287,6 +292,7 @@ RouteWarning? kerbWarning(
       count: 1,
       detail: '$where$height',
       limit: '$limit cm',
+      positions: positions,
     );
   }
   var highest = over.first;
@@ -301,6 +307,7 @@ RouteWarning? kerbWarning(
         ? 'fino a ${highest.$1.heightCm} cm'
         : 'anche non ribassati',
     limit: '${highest.$2} cm',
+    positions: positions,
   );
 }
 
@@ -357,6 +364,7 @@ class KerbService {
         kerbsOnRoute(walks[i], kerbs, crossings),
         up: prefs.maxKerbUp,
         down: prefs.maxKerbDown,
+        offset: walkOffset(route),
       );
       final warnings = route.warnings
           .where((w) => w.kind != RouteWarningKind.highKerb)
@@ -419,6 +427,14 @@ class KerbService {
     if (start >= route.points.length) return const [];
     return route.points.sublist(start);
   }
+
+  /// Metri dalla partenza del percorso al primo punto di [walkPoints]: in
+  /// auto la lunghezza del tratto in macchina, altrimenti 0. Trasforma le
+  /// posizioni dei cordoli sul tratto a piedi in posizioni sul percorso.
+  @visibleForTesting
+  static double walkOffset(RouteOption route) => route.usesCar
+      ? PolylineMeasure(route.points).alongAtIndex(route.driveEndIndex + 1)
+      : 0;
 
   /// Vertici del percorso a più di 10 m l'uno dall'altro, al massimo
   /// [maxQueryPoints]: con più punti `around` di Overpass segue la linea che

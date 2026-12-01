@@ -55,10 +55,17 @@ class RouteWarning {
     this.detail = '',
     this.count = 0,
     this.limit = '',
+    this.positions = const [],
   });
 
   final RouteWarningKind kind;
   final double meters;
+
+  /// Dove sono i punti dell'avviso, in metri dalla partenza del percorso
+  /// (in auto dalla partenza in macchina): per i cordoli, uno per ogni
+  /// cordolo oltre i limiti. Vuoto se la posizione non si sa (avvisi che
+  /// coprono tratti: per quelli valgono [RouteOption.terrainSpans]).
+  final List<double> positions;
 
   /// Per il traffico: punti del percorso su strade trafficate. Per i
   /// cordoli: quanti superano i limiti.
@@ -175,7 +182,12 @@ extension RouteDataLevelText on RouteDataLevel {
 
 /// Un ostacolo segnalato che il percorso incontra.
 class ObstacleOnRoute {
-  const ObstacleOnRoute(this.obstacle, this.along, this.offset);
+  const ObstacleOnRoute(
+    this.obstacle,
+    this.along,
+    this.offset, {
+    this.blocks = false,
+  });
 
   final Obstacle obstacle;
 
@@ -185,6 +197,71 @@ class ObstacleOnRoute {
 
   /// Metri tra l'ostacolo e il tracciato.
   final double offset;
+
+  /// L'utente non lo può superare: in sedia a rotelle secondo «Ostacoli che
+  /// non posso superare» (e voti, risposta di chi ha segnalato), a piedi se
+  /// la sua gravità è «blocca». Conta nel costo e nell'accessibilità del
+  /// tratto.
+  final bool blocks;
+}
+
+/// Tipo di tratto del terreno con una posizione lungo il percorso.
+enum TerrainKind {
+  /// Pendenza: [TerrainSpan.value] è la classe `steepness` di
+  /// OpenRouteService, da -5 a 5 (positiva in salita nel verso di marcia).
+  slope,
+
+  /// Fondo sconnesso: [TerrainSpan.value] è il codice `surface` di
+  /// OpenRouteService.
+  surface,
+
+  /// Gradini o scale (anche scale mobili, da Valhalla).
+  steps,
+
+  /// Tratto in costruzione.
+  construction,
+}
+
+/// Un tratto del percorso con una caratteristica del terreno, misurato in
+/// metri dalla partenza del percorso (in auto dalla partenza in macchina).
+///
+/// A differenza di [RouteWarning], che somma i metri per tipo, dice dove
+/// sta ogni tratto: serve all'accessibilità per pezzi (tratto peggiore) e
+/// servirà agli avvisi sulla mappa e alla linea colorata per tratti.
+class TerrainSpan {
+  const TerrainSpan(
+    this.kind,
+    this.from,
+    this.to, {
+    this.value = 0,
+    this.overLimit = false,
+  });
+
+  final TerrainKind kind;
+
+  /// Inizio e fine del tratto, in metri dalla partenza ([from] ≤ [to]).
+  final double from;
+  final double to;
+
+  /// Classe di pendenza (da -5 a 5) o codice del fondo di OpenRouteService;
+  /// 0 per gradini e lavori.
+  final int value;
+
+  /// Per le pendenze: oltre i limiti scelti dalla persona nel verso di
+  /// marcia.
+  final bool overLimit;
+
+  double get length => to - from;
+
+  /// Lo stesso tratto spostato di [meters] (per esempio dopo il tratto in
+  /// auto).
+  TerrainSpan shifted(double meters) => TerrainSpan(
+    kind,
+    from + meters,
+    to + meters,
+    value: value,
+    overLimit: overLimit,
+  );
 }
 
 /// Percorso pedonale proposto all'utente.
@@ -224,7 +301,16 @@ class RouteOption {
   String label = '';
 
   /// Difficoltà note lungo il tragitto, dalla più grave.
+  ///
+  /// Questa lista, [obstaclesOnRoute] e [terrainSpans] si sostituiscono
+  /// sempre con una nuova lista e non si modificano sul posto: costo e
+  /// accessibilità (`route_cost.dart`) si ricalcolano quando cambia la
+  /// lista, non il suo contenuto.
   List<RouteWarning> warnings = const [];
+
+  /// Tratti di pendenza, fondo sconnesso, gradini e lavori con la loro
+  /// posizione (OpenRouteService; per Valhalla solo le scale).
+  List<TerrainSpan> terrainSpans = const [];
 
   /// `true` se il servizio ha fornito pendenze e fondi stradali: senza questi
   /// dati (OSRM) l'assenza di avvisi non vuol dire che non ci siano difficoltà.
@@ -299,6 +385,7 @@ class RouteOption {
       ..isRecommended = isRecommended
       ..label = label
       ..warnings = warnings
+      ..terrainSpans = terrainSpans
       ..hasTerrainData = hasTerrainData
       ..ignoresPreferences = ignoresPreferences
       ..provider = provider

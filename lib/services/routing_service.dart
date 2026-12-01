@@ -192,14 +192,26 @@ class RoutingService {
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
 
     for (final route in candidates) {
-      final hits = obstaclesAlong(route.points, obstacles);
+      // A piedi blocca chi ha gravità «blocca»; in sedia a rotelle chi è
+      // in «Ostacoli che non posso superare» (o così per voti e risposta).
+      final hits = [
+        for (final hit in obstaclesAlong(route.points, obstacles))
+          ObstacleOnRoute(
+            hit.obstacle,
+            hit.along,
+            hit.offset,
+            blocks: walking
+                ? hit.obstacle.impact == ObstacleImpact.blocks
+                : blocksFor(hit.obstacle, blockingTypes),
+          ),
+      ];
       route
         ..obstaclesOnRoute = hits
         ..obstacleCount = hits.length
         // A piedi non si evita niente e ogni ostacolo conta come prima.
         ..blockingCount = walking
             ? hits.length
-            : hits.where((h) => blocksFor(h.obstacle, blockingTypes)).length;
+            : hits.where((h) => h.blocks).length;
       // A piedi il livello dei dati resta non classificato.
       if (!walking) route.dataLevel = dataLevelFor(route);
       // "La destinazione è sulla sinistra/destra", come in Google Maps.
@@ -633,6 +645,7 @@ class RoutingService {
       if (extras is Map<String, dynamic>) {
         route
           ..warnings = parseRouteWarnings(extras, points, limits: limits)
+          ..terrainSpans = parseTerrainSpans(extras, points, limits: limits)
           ..hasTerrainData = true;
       }
       result.add(route);
@@ -761,8 +774,10 @@ class RoutingService {
       }
       final points = <LatLng>[];
       final legs = <List<RouteStep>>[];
-      // Metri di scale e scale mobili, dalle manovre di Valhalla.
+      // Metri di scale e scale mobili, dalle manovre di Valhalla, e i loro
+      // indici nel tracciato unito (da convertire in metri alla fine).
       var stairsMeters = 0.0;
+      final stairs = <(int, int)>[];
       for (final rawLeg in trip['legs'] as List? ?? const []) {
         final leg = rawLeg as Map<String, dynamic>;
         final shape = decodePolyline(leg['shape'] as String? ?? '', 6);
@@ -779,6 +794,11 @@ class RoutingService {
           if (rawType == valhallaStepsEnter ||
               rawType == valhallaEscalatorEnter) {
             stairsMeters += _maneuverMeters(maneuver, points, offset);
+            final begin = (maneuver['begin_shape_index'] as num?)?.toInt();
+            final end = (maneuver['end_shape_index'] as num?)?.toInt();
+            if (begin != null && end != null) {
+              stairs.add((offset + begin, offset + end));
+            }
           }
           final names = maneuver['street_names'];
           final name = names is List && names.isNotEmpty
@@ -799,6 +819,16 @@ class RoutingService {
         }
       }
       if (points.length < 2) continue;
+      final measure = PolylineMeasure(points);
+      final stairSpans = <TerrainSpan>[
+        for (final (begin, end) in stairs)
+          if (measure.alongAtIndex(end) > measure.alongAtIndex(begin))
+            TerrainSpan(
+              TerrainKind.steps,
+              measure.alongAtIndex(begin),
+              measure.alongAtIndex(end),
+            ),
+      ];
       final summary = trip['summary'] as Map<String, dynamic>? ?? const {};
       result.add(
         RouteOption(
@@ -813,7 +843,9 @@ class RoutingService {
           ..warnings = [
             if (stairsMeters > 0)
               RouteWarning(RouteWarningKind.steps, stairsMeters),
-          ],
+          ]
+          // Solo le scale con gli indici del tracciato hanno una posizione.
+          ..terrainSpans = stairSpans,
       );
     }
     return result;
@@ -1035,6 +1067,8 @@ class RoutingService {
 
   /// Unisce il tratto in auto e quello in sedia a rotelle: l'arrivo al
   /// parcheggio diventa "Parcheggia" e gli ostacoli contano solo a piedi.
+  /// Ostacoli e tratti del terreno si spostano della lunghezza del tratto
+  /// in auto (fino al primo punto a piedi).
   @visibleForTesting
   static RouteOption combineCarAndWalk(
     RouteOption drive,
@@ -1088,9 +1122,18 @@ class RoutingService {
       ..blockingCount = walk.blockingCount
       ..obstaclesOnRoute = [
         for (final hit in walk.obstaclesOnRoute)
-          ObstacleOnRoute(hit.obstacle, hit.along + driveLength, hit.offset),
+          ObstacleOnRoute(
+            hit.obstacle,
+            hit.along + driveLength,
+            hit.offset,
+            blocks: hit.blocks,
+          ),
       ]
       ..warnings = walk.warnings
+      // Anche i tratti del terreno si misurano dalla partenza in auto.
+      ..terrainSpans = [
+        for (final span in walk.terrainSpans) span.shifted(driveLength),
+      ]
       ..ignoresPreferences = walk.ignoresPreferences
       ..hasTerrainData = walk.hasTerrainData
       ..provider = walk.provider

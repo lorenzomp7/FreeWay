@@ -109,4 +109,49 @@ void main() {
       expect(measure.length, closeTo(620, 3));
     });
   });
+
+  group('posizioni lungo il tracciato', () {
+    test('alongAtIndex dà i metri dalla partenza, con l\'indice limitato', () {
+      final measure = PolylineMeasure(dense);
+      expect(measure.alongAtIndex(0), 0);
+      expect(measure.alongAtIndex(15), closeTo(150, 1));
+      expect(measure.alongAtIndex(30), measure.length);
+      expect(measure.alongAtIndex(99), measure.length);
+      expect(measure.alongAtIndex(-3), 0);
+      expect(PolylineMeasure(const []).alongAtIndex(2), 0);
+    });
+
+    test('pointAt interpola dentro il tratto', () {
+      final measure = PolylineMeasure(const [a, b]);
+      final middle = measure.pointAt(150);
+      expect(middle.latitude, closeTo(45.54, 1e-9));
+      expect(haversineDistance(middle, const LatLng(45.54, midLng)), lessThan(1));
+      // Fuori dal percorso: gli estremi.
+      expect(measure.pointAt(-5), a);
+      expect(measure.pointAt(5000), b);
+      // Sul tracciato denso la ricerca binaria trova lo stesso punto.
+      expect(
+        haversineDistance(PolylineMeasure(dense).pointAt(150), middle),
+        lessThan(0.01),
+      );
+      expect(PolylineMeasure(const [a]).pointAt(40), a);
+    });
+
+    test('slice tiene i vertici in mezzo e taglia gli estremi', () {
+      final measure = PolylineMeasure(dense);
+      final part = measure.slice(95, 125);
+      // pointAt(95), i vertici a 100, 110 e 120 m, pointAt(125).
+      expect(part, hasLength(5));
+      expect(part.first, measure.pointAt(95));
+      expect(part[1], dense[10]);
+      expect(part[3], dense[12]);
+      expect(part.last, measure.pointAt(125));
+      // Oltre i limiti: tutto il tracciato.
+      final all = measure.slice(-10, 1000);
+      expect(all, hasLength(dense.length));
+      expect(all.first, dense.first);
+      expect(all.last, dense.last);
+      expect(PolylineMeasure(const []).slice(0, 10), isEmpty);
+    });
+  });
 }
