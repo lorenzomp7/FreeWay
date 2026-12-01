@@ -46,6 +46,16 @@ const InfoPage privacyPage = InfoPage(
         'utente, la foto se la aggiungi, conferme, voti "Non c\'è più", '
         '"Grazie" e risposte "Si riesce a passare?". Sono visibili a chi usa '
         'l’app. Non fotografare persone né targhe.',
+    'Voti e segnalazioni pesati sulla distanza: quando voti o segnali, '
+        'l’app confronta sul dispositivo la tua posizione con quella '
+        'dell’ostacolo. Sui server non salviamo la tua posizione, ma solo '
+        'in quale elenco finisce il tuo codice ("sul posto" o "da '
+        'lontano"): chi legge i dati può quindi capire che eri entro circa '
+        '200 m dall’ostacolo quando hai votato "sul posto".',
+    'Segnala un problema: se segnali una foto o una segnalazione, salviamo '
+        'il motivo, l’ora, il tuo codice utente e se sei ospite. Lo vedono '
+        'solo tu e chi controlla le segnalazioni; gli altri vedono soltanto '
+        'che la foto è nascosta o che la segnalazione è meno affidabile.',
     'Risposte "Com\'era l\'ingresso?": posizione, risposta, ora e codice '
         'utente.',
     'Viaggio condiviso: solo se lo attivi, la tua posizione e la '

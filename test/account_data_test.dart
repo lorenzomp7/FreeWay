@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,14 @@ void main() {
       entrances: [
         {'id': 'i1', 'answer': 'gradini'},
       ],
+      flags: [
+        {
+          'id': 'r9_u1',
+          'reportId': 'r9',
+          'reason': 'non_aggiornata',
+          'timestamp': Timestamp.fromMillisecondsSinceEpoch(0),
+        },
+      ],
       limits: {'lastReportAt': Timestamp.fromMillisecondsSinceEpoch(0)},
       device: {
         'freeway.saved_places': '[{"name":"Casa"}]',
@@ -37,6 +46,11 @@ void main() {
     expect(data['votiSulleSegnalazioniAltrui']['confirmedBy'], ['r2']);
     expect(data['votiSulleSegnalazioniAltrui']['thankedBy'], ['r3']);
     expect(data['risposteSugliIngressi'][0]['answer'], 'gradini');
+    expect(data['segnalazioniDiContenuti'][0]['reason'], 'non_aggiornata');
+    expect(
+      data['segnalazioniDiContenuti'][0]['timestamp'],
+      '1970-01-01T00:00:00.000Z',
+    );
     expect(data['limiti']['lastReportAt'], '1970-01-01T00:00:00.000Z');
     // I valori salvati come JSON tornano strutturati.
     expect(
@@ -54,7 +68,21 @@ void main() {
       'passYesBy',
       'passHardBy',
       'passNoBy',
+      'confirmedRemoteBy',
+      'notThereRemoteBy',
+      'passYesRemoteBy',
+      'passHardRemoteBy',
+      'passNoRemoteBy',
+      'photoFlaggedBy',
+      'unreliableBy',
     ]);
+  });
+
+  test('le regole permettono di ritirare ogni campo', () {
+    final rules = File('firestore.rules').readAsStringSync();
+    for (final field in AccountDataService.voteFields) {
+      expect(rules, contains("withdrawsOwnVote('$field')"), reason: field);
+    }
   });
 
   test("l'informativa è tra le schede e spiega diritti e servizi", () {

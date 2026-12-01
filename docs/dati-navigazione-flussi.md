@@ -24,7 +24,16 @@ resta da decidere.
   `segnalazioni`, `foto`, `limiti`), con conferme, voti, "grazie" e risposte
   "Si riesce a passare?" (elenchi di uid dentro la segnalazione) e la
   risposta facoltativa di chi segnala a "Si passa?" (campo `impact`:
-  `blocca` o `rallenta`).
+  `blocca` o `rallenta`). Voti e segnalazioni sono pesati sulla distanza
+  (punto 32): i voti dati da lontano stanno in elenchi a parte
+  (`confirmedRemoteBy`, `notThereRemoteBy`, `pass*RemoteBy`) e le
+  segnalazioni fatte da lontano hanno `remote: true`.
+- **Segnalazioni di contenuti** (punti 33 e 59): collezione `moderazione`,
+  un documento per segnalazione e persona con motivo, ora, uid e se è un
+  ospite; nella segnalazione gli elenchi `photoFlaggedBy` e `unreliableBy` e
+  i campi `photoHidden`, `photoFlagRegistered`, `photoReview`. Li leggono
+  solo chi ha segnalato e l'amministratore (collezione `amministratori`,
+  scritta a mano dalla console).
 - **Risposte "Com'era l'ingresso?"**: collezione `ingressi`.
 - **Viaggi condivisi**: collezione `viaggi`, con posizione e destinazione, solo
   quando l'utente condivide il viaggio (al massimo 4 ore).
@@ -35,7 +44,11 @@ resta da decidere.
 - **Sito**: GitHub Pages.
 
 Fuori dal viaggio condiviso, la posizione GPS, il mezzo scelto e i percorsi
-**non** vengono salvati sui server di FreeWay.
+**non** vengono salvati sui server di FreeWay. Per pesare i voti sulla
+distanza l'app confronta sul dispositivo la posizione con quella
+dell'ostacolo e salva solo in quale elenco finisce l'uid ("sul posto" o "da
+lontano"): un uid in un elenco "sul posto" rivela che la persona era entro
+circa 200 m dall'ostacolo quando ha votato. L'informativa lo dice.
 
 ### Raccomandazione: restare su Firebase, ma in UE
 
@@ -77,17 +90,23 @@ Alternative valutate:
   `lib/models/info_page.dart`.
 - **"I tuoi dati"** (menu informazioni):
   - *Copia i miei dati*: un JSON con profilo, proprie segnalazioni, conferme,
-    voti e "grazie" dati, risposte sugli ingressi, viaggi condivisi, limiti e
-    dati del dispositivo (artt. 15 e 20, accesso e portabilità).
+    voti e "grazie" dati (sul posto e da lontano), segnalazioni di contenuti
+    (`segnalazioniDiContenuti`), risposte sugli ingressi, viaggi condivisi,
+    limiti e dati del dispositivo (artt. 15 e 20, accesso e portabilità).
   - *Elimina account e dati*: cancella le proprie segnalazioni con le foto,
-    ritira il proprio uid da conferme, voti, "grazie" e risposte sul
-    passaggio, cancella risposte sugli ingressi, viaggi condivisi, limiti,
+    ritira il proprio uid da conferme, voti, "grazie", risposte sul
+    passaggio (anche da lontano) e segnalazioni di contenuti, cancella i
+    propri documenti di moderazione, risposte sugli ingressi, viaggi
+    condivisi, limiti,
     dati del dispositivo (anche le mappe senza rete) e l'account (art. 17). Se Firebase chiede un accesso recente,
     l'app lo dice: si esce, si rientra e si ripete.
 - **Regole di Firestore** (con 14 nuovi test, 107 in tutto):
   - le proprie segnalazioni si cancellano sempre, anche tutte insieme;
   - ognuno può ritirare il proprio uid da `confirmedBy`, `notThereBy`,
-    `thankedBy`, `passYesBy`, `passHardBy` e `passNoBy`;
+    `thankedBy`, `passYesBy`, `passHardBy`, `passNoBy`, dagli stessi elenchi
+    da lontano (`*RemoteBy`), da `photoFlaggedBy` e da `unreliableBy` (il
+    ritiro non rende visibile una foto nascosta);
+  - ognuno legge e cancella i propri documenti di `moderazione`;
   - le proprie risposte sugli ingressi si cancellano, e i propri viaggi
     condivisi si possono elencare (per cancellarli);
   - `limiti/{uid}` si cancella solo quando i tempi minimi sono già passati,

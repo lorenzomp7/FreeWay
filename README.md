@@ -185,13 +185,38 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   lì.
 - Durante la navigazione, passando a meno di 25 m da un ostacolo segnalato da
   altri l'app chiede "C'è ancora?" (anche a voce): "C'è ancora" lo conferma,
-  "Non c'è più" lo toglie (solo con un account, o se è tuo), "Non so" chiude.
+  "Non c'è più" lo toglie (solo con un account, o se è tuo), "Non sono
+  sicuro" chiude senza salvare nulla.
   Si chiede una volta per ostacolo e la domanda sparisce dopo 45 secondi o
   quando ci si allontana.
 - "Non c'è più" anche per gli ospiti: chi non può rimuovere una segnalazione
   altrui vota, e quando almeno due persone hanno detto che l'ostacolo non c'è
   più (dopo l'ultima conferma) l'app smette di mostrarlo e di usarlo nei
   percorsi. Una conferma successiva lo fa ricomparire.
+- Voti pesati sulla distanza (punto 32): entro 150 m più la precisione del
+  GPS (al massimo 200 m) un voto è "sul posto", altrimenti "da lontano" (anche
+  senza posizione o con una più vecchia di 2 minuti). I voti da lontano si
+  vedono nella scheda ("Non c'è più: 1 persona sul posto, 2 da lontano") ma
+  non tolgono l'ostacolo, non contano per "si passa" e non ne allungano la
+  durata; "L'ostacolo non c'è più" da lontano su una segnalazione altrui
+  diventa un voto. Una segnalazione fatta lontano dal punto scelto resta
+  "Segnalata da remoto" finché qualcuno non la conferma sul posto. La
+  posizione non si salva: solo in quale elenco finisce il voto.
+- Segnalazioni doppie raggruppate (punto 9): segnalazioni della stessa
+  categoria entro 10 m (25 m tra due cantieri) diventano un solo ostacolo,
+  con un pallino sul marker col numero di persone, "Segnalato da 3 persone"
+  e gli altri tipi nella scheda, la scadenza più lontana e un solo ostacolo
+  nel conteggio del percorso. La scheda mostra l'affidabilità (Da
+  verificare, Segnalato, Confermato da più persone) calcolata da persone
+  diverse, conferme recenti, voti da lontano (peso metà) e segnalazioni
+  "non affidabile".
+- "Segnala un problema" nella scheda (punti 33 e 59): persona o targa
+  riconoscibile, contenuto offensivo, foto non pertinente, foto non
+  aggiornata, segnalazione falsa o non affidabile. I primi due nascondono
+  subito la foto, gli altri motivi della foto con due persone (almeno una
+  con un account); "falsa" abbassa l'affidabilità. La foto nascosta la
+  vedono solo chi l'ha scattata ("in revisione") e l'amministratore, che la
+  controlla da "Da controllare" nel menu (vedi docs/firebase-setup.md).
 - All'arrivo l'app chiede "Com'era l'ingresso?" (Accessibile, Con gradini,
   Non l'ho trovato), anche a voce. La domanda si chiude da sola dopo 60
   secondi e compare al massimo 2 volte al giorno e 5 alla settimana. Le
@@ -478,13 +503,15 @@ installare nulla in locale. La guida, tutta da browser, è in
 - solo gli utenti che hanno fatto accesso (anche come ospiti) le vedono;
 - una segnalazione si crea solo a proprio nome, con l'ora del server e con i
   soli campi `lat`, `lng`, `type`, `category` (facoltativo), `timestamp`,
-  `userId`, `hasPhoto` (facoltativo) e `impact` (facoltativo, `blocca` o
-  `rallenta`, non modificabile) validi;
+  `userId`, `hasPhoto` (facoltativo), `impact` (facoltativo, `blocca` o
+  `rallenta`, non modificabile) e `remote` (facoltativo, solo `true`) validi;
 - la foto (`foto/{id}`) si salva solo nella stessa scrittura della propria
   segnalazione con `hasPhoto`, è lunga al massimo 700.000 caratteri in base64
   (circa 500 KB), non si modifica e si cancella solo insieme alla
-  segnalazione. Le foto stanno in Firestore e non in Firebase Storage, che
-  ora richiede il piano a pagamento Blaze;
+  segnalazione o dall'amministratore. Si legge una foto alla volta (nessuno
+  può elencarle); una foto nascosta (`photoHidden`) la leggono solo chi l'ha
+  scattata e l'amministratore. Le foto stanno in Firestore e non in Firebase
+  Storage, che ora richiede il piano a pagamento Blaze;
 - un viaggio condiviso (`viaggi/{id}`, con id lungo e casuale) si legge solo
   conoscendone l'id e finché non scade, anche senza account; nessuno può
   elencare i viaggi. Lo crea solo chi viaggia, a proprio nome e per al
@@ -505,6 +532,17 @@ installare nulla in locale. La guida, tutta da browser, è in
   `confirmedBy`, a `notThereBy`, a `thankedBy` (il "grazie", con
   `lastThankAt`) o a una sola tra `passYesBy`, `passHardBy` e `passNoBy`
   (con `lastPassVoteAt`), una sola volta e non sulle proprie segnalazioni;
+  i voti da lontano vanno negli stessi elenchi con `Remote` (con
+  `lastRemoteVoteAt`, senza toccare le ore dei voti sul posto), e un voto sul
+  posto dopo uno da lontano sposta il proprio uid nella stessa scrittura;
+- le segnalazioni di contenuti scrivono `moderazione/{idSegnalazione}_{uid}`
+  (motivo, ora del server, uid, se è un ospite), il proprio uid in
+  `photoFlaggedBy` o `unreliableBy` e `lastFlagAt` in `limiti/{uid}` (una
+  ogni 30 secondi), tutto insieme; `photoHidden` diventa vero solo nei casi
+  previsti. I documenti di moderazione li leggono e cancellano solo chi li ha
+  scritti e l'amministratore (`amministratori/{uid}`, creato a mano dalla
+  console), che può anche rimettere visibile o eliminare la foto e togliere
+  la segnalazione dalla mappa;
 - per eliminare i propri dati ("Elimina account e dati") si può togliere il
   proprio uid da ciascuno di questi elenchi, senza cambiare altro, elencare e
   cancellare i propri viaggi condivisi e cancellare `limiti/{uid}` quando i

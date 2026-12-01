@@ -35,7 +35,8 @@ class AccountDataService {
 
   /// Campi delle segnalazioni altrui che contengono il proprio uid:
   /// conferme, voti "Non c'è più", "Grazie" e risposte "Si riesce a
-  /// passare?".
+  /// passare?" (sul posto e da lontano), segnalazioni della foto e di
+  /// segnalazioni non affidabili.
   static const List<String> voteFields = [
     'confirmedBy',
     'notThereBy',
@@ -43,11 +44,19 @@ class AccountDataService {
     'passYesBy',
     'passHardBy',
     'passNoBy',
+    'confirmedRemoteBy',
+    'notThereRemoteBy',
+    'passYesRemoteBy',
+    'passHardRemoteBy',
+    'passNoRemoteBy',
+    'photoFlaggedBy',
+    'unreliableBy',
   ];
 
   /// Tutti i dati legati all'account, in JSON leggibile: profilo, proprie
-  /// segnalazioni, conferme e voti dati, limiti e i dati salvati su questo
-  /// dispositivo (ricerche recenti, luoghi salvati, impostazioni).
+  /// segnalazioni, conferme e voti dati, segnalazioni di contenuti, limiti
+  /// e i dati salvati su questo dispositivo (ricerche recenti, luoghi
+  /// salvati, impostazioni).
   Future<String> exportJson() async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Nessun utente');
@@ -65,6 +74,10 @@ class AccountDataService {
     final trips = await _firestore
         .collection('viaggi')
         .where('ownerId', isEqualTo: uid)
+        .get();
+    final flags = await _firestore
+        .collection('moderazione')
+        .where('userId', isEqualTo: uid)
         .get();
     Map<String, dynamic>? limits;
     try {
@@ -93,6 +106,9 @@ class AccountDataService {
       sharedTrips: [
         for (final d in trips.docs) {'id': d.id, ...d.data()},
       ],
+      flags: [
+        for (final d in flags.docs) {'id': d.id, ...d.data()},
+      ],
       limits: limits,
       device: {
         for (final key in preferences.getKeys())
@@ -109,6 +125,7 @@ class AccountDataService {
     required Map<String, List<String>> votes,
     List<Map<String, dynamic>> entrances = const [],
     List<Map<String, dynamic>> sharedTrips = const [],
+    List<Map<String, dynamic>> flags = const [],
     Map<String, dynamic>? limits,
     Map<String, Object?> device = const {},
   }) {
@@ -140,20 +157,23 @@ class AccountDataService {
       'votiSulleSegnalazioniAltrui': votes,
       'risposteSugliIngressi': plain(entrances),
       'viaggiCondivisi': plain(sharedTrips),
+      'segnalazioniDiContenuti': plain(flags),
       'limiti': plain(limits),
       'suQuestoDispositivo': plain(device),
       'nota':
           'Le foto delle segnalazioni sono nella collezione "foto" con lo '
           'stesso id della segnalazione. La posizione GPS non viene salvata '
-          'sui server di FreeWay.',
+          'sui server di FreeWay: dei voti si salva solo se erano dati sul '
+          'posto o da lontano (in quale elenco è il tuo codice).',
     };
     return const JsonEncoder.withIndent('  ').convert(data);
   }
 
-  /// Elimina le proprie segnalazioni (con le foto), ritira conferme, voti e
-  /// "grazie" dati alle segnalazioni degli altri, cancella le risposte sugli
-  /// ingressi, i viaggi condivisi, i limiti e i dati salvati sul
-  /// dispositivo, poi l'account.
+  /// Elimina le proprie segnalazioni (con le foto), ritira conferme, voti,
+  /// "grazie" e segnalazioni di contenuti dati alle segnalazioni degli
+  /// altri, cancella le risposte sugli ingressi, i viaggi condivisi, i
+  /// documenti di moderazione, i limiti e i dati salvati sul dispositivo,
+  /// poi l'account.
   Future<DeletionResult> deleteEverything() async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Nessun utente');
@@ -180,6 +200,7 @@ class AccountDataService {
     for (final (collection, owner) in [
       ('ingressi', 'userId'),
       ('viaggi', 'ownerId'),
+      ('moderazione', 'userId'),
     ]) {
       final docs = await _firestore
           .collection(collection)
@@ -214,8 +235,9 @@ class AccountDataService {
   }
 
   /// I limiti si cancellano solo quando i tempi minimi (30 s dall'ultima
-  /// segnalazione, 10 s dall'ultima rimozione, 60 s dall'ultima risposta
-  /// sull'ingresso) sono passati: se serve si aspetta e si riprova una volta.
+  /// segnalazione e dall'ultima segnalazione di contenuti, 10 s dall'ultima
+  /// rimozione, 60 s dall'ultima risposta sull'ingresso) sono passati: se
+  /// serve si aspetta e si riprova una volta.
   Future<void> _deleteLimits(String uid) async {
     final ref = _firestore.collection('limiti').doc(uid);
     try {

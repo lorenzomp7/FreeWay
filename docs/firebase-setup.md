@@ -93,7 +93,29 @@ contenuto di `firestore.rules` → **Pubblica**.
 - Titolare e contatto vanno scritti anche nell'informativa dell'app
   (`kPrivacyController` e `kPrivacyContact` in `lib/models/info_page.dart`).
 
-## 8. Facoltativo
+## 8. Amministratore delle segnalazioni di contenuti
+
+Chi controlla le foto e le segnalazioni segnalate dagli utenti (punti 33 e
+59: voce «Da controllare» nel menu informazioni) è amministratore se esiste
+il documento `amministratori/{uid}`. L'app non può crearlo: si fa a mano.
+
+1. **Authentication → Users**: cerca l'account (deve essere registrato, non
+   ospite) e copia il suo **User UID**.
+2. **Firestore Database → Dati → Avvia raccolta** (la prima volta) con ID
+   raccolta `amministratori`; altrimenti apri la raccolta `amministratori` e
+   **Aggiungi documento**.
+3. **ID documento**: incolla l'UID. Nessun campo serve: salva il documento
+   vuoto (se la console chiede un campo, aggiungi per esempio `nota`
+   stringa con il nome della persona).
+4. Nell'app esci e rientra con quell'account: nel menu informazioni compare
+   «Da controllare».
+
+Per togliere il ruolo cancella il documento. Le regole leggono questa
+raccolta con `exists()` (una lettura per i controlli dell'amministratore);
+ognuno può leggere solo il proprio documento e nessuno può scriverla
+dall'app.
+
+## 9. Facoltativo
 
 - **App Check** contro bot e script: vedi il README ("Firebase App Check").
 - **Avvisi di spesa**: il piano Spark è gratuito e si ferma ai limiti, non
