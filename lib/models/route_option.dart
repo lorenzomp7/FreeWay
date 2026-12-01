@@ -335,7 +335,8 @@ class RouteOption {
   }
 
   /// Punteggio di accessibilità (0-100) in base agli ostacoli segnalati che
-  /// bloccano ([blockingCount]) e alle difficoltà gravi (gradini, salite ripide, lavori) sul tragitto.
+  /// bloccano ([blockingCount]) e alle difficoltà gravi (gradini, salite
+  /// ripide, lavori) sul tragitto.
   /// `null` se i dati non sono verificati ([RouteDataLevel.unverified]):
   /// senza dati sul terreno l'assenza di avvisi non vuol dire nulla.
   int? get accessibilityScore {

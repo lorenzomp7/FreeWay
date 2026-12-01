@@ -377,9 +377,11 @@ class KerbService {
   /// Dopo i cordoli, senza riordinare e senza riscrivere le altre
   /// etichette («Meno traffico», «Più corto»…): un percorso che ora supera i
   /// limiti non è più «Consigliato» e, se è il primo e i dati sono
-  /// verificati, si chiama «Oltre i limiti» come per le pendenze; il primo
-  /// che torna nei limiti torna «Consigliato». [exceededBefore] dice, per i
-  /// primi percorsi, se superavano i limiti prima.
+  /// verificati, si chiama «Oltre i limiti» come per le pendenze. Il primo
+  /// che torna nei limiti torna «Evita ostacoli» se gli altri hanno ostacoli
+  /// che non si superano, altrimenti «Consigliato» (in auto sempre
+  /// «Consigliato»). [exceededBefore] dice, per i primi percorsi, se
+  /// superavano i limiti prima.
   @visibleForTesting
   static void relabel(List<RouteOption> routes, List<bool> exceededBefore) {
     for (var i = 0; i < exceededBefore.length && i < routes.length; i++) {

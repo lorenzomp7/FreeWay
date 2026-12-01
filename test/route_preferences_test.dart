@@ -359,6 +359,31 @@ void main() {
       final broken = await RoutePreferences.load();
       expect(broken.sameRestrictions(RoutePreferences.defaults), isTrue);
 
+      // Il JSON rovinato non fa perdere l'elenco degli ostacoli, che sta in
+      // chiavi a parte.
+      const potholes = 'Buche o pavimentazione accidentata';
+      const step = 'Gradino che rende impossibile il passaggio';
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.storageKey: '{rotto',
+        'freeway.route_preferences.avoid_added': [potholes],
+        'freeway.route_preferences.avoid_removed': [step],
+      });
+      final keptList = await RoutePreferences.load();
+      expect(
+        keptList.blockingTypes,
+        {...kDefaultBlockingTypes, potholes}..remove(step),
+      );
+      const defaults = RoutePreferences.defaults;
+      expect(keptList.maxUphill, defaults.maxUphill);
+      expect(keptList.maxDownhill, defaults.maxDownhill);
+      expect(keptList.maxKerbUp, defaults.maxKerbUp);
+      expect(keptList.maxKerbDown, defaults.maxKerbDown);
+      expect(keptList.minWidth, defaults.minWidth);
+      expect(keptList.avoidRoughSurfaces, defaults.avoidRoughSurfaces);
+      expect(keptList.pace, defaults.pace);
+      expect(keptList.avoidStepsOnFoot, defaults.avoidStepsOnFoot);
+      expect(keptList.hasDefaultRestrictions, isTrue);
+
       // Un campo mancante o sconosciuto prende il valore predefinito.
       SharedPreferences.setMockInitialValues({
         RoutePreferences.storageKey: '{"uphill": "ten", "downhill": "boh"}',
@@ -416,6 +441,30 @@ void main() {
       expect(loaded.maxDownhill, MaxIncline.three);
       expect(loaded.pace, TravelPace.slow);
       expect(loaded.blockingTypes, kDefaultBlockingTypes);
+    });
+
+    test('le opzioni vecchie si convertono e l\'elenco resta', () async {
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.legacyStorageKey: ['three', 'ten', 'true', 'fast'],
+        'freeway.route_preferences.avoid_added': [potholes],
+        'freeway.route_preferences.avoid_removed': [step],
+      });
+      final expected = {...kDefaultBlockingTypes, potholes}..remove(step);
+      final loaded = await RoutePreferences.load();
+      expect(loaded.maxUphill, MaxIncline.three);
+      expect(loaded.maxDownhill, MaxIncline.three);
+      expect(loaded.maxKerbUp, MaxKerb.ten);
+      expect(loaded.maxKerbDown, MaxKerb.ten);
+      expect(loaded.avoidRoughSurfaces, isTrue);
+      expect(loaded.pace, TravelPace.fast);
+      expect(loaded.blockingTypes, expected);
+
+      await loaded.save();
+      final stored = await SharedPreferences.getInstance();
+      expect(stored.containsKey(RoutePreferences.legacyStorageKey), isFalse);
+      final reloaded = await RoutePreferences.load();
+      expect(reloaded.blockingTypes, expected);
+      expect(reloaded.sameRestrictions(loaded), isTrue);
     });
 
     test('un tipo che l\'app non conosce più si ignora', () async {

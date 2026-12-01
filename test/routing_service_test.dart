@@ -799,10 +799,10 @@ void main() {
 
       expect(bodies, hasLength(1));
       // Limiti e scale sì (N°6, N°48), zone da evitare no.
-      expect(
-        (bodies.single['options'] as Map).containsKey('avoid_polygons'),
-        isFalse,
-      );
+      final options = bodies.single['options'] as Map;
+      expect(options.containsKey('avoid_polygons'), isFalse);
+      expect(options['avoid_features'], ['steps']);
+      expect(options['profile_params']['restrictions'], isA<Map>());
       expect(route.obstacleCount, 1);
       expect(route.blockingCount, 0);
       expect(route.obstaclesOnRoute.single.obstacle.id, 's');
@@ -852,10 +852,10 @@ void main() {
       )).single;
 
       expect(bodies, hasLength(1));
-      expect(
-        (bodies.single['options'] as Map).containsKey('avoid_polygons'),
-        isFalse,
-      );
+      final options = bodies.single['options'] as Map;
+      expect(options.containsKey('avoid_polygons'), isFalse);
+      expect(options['avoid_features'], ['steps']);
+      expect(options['profile_params']['restrictions'], isA<Map>());
       expect(route.obstacleCount, 1);
       expect(route.blockingCount, 0);
       expect(route.accessibilityScore, 100);

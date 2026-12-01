@@ -64,7 +64,14 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   `routing.openstreetmap.de` e prova una deviazione intorno al primo ostacolo
   che blocca. Ogni percorso riceve un punteggio di accessibilità in base agli
   ostacoli che bloccano lungo il tragitto (misurati dal tratto più vicino, non
-  dai soli vertici).
+  dai soli vertici). La scheda dice quale servizio ha calcolato il percorso e
+  quanto sono completi i dati: completi con OpenRouteService, parziali con
+  Valhalla (che segnala solo le scale), non verificati con OSRM. Un percorso
+  OSRM non ha punteggio («Non verificato»), non è mai «Consigliato» e passa
+  dopo quelli verificati, con l'avviso «Percorso a piedi non controllato per
+  la sedia a rotelle: possibili gradini». Con "A piedi" l'app cerca il
+  percorso più veloce (profilo `foot-walking` o pedonale di OSRM) e conta
+  gli ostacoli senza deviare.
 - Gravità degli ostacoli: ogni tipo ha una gravità tipica (`kObstacleImpact`
   in `lib/models/obstacle.dart`): «blocca» (mancanza di rampa o ascensore,
   gradino, tratto troppo ripido, tornelli, ascensore fuori servizio,
@@ -78,14 +85,7 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   Gli altri restano sulla mappa e nel conteggio («2 ostacoli superabili»).
   Se gli ostacoli da evitare superano il limite del servizio (100 per
   OpenRouteService, 60 per Valhalla) entrano prima i più gravi, poi i più
-  vicini alla linea che unisce partenza, tappe e arrivo. La scheda dice quale servizio ha calcolato il percorso e
-  quanto sono completi i dati: completi con OpenRouteService, parziali con
-  Valhalla (che segnala solo le scale), non verificati con OSRM. Un percorso
-  OSRM non ha punteggio («Non verificato»), non è mai «Consigliato» e passa
-  dopo quelli verificati, con l'avviso «Percorso a piedi non controllato per
-  la sedia a rotelle: possibili gradini». Con "A piedi" l'app cerca il
-  percorso più veloce (profilo `foot-walking` o pedonale di OSRM) e conta
-  gli ostacoli senza deviare.
+  vicini alla linea che unisce partenza, tappe e arrivo.
 - Modalità "In auto", per chi guida o viene accompagnato: l'app cerca su
   OpenStreetMap i parcheggi per disabili entro 500 m dalla destinazione,
   calcola il tragitto in auto (OSRM) fino ai due più vicini e da lì il
@@ -268,7 +268,10 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   scendere, separati (3, 6 o 10 cm), larghezza minima del passaggio (70, 80,
   90 cm o 1,2 m, dove è nota) ed "Evita ciottoli, ghiaia e sterrato",
   passati sempre al profilo carrozzina di OpenRouteService
-  (`profile_params.restrictions`, con `avoid_features: steps`). I valori
+  (`profile_params.restrictions`, con `avoid_features: steps`). "Ostacoli
+  che non posso superare" apre l'elenco dei 14 tipi di ostacolo: solo quelli
+  scelti diventano zone da evitare ("Predefiniti" riporta i 6 che bloccano).
+  I valori
   iniziali sono quelli del profilo «carrozzina manuale» di Route4U: salita
   7%, discesa 10%, cordoli 3 cm, larghezza 70 cm; chi aveva i vecchi
   predefiniti (6%, 6 cm) passa a questi, quindi i cordoli diventano più
@@ -294,10 +297,7 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   ma uno che ora supera i limiti perde «Consigliato». A piedi
   c'è "Evita scale" (passeggino, deambulatore, bastone): `avoid_features:
   steps` sul profilo `foot-walking`; se non c'è un percorso senza scale, o
-  si arriva a OSRM, l'app lo dice. "Ostacoli che non posso superare" apre
-  l'elenco dei 14 tipi di ostacolo: solo quelli scelti diventano zone da
-  evitare ("Predefiniti" riporta i 6 che bloccano). Nello stesso pannello la
-  velocità
+  si arriva a OSRM, l'app lo dice. Nello stesso pannello la velocità
   personale (lenta, normale, veloce) corregge tutti i tempi. Le scelte
   restano sul dispositivo (`freeway.route_preferences.v2`, in JSON; quelle
   delle versioni precedenti si convertono alla prima apertura; l'elenco
