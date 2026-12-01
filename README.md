@@ -262,11 +262,13 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   mostra il migliore senza (sempre senza scale) e lo dice. I cordoli
   nel verso di marcia li controlla l'app su OpenStreetMap (Overpass, al
   massimo 5 secondi, i primi tre percorsi; in auto solo dopo il
-  parcheggio): negli attraversamenti percorsi (`footway=crossing`) il
+  parcheggio), dopo aver mostrato i percorsi: negli attraversamenti
+  percorsi (`footway=crossing`, estremi e punto medio entro 4 m) il
   cordolo all'inizio si scende e quello alla fine si sale, con l'altezza da
-  `kerb:height` o dal tipo (`kerb=lowered` 3 cm, `raised` 15 cm, `flush`
-  0 cm…); quelli oltre il limite diventano l'avviso «Cordolo da scendere di
-  4 cm (il tuo limite è 3 cm)», senza riordinare i percorsi. A piedi
+  `kerb:height` o dal tipo (`kerb=lowered` 3 cm, `flush` 0 cm, `raised`
+  «non ribassato»); quelli oltre il limite diventano l'avviso «Cordolo da
+  scendere di 4 cm (il tuo limite è 3 cm)». I percorsi non si riordinano,
+  ma uno che ora supera i limiti perde «Consigliato». A piedi
   c'è "Evita scale" (passeggino, deambulatore, bastone): `avoid_features:
   steps` sul profilo `foot-walking`; se non c'è un percorso senza scale, o
   si arriva a OSRM, l'app lo dice. Nello stesso pannello la velocità

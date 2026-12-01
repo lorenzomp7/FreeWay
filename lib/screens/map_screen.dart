@@ -1117,11 +1117,6 @@ class _MapScreenState extends State<MapScreen>
           walking: mode == TravelMode.walking,
         );
       }
-      // Cordoli da salire e da scendere oltre i limiti scelti: in auto solo
-      // nel tratto dopo il parcheggio.
-      if (mode == TravelMode.wheelchair || mode == TravelMode.car) {
-        await _kerbService.annotate(routes, _routePrefs);
-      }
       if (!mounted ||
           _startPoint != start ||
           _endPoint != end ||
@@ -1145,6 +1140,12 @@ class _MapScreenState extends State<MapScreen>
         );
       }
       unawaited(_loadWeather(start));
+      // Cordoli da salire e da scendere oltre i limiti scelti (in auto solo
+      // nel tratto dopo il parcheggio): arrivano dopo, senza far aspettare i
+      // percorsi.
+      if (mode == TravelMode.wheelchair || mode == TravelMode.car) {
+        unawaited(_annotateKerbs(routes, start, end, mode));
+      }
       if (routes.isNotEmpty && routes.first.ignoresPreferences) {
         _showSnack(
           // A piedi l'unica opzione che cambia il percorso è «Evita scale».
@@ -1172,6 +1173,28 @@ class _MapScreenState extends State<MapScreen>
         Icons.error_outline_rounded,
       );
     }
+  }
+
+  /// Aggiunge ai percorsi mostrati l'avviso sui cordoli quando arriva da
+  /// Overpass; etichette e «Consigliato» si aggiornano senza riordinare.
+  /// Se nel frattempo sono cambiati partenza, arrivo, mezzo o percorsi, non
+  /// si ridisegna nulla.
+  Future<void> _annotateKerbs(
+    List<RouteOption> routes,
+    LatLng start,
+    LatLng end,
+    TravelMode mode,
+  ) async {
+    final changed = await _kerbService.annotate(routes, _routePrefs);
+    if (!changed ||
+        !mounted ||
+        _startPoint != start ||
+        _endPoint != end ||
+        _travelMode != mode ||
+        !identical(_routes, routes)) {
+      return;
+    }
+    setState(() {});
   }
 
   /// Percorsi con il mezzo scelto. In auto cerca prima i parcheggi per
@@ -1577,7 +1600,7 @@ class _MapScreenState extends State<MapScreen>
                   .ignoresPreferences
           ? 22
           : 0) +
-      32.0 * _selectedRouteWarningCount +
+      _selectedRouteWarningsHeight +
       (_stops.isEmpty ? 0 : 44) +
       (_weatherWarning == null ? 0 : 36) +
       _transitInfoHeight;
@@ -3257,9 +3280,16 @@ class _MapScreenState extends State<MapScreen>
     _animateCamera(_center, _zoom);
   }
 
-  int get _selectedRouteWarningCount => _selectedRouteIndex < _routes.length
-      ? _routes[_selectedRouteIndex].warnings.length
-      : 0;
+  /// Altezza dell'elenco delle difficoltà: 32 px per avviso, 16 in più per
+  /// quelli lunghi che vanno a capo su un telefono stretto (come «Cordolo da
+  /// scendere di 4 cm (il tuo limite è 3 cm)»).
+  double get _selectedRouteWarningsHeight {
+    if (_selectedRouteIndex >= _routes.length) return 0;
+    return _routes[_selectedRouteIndex].warnings.fold(
+      0.0,
+      (sum, w) => sum + (w.label.length > 32 ? 48 : 32),
+    );
+  }
 
   // --- UI ------------------------------------------------------------------
 

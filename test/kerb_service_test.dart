@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
+import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/kerb_service.dart';
+import 'package:freeway/services/routing_service.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -89,8 +91,10 @@ void main() {
     final query = KerbService.buildQuery([eastward]);
     expect(query, contains('way["footway"="crossing"]'));
     expect(query, contains('kerb:height'));
-    expect(query, contains('node["barrier"="kerb"]'));
+    // barrier=kerb senza altezza né tipo non dice nulla: non si chiede.
+    expect(query, isNot(contains('barrier')));
     expect(query, contains('around:20,45.540000,10.220000,'));
+    expect(query, startsWith('[out:json][timeout:5];'));
     expect(query, endsWith('out body geom;'));
     // Un percorso senza punti non entra nella query.
     expect(KerbService.buildQuery([const []]), isNot(contains('around')));
@@ -103,13 +107,39 @@ void main() {
       k1,
       eastward[3],
     ]);
+    // Oltre 100 vertici un rettilineo si riduce ai due estremi.
     final long = [
       for (var i = 0; i < 300; i++) LatLng(45.54, 10.22 + i * 0.0002),
     ];
-    final points = KerbService.queryPoints(long);
-    expect(points, hasLength(KerbService.maxQueryPoints));
-    expect(points.first, long.first);
-    expect(points.last, long.last);
+    expect(KerbService.queryPoints(long), [long.first, long.last]);
+  });
+
+  test('oltre 100 vertici la linea si semplifica e tiene le curve', () {
+    // 150 punti verso est e 150 verso nord, uno ogni 15 m circa.
+    const corner = LatLng(45.54, 10.22 + 149 * 0.0002);
+    final route = [
+      for (var i = 0; i < 150; i++) LatLng(45.54, 10.22 + i * 0.0002),
+      for (var j = 1; j <= 150; j++)
+        LatLng(45.54 + j * 0.00015, corner.longitude),
+    ];
+    final points = KerbService.queryPoints(route);
+    expect(points, hasLength(3));
+    expect(points[1].latitude, closeTo(corner.latitude, 1e-9));
+    expect(points[1].longitude, closeTo(corner.longitude, 1e-9));
+    // Ogni vertice resta entro 5 m dalla linea semplificata.
+    final simple = PolylineMeasure(points);
+    for (final point in route) {
+      expect(simple.nearest(point)!.offset, lessThanOrEqualTo(5));
+    }
+    // Una linea con poche curve piccole resta com'è entro la tolleranza.
+    expect(
+      KerbService.simplifyLine(const [
+        LatLng(45.54, 10.22),
+        LatLng(45.54002, 10.221),
+        LatLng(45.54, 10.222),
+      ], 5),
+      hasLength(2),
+    );
   });
 
   test('parse legge cordoli e attraversamenti di Overpass', () {
@@ -179,6 +209,28 @@ void main() {
       expect(kerbsOnRoute(sidewalk, kerbs, const [crossing]), isEmpty);
     });
 
+    test('un giro dell\'isolato da un estremo all\'altro non attraversa', () {
+      // Attraversamento di circa 16 m: il punto medio è a 8 m dal percorso.
+      const k3 = LatLng(45.54, 10.2222);
+      const wide = OsmCrossing(id: 11, nodeIds: [1, 3], geometry: [k1, k3]);
+      const wideKerbs = [
+        OsmKerb(id: 1, position: k1, heightCm: 4),
+        OsmKerb(id: 3, position: k3, heightCm: 4),
+      ];
+      const aroundTheBlock = [
+        k1,
+        LatLng(45.5410, 10.2220),
+        LatLng(45.5410, 10.2222),
+        k3,
+      ];
+      expect(kerbsOnRoute(aroundTheBlock, wideKerbs, const [wide]), isEmpty);
+      // Attraversandolo davvero, invece, i cordoli contano.
+      expect(
+        kerbsOnRoute(const [k1, k3], wideKerbs, const [wide]),
+        hasLength(2),
+      );
+    });
+
     test('un cordolo isolato vicino al percorso ha verso sconosciuto', () {
       const isolated = OsmKerb(
         id: 3,
@@ -195,6 +247,52 @@ void main() {
       expect(
         kerbWarning(found, up: MaxKerb.three, down: MaxKerb.six)!.label,
         'Cordolo di 4 cm (il tuo limite è 3 cm)',
+      );
+    });
+
+    test('un\'altezza dedotta dal tipo dice «non ribassato»', () {
+      expect(kerbHeightMeasured({'kerb': 'raised'}), isFalse);
+      expect(kerbHeightMeasured({'kerb:height': '0.15'}), isTrue);
+      final (parsed, _) = KerbService.parse({
+        'elements': [
+          {
+            'type': 'node',
+            'id': 5,
+            'lat': k1.latitude,
+            'lon': k1.longitude,
+            'tags': {'kerb': 'raised'},
+          },
+        ],
+      });
+      expect(parsed.single.heightCm, 15);
+      expect(parsed.single.measured, isFalse);
+      const raised = KerbOnRoute(
+        position: k1,
+        along: 10,
+        heightCm: 15,
+        direction: KerbDirection.down,
+        measured: false,
+      );
+      expect(
+        kerbWarning(const [raised], up: MaxKerb.three, down: MaxKerb.three)!
+            .label,
+        'Cordolo da scendere non ribassato (il tuo limite è 3 cm)',
+      );
+      expect(
+        kerbWarning(
+          const [
+            raised,
+            KerbOnRoute(
+              position: k2,
+              along: 20,
+              heightCm: 4,
+              direction: KerbDirection.up,
+            ),
+          ],
+          up: MaxKerb.three,
+          down: MaxKerb.three,
+        )!.label,
+        '2 cordoli oltre i tuoi limiti (anche non ribassati)',
       );
     });
 
@@ -263,6 +361,36 @@ void main() {
         route.warnings.where((w) => w.kind == RouteWarningKind.highKerb),
         hasLength(1),
       );
+    });
+
+    test('il primo percorso con un cordolo oltre i limiti non è più '
+        '«Consigliato», senza riordinare', () async {
+      final service = KerbService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(overpassResponse), 200),
+        ),
+      );
+      final first = option(eastward)..dataLevel = RouteDataLevel.complete;
+      final second = RouteOption(
+        points: const [LatLng(45.545, 10.2200), LatLng(45.545, 10.2240)],
+        distance: 330,
+        duration: 320,
+        steps: const [],
+        index: 1,
+      )..dataLevel = RouteDataLevel.complete;
+      final routes = [first, second];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(first.label, 'Consigliato');
+      expect(first.isRecommended, isTrue);
+
+      await service.annotate(routes, RoutePreferences.defaults);
+
+      expect(routes, [first, second]);
+      expect(first.exceedsLimits, isTrue);
+      expect(first.isRecommended, isFalse);
+      expect(first.label, 'Oltre i limiti');
+      expect(second.isRecommended, isFalse);
+      expect(second.label, 'Alternativa 2');
     });
 
     test('in auto conta solo il tratto dopo il parcheggio', () async {

@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import '../models/route_option.dart';
 import '../models/route_preferences.dart';
 import 'geo_utils.dart';
+import 'routing_service.dart' show RoutingService;
 
 /// Verso in cui si supera un cordolo lungo il percorso.
 enum KerbDirection {
@@ -21,15 +22,24 @@ enum KerbDirection {
 }
 
 /// Un nodo di OpenStreetMap con un cordolo (`kerb`, `kerb:height`, `curb`,
-/// `sloped_curb`, `barrier=kerb`).
+/// `sloped_curb`).
 class OsmKerb {
-  const OsmKerb({required this.id, required this.position, this.heightCm});
+  const OsmKerb({
+    required this.id,
+    required this.position,
+    this.heightCm,
+    this.measured = true,
+  });
 
   final int id;
   final LatLng position;
 
   /// Altezza in centimetri; `null` se i tag non la dicono.
   final int? heightCm;
+
+  /// `true` se l'altezza viene da `kerb:height`; `false` se è dedotta dal
+  /// tipo di cordolo (per esempio `kerb=raised`, 15 cm).
+  final bool measured;
 }
 
 /// Un attraversamento pedonale (`footway=crossing`) con i suoi nodi, in
@@ -53,6 +63,7 @@ class KerbOnRoute {
     required this.along,
     required this.heightCm,
     required this.direction,
+    this.measured = true,
   });
 
   final LatLng position;
@@ -61,7 +72,15 @@ class KerbOnRoute {
   final double along;
   final int heightCm;
   final KerbDirection direction;
+
+  /// Vedi [OsmKerb.measured].
+  final bool measured;
 }
+
+/// `true` se [tags] hanno un'altezza leggibile in `kerb:height`.
+@visibleForTesting
+bool kerbHeightMeasured(Map<String, dynamic> tags) =>
+    _heightCm(tags['kerb:height']) != null;
 
 /// Altezza in centimetri da `kerb:height` (con l'unità o, senza, in metri
 /// fino a 0,5 e in centimetri oltre) oppure dal tipo di cordolo (`kerb`,
@@ -139,8 +158,9 @@ const double _isolatedKerbMeters = 1.5;
 
 /// I cordoli che [route] supera, in ordine lungo il percorso.
 ///
-/// Un attraversamento è percorso se entrambi gli estremi sono entro 4 m dal
-/// percorso e il percorso ne copre almeno il 60% della lunghezza: i suoi
+/// Un attraversamento è percorso se entrambi gli estremi e il punto medio
+/// sono entro 4 m dal percorso e il percorso ne copre almeno il 60% della
+/// lunghezza (un giro dell'isolato da un estremo all'altro non conta): i suoi
 /// cordoli prima del punto medio si scendono, quelli dopo si salgono. Un
 /// cordolo fuori dagli attraversamenti, entro 1,5 m dal percorso, ha verso
 /// sconosciuto. I cordoli di un attraversamento non percorso (per esempio
@@ -172,6 +192,11 @@ List<KerbOnRoute> kerbsOnRoute(
     if (length <= 0 || (to.along - from.along).abs() < 0.6 * length) {
       continue;
     }
+    final middlePoint = _pointAlong(crossing.geometry, length / 2);
+    if (measure.nearest(middlePoint, maxDistance: _crossingEndMeters) ==
+        null) {
+      continue;
+    }
     final middle = (from.along + to.along) / 2;
     for (final id in crossing.nodeIds) {
       final kerb = kerbById[id];
@@ -183,6 +208,7 @@ List<KerbOnRoute> kerbsOnRoute(
         along: along,
         heightCm: height,
         direction: along < middle ? KerbDirection.down : KerbDirection.up,
+        measured: kerb.measured,
       );
     }
   }
@@ -200,10 +226,29 @@ List<KerbOnRoute> kerbsOnRoute(
       along: hit.along,
       heightCm: height,
       direction: KerbDirection.unknown,
+      measured: kerb.measured,
     );
   }
 
   return found.values.toList()..sort((a, b) => a.along.compareTo(b.along));
+}
+
+/// Il punto a [meters] dall'inizio di [line].
+LatLng _pointAlong(List<LatLng> line, double meters) {
+  var left = meters;
+  for (var i = 0; i < line.length - 1; i++) {
+    final a = line[i], b = line[i + 1];
+    final segment = haversineDistance(a, b);
+    if (segment > 0 && left <= segment) {
+      final t = left / segment;
+      return LatLng(
+        a.latitude + (b.latitude - a.latitude) * t,
+        a.longitude + (b.longitude - a.longitude) * t,
+      );
+    }
+    left -= segment;
+  }
+  return line.last;
 }
 
 int _limitCm(MaxKerb limit) => (limit.meters * 100).round();
@@ -235,11 +280,13 @@ RouteWarning? kerbWarning(
       KerbDirection.down => 'da scendere ',
       KerbDirection.unknown => '',
     };
+    // Un'altezza dedotta dal tipo (15 cm per kerb=raised) non è una misura.
+    final height = kerb.measured ? 'di ${kerb.heightCm} cm' : 'non ribassato';
     return RouteWarning(
       RouteWarningKind.highKerb,
       0,
       count: 1,
-      detail: '${where}di ${kerb.heightCm} cm',
+      detail: '$where$height',
       limit: '$limit cm',
     );
   }
@@ -251,7 +298,9 @@ RouteWarning? kerbWarning(
     RouteWarningKind.highKerb,
     0,
     count: over.length,
-    detail: 'fino a ${highest.$1.heightCm} cm',
+    detail: highest.$1.measured
+        ? 'fino a ${highest.$1.heightCm} cm'
+        : 'anche non ribassati',
     limit: '${highest.$2} cm',
   );
 }
@@ -276,8 +325,10 @@ class KerbService {
 
   /// Aggiunge l'avviso «cordolo alto» ai primi tre percorsi (in auto solo
   /// al tratto dopo il parcheggio), dopo gli avvisi di pendenza, senza
-  /// riordinarli. Se Overpass è lento o non risponde i percorsi restano come
-  /// sono e il risultato è `false`.
+  /// riordinarli. Se un percorso entra o esce dai limiti, etichette e
+  /// «Consigliato» si ricalcolano ([RoutingService.labelWheelchairRoutes] o
+  /// [RoutingService.labelCarRoutes]). Se Overpass è lento o non risponde i
+  /// percorsi restano come sono e il risultato è `false`.
   Future<bool> annotate(
     List<RouteOption> routes,
     RoutePreferences prefs, {
@@ -301,6 +352,7 @@ class KerbService {
       return false;
     }
     final (kerbs, crossings) = found;
+    final overBefore = [for (final route in checked) route.exceedsLimits];
     for (var i = 0; i < checked.length; i++) {
       final route = checked[i];
       final warning = kerbWarning(
@@ -320,7 +372,26 @@ class KerbService {
       }
       route.warnings = warnings;
     }
+    final changed = [
+      for (var i = 0; i < checked.length; i++)
+        checked[i].exceedsLimits != overBefore[i],
+    ].any((c) => c);
+    if (changed) relabel(routes);
     return true;
+  }
+
+  /// Etichette dopo i cordoli, senza riordinare: in sedia a rotelle come in
+  /// [RoutingService.getRoutes], in auto con il parcheggio come in
+  /// [RoutingService.getCarRoutes]. In auto senza parcheggio non c'è tratto
+  /// a piedi.
+  @visibleForTesting
+  static void relabel(List<RouteOption> routes) {
+    if (routes.isEmpty) return;
+    if (!routes.first.usesCar) {
+      RoutingService.labelWheelchairRoutes(routes);
+    } else if (routes.first.parking != null) {
+      RoutingService.labelCarRoutes(routes);
+    }
   }
 
   static const Set<RouteWarningKind> _slopeKinds = {
@@ -340,7 +411,8 @@ class KerbService {
 
   /// Vertici del percorso a più di 10 m l'uno dall'altro, al massimo
   /// [maxQueryPoints]: con più punti `around` di Overpass segue la linea che
-  /// li unisce, quindi servono anche le curve.
+  /// li unisce, quindi servono anche le curve. Oltre il massimo la linea si
+  /// semplifica (Douglas-Peucker) entro 5 m, poi entro 10, 20… finché basta.
   @visibleForTesting
   static List<LatLng> queryPoints(List<LatLng> route) {
     final kept = <LatLng>[];
@@ -351,8 +423,46 @@ class KerbService {
     }
     if (route.isNotEmpty && kept.last != route.last) kept.add(route.last);
     if (kept.length <= maxQueryPoints) return kept;
-    final step = (kept.length - 1) / (maxQueryPoints - 1);
-    return [for (var i = 0; i < maxQueryPoints; i++) kept[(i * step).round()]];
+    var tolerance = 5.0;
+    var simple = simplifyLine(kept, tolerance);
+    while (simple.length > maxQueryPoints) {
+      tolerance *= 2;
+      simple = simplifyLine(kept, tolerance);
+    }
+    return simple;
+  }
+
+  /// Semplificazione di Douglas-Peucker: tiene il primo e l'ultimo punto e
+  /// quelli che distano più di [tolerance] metri dalla linea semplificata.
+  @visibleForTesting
+  static List<LatLng> simplifyLine(List<LatLng> line, double tolerance) {
+    if (line.length <= 2) return List.of(line);
+    final keep = List<bool>.filled(line.length, false);
+    keep[0] = true;
+    keep[line.length - 1] = true;
+    final stack = <(int, int)>[(0, line.length - 1)];
+    while (stack.isNotEmpty) {
+      final (first, last) = stack.removeLast();
+      var farthest = -1;
+      var farthestDistance = tolerance;
+      final segment = PolylineMeasure([line[first], line[last]]);
+      for (var i = first + 1; i < last; i++) {
+        final distance = segment.nearest(line[i])?.offset ?? 0.0;
+        if (distance > farthestDistance) {
+          farthest = i;
+          farthestDistance = distance;
+        }
+      }
+      if (farthest < 0) continue;
+      keep[farthest] = true;
+      stack
+        ..add((first, farthest))
+        ..add((farthest, last));
+    }
+    return [
+      for (var i = 0; i < line.length; i++)
+        if (keep[i]) line[i],
+    ];
   }
 
   /// Query Overpass: attraversamenti pedonali e nodi con un cordolo entro
@@ -373,10 +483,9 @@ class KerbService {
       final around = 'around:$corridorMeters,$coordinates';
       filters
         ..write('way["footway"="crossing"]($around);')
-        ..write('node[~"^(kerb|kerb:height|curb|sloped_curb)\$"~"."]($around);')
-        ..write('node["barrier"="kerb"]($around);');
+        ..write('node[~"^(kerb|kerb:height|curb|sloped_curb)\$"~"."]($around);');
     }
-    return '[out:json][timeout:10];($filters);out body geom;';
+    return '[out:json][timeout:5];($filters);out body geom;';
   }
 
   /// Cordoli (nodi) e attraversamenti (vie) dalla risposta di Overpass.
@@ -404,6 +513,7 @@ class KerbService {
             id: id.toInt(),
             position: LatLng(lat.toDouble(), lon.toDouble()),
             heightCm: kerbHeightCm(tags),
+            measured: kerbHeightMeasured(tags),
           ),
         );
       } else if (type == 'way') {
