@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/obstacle.dart';
 import '../services/obstacle_service.dart';
+import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import 'common.dart';
@@ -90,11 +91,16 @@ enum ObstacleAction {
 }
 
 /// Mostra i dettagli di un ostacolo e restituisce l'azione scelta.
+///
+/// [band] e [distance] dicono se chi guarda è lontano dall'ostacolo (vedi
+/// `vote_band.dart`): da lontano le risposte si vedono ma non contano.
 Future<ObstacleAction?> showObstacleDetailsSheet(
   BuildContext context,
   Obstacle obstacle, {
   String? currentUserId,
   PhotoLoader? loadPhoto,
+  VoteBand? band,
+  double? distance,
 }) {
   return showAppBottomSheet<ObstacleAction>(
     context,
@@ -102,8 +108,36 @@ Future<ObstacleAction?> showObstacleDetailsSheet(
       obstacle: obstacle,
       currentUserId: currentUserId,
       loadPhoto: loadPhoto,
+      band: band,
+      distance: distance,
     ),
   );
+}
+
+String _people(int n) => n == 1 ? '1 persona' : '$n persone';
+
+/// Riga dei voti «non c'è più»: con voti da lontano li conta a parte
+/// («Non c'è più: 1 persona sul posto, 2 da lontano»).
+String? notThereText(int onSite, int remote) {
+  if (onSite == 0 && remote == 0) return null;
+  if (remote == 0) {
+    return onSite == 1
+        ? "1 persona dice che non c'è più"
+        : "$onSite persone dicono che non c'è più";
+  }
+  if (onSite == 0) return "Non c'è più: ${_people(remote)} da lontano";
+  return "Non c'è più: ${_people(onSite)} sul posto, $remote da lontano";
+}
+
+/// Le risposte a «Si passa?», con quelle date da lontano contate a parte.
+String? passText(Obstacle obstacle) {
+  final label = obstacle.passLabel;
+  final remote = obstacle.remotePassVoteCount;
+  if (remote == 0) return label;
+  final answers = remote == 1 ? '1 risposta' : '$remote risposte';
+  return label == null
+      ? 'In sedia a rotelle: $answers da lontano'
+      : '$label · $answers da lontano';
 }
 
 /// Scelta davanti a una segnalazione uguale già presente lì vicino.
@@ -539,6 +573,8 @@ class ObstacleDetailsSheet extends StatelessWidget {
     required this.obstacle,
     this.currentUserId,
     this.loadPhoto,
+    this.band,
+    this.distance,
   });
 
   final Obstacle obstacle;
@@ -546,6 +582,31 @@ class ObstacleDetailsSheet extends StatelessWidget {
 
   /// Per leggere la foto, se la segnalazione ne ha una.
   final PhotoLoader? loadPhoto;
+
+  /// Se chi guarda è vicino o lontano dall'ostacolo, quando si sa.
+  final VoteBand? band;
+
+  /// Distanza in metri di chi guarda dall'ostacolo, quando si sa.
+  final double? distance;
+
+  bool get _remote => band == VoteBand.remote;
+
+  Widget _infoRow(BuildContext context, IconData icon, String text) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: colors.textTertiary, size: 15),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
 
   String get _formattedDate {
     final date = obstacle.reportedAt;
@@ -578,11 +639,13 @@ class ObstacleDetailsSheet extends StatelessWidget {
 
   String get _confirmationText {
     final count = obstacle.confirmationCount;
-    final people = count == 1 ? '1 persona' : '$count persone';
+    final remote = obstacle.confirmedRemoteBy.length;
+    if (count == 0) return 'Confermato da lontano da ${_people(remote)}';
     final last = obstacle.lastConfirmedAt;
-    return last == null
-        ? 'Confermato da $people'
-        : 'Confermato da $people · ultima volta ${timeAgo(last)}';
+    final text = last == null
+        ? 'Confermato da ${_people(count)}'
+        : 'Confermato da ${_people(count)} · ultima volta ${timeAgo(last)}';
+    return remote == 0 ? text : '$text · $remote da lontano';
   }
 
   @override
@@ -660,28 +723,18 @@ class ObstacleDetailsSheet extends StatelessWidget {
                           ],
                         ),
                       ],
-                      if (obstacle.notThereBy.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.remove_done_rounded,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                obstacle.notThereBy.length == 1
-                                    ? "1 persona dice che non c'è più"
-                                    : '${obstacle.notThereBy.length} persone '
-                                          "dicono che non c'è più",
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
+                      if (obstacle.isRemoteUnconfirmed)
+                        _infoRow(
+                          context,
+                          Icons.travel_explore_rounded,
+                          'Segnalata da remoto: manca una conferma sul posto',
                         ),
-                      ],
+                      if (notThereText(
+                            obstacle.notThereBy.length,
+                            obstacle.notThereRemoteBy.length,
+                          )
+                          case final text?)
+                        _infoRow(context, Icons.remove_done_rounded, text),
                       if (obstacle.thankedBy.isNotEmpty) ...[
                         const SizedBox(height: 6),
                         Row(
@@ -729,26 +782,10 @@ class ObstacleDetailsSheet extends StatelessWidget {
                           ],
                         ),
                       ],
-                      if (obstacle.passLabel != null) ...[
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.accessible_rounded,
-                              color: colors.textTertiary,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                obstacle.passLabel!,
-                                style: textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (obstacle.confirmationCount > 0) ...[
+                      if (passText(obstacle) case final text?)
+                        _infoRow(context, Icons.accessible_rounded, text),
+                      if (obstacle.confirmationCount > 0 ||
+                          obstacle.confirmedRemoteBy.isNotEmpty) ...[
                         const SizedBox(height: 6),
                         Row(
                           children: [
@@ -771,7 +808,19 @@ class ObstacleDetailsSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (obstacle.canVotePassBy(currentUserId)) ...[
+                if (_remote &&
+                    distance != null &&
+                    !obstacle.isReportedBy(currentUserId)) ...[
+                  Text(
+                    'Sei a ${distanceText(distance!)}: le tue risposte si '
+                    'vedono, ma contano solo quelle date sul posto.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (obstacle.canVotePassBy(currentUserId, remote: _remote)) ...[
                   Text(
                     'Si riesce a passare in sedia a rotelle?',
                     style: textTheme.titleSmall,
@@ -803,13 +852,17 @@ class ObstacleDetailsSheet extends StatelessWidget {
                 ],
                 if (!obstacle.isReportedBy(currentUserId)) ...[
                   OutlinedButton.icon(
-                    onPressed: obstacle.canBeConfirmedBy(currentUserId)
+                    onPressed:
+                        obstacle.canBeConfirmedBy(
+                          currentUserId,
+                          remote: _remote,
+                        )
                         ? () =>
                               Navigator.of(context).pop(ObstacleAction.confirm)
                         : null,
                     icon: const Icon(Icons.visibility_outlined, size: 19),
                     label: Text(
-                      obstacle.canBeConfirmedBy(currentUserId)
+                      obstacle.canBeConfirmedBy(currentUserId, remote: _remote)
                           ? (obstacle.isOutOfService
                                 ? 'Confermo, è ancora fermo'
                                 : "Confermo, c'è ancora")

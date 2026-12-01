@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/services/obstacle_service.dart';
+import 'package:freeway/services/vote_band.dart';
 import 'package:latlong2/latlong.dart';
 
 const step = 'Gradino che rende impossibile il passaggio';
@@ -166,10 +167,79 @@ void main() {
         'alice',
         impact: ObstacleImpact.blocks,
         withPhoto: true,
+        remote: true,
         timestamp: 0,
       ).keys.toSet();
       expect(allowed.containsAll(written), isTrue, reason: '$written');
       expect(allowed, contains('impact'));
+      expect(allowed, contains('remote'));
+    });
+
+    test('remote si salva solo come true', () {
+      Map<String, Object?> data({required bool remote}) =>
+          ObstacleService.reportData(
+            position,
+            potholes,
+            'alice',
+            remote: remote,
+            timestamp: 0,
+          );
+      expect(data(remote: true)['remote'], true);
+      expect(data(remote: false).containsKey('remote'), isFalse);
+    });
+
+    test('le regole conoscono tutti i campi di voto che l\'app scrive', () {
+      final rules = File('firestore.rules').readAsStringSync();
+      for (final kind in VoteKind.values) {
+        for (final band in VoteBand.values) {
+          for (final pass in PassVote.values) {
+            final fields = ObstacleService.voteFields(kind, band, pass: pass);
+            for (final field in [
+              fields.list,
+              ?fields.stamp,
+              ...fields.demote,
+            ]) {
+              expect(rules, contains("'$field'"), reason: '$kind $band');
+            }
+          }
+        }
+      }
+    });
+
+    test('voteFields: sul posto e da remoto', () {
+      final onSite = ObstacleService.voteFields(
+        VoteKind.confirm,
+        VoteBand.onSite,
+      );
+      expect(onSite.list, 'confirmedBy');
+      expect(onSite.stamp, 'lastConfirmedAt');
+      expect(onSite.demote, ['confirmedRemoteBy']);
+      final remote = ObstacleService.voteFields(
+        VoteKind.confirm,
+        VoteBand.remote,
+      );
+      expect(remote.list, 'confirmedRemoteBy');
+      expect(remote.stamp, 'lastRemoteVoteAt');
+      expect(remote.demote, isEmpty);
+      final no = ObstacleService.voteFields(
+        VoteKind.pass,
+        VoteBand.onSite,
+        pass: PassVote.no,
+      );
+      expect(no.list, 'passNoBy');
+      expect(no.stamp, 'lastPassVoteAt');
+      expect(no.demote, [
+        'passYesRemoteBy',
+        'passHardRemoteBy',
+        'passNoRemoteBy',
+      ]);
+      expect(
+        ObstacleService.voteFields(
+          VoteKind.notThere,
+          VoteBand.remote,
+        ).list,
+        'notThereRemoteBy',
+      );
     });
   });
 }

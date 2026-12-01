@@ -163,6 +163,57 @@ await check('voto insieme a impact rifiutato', assertFails(updateDoc(doc(guest, 
 await fresh();
 await check('foto con impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'imp3', { reportData: report('alice', { hasPhoto: true, impact: 'blocca' }) })));
 
+// --- voti sul posto e da remoto (punto 32) ---
+// La banda la dichiara l'app; le regole tengono coerenti gli elenchi.
+const vote = (db, uid, id, list, stamp, extra = {}) => updateDoc(doc(db, 'segnalazioni/' + id), { [list]: arrayUnion(uid), [stamp]: serverTimestamp(), ...extra });
+const base = (uid, extra = {}) => ({ lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: uid, ...extra });
+const remo = ctx('remo', 'password');
+const remo2 = ctx('remo2', 'anonymous');
+const remo3 = ctx('remo3', 'anonymous');
+await seed('v1', base('z'));
+await seed('v2', base('remo'));
+await check('conferma da remoto senza lastConfirmedAt', assertSucceeds(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('seconda conferma da remoto rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('conferma da remoto con lastConfirmedAt rifiutata', assertFails(vote(remo2, 'remo2', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt', { lastConfirmedAt: serverTimestamp() })));
+await check('conferma da remoto con ora del client rifiutata', assertFails(updateDoc(doc(remo2, 'segnalazioni/v1'), { confirmedRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: Timestamp.fromMillis(0) })));
+await check('conferma da remoto a nome di altri rifiutata', assertFails(vote(remo2, 'eve', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('autrice non conferma da remoto la propria', assertFails(vote(remo, 'remo', 'v2', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('conferma sul posto dopo una da remoto senza toglierla rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedBy', 'lastConfirmedAt')));
+await check('conferma sul posto dopo una da remoto, spostandola', assertSucceeds(vote(remo, 'remo', 'v1', 'confirmedBy', 'lastConfirmedAt', { confirmedRemoteBy: arrayRemove('remo') })));
+await check('conferma da remoto dopo una sul posto rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('altro utente conferma da remoto', assertSucceeds(vote(remo2, 'remo2', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await check('conferma sul posto che toglie la remota di un altro rifiutata', assertFails(vote(remo3, 'remo3', 'v1', 'confirmedBy', 'lastConfirmedAt', { confirmedRemoteBy: arrayRemove('remo2') })));
+await check('«non c\'è più» da remoto', assertSucceeds(vote(remo2, 'remo2', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt')));
+await check('secondo «non c\'è più» da remoto rifiutato', assertFails(vote(remo2, 'remo2', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt')));
+await check('«non c\'è più» da remoto con lastNotThereAt rifiutato', assertFails(vote(remo, 'remo', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt', { lastNotThereAt: serverTimestamp() })));
+await check('autrice non vota da remoto la propria', assertFails(vote(remo, 'remo', 'v2', 'notThereRemoteBy', 'lastRemoteVoteAt')));
+await check('«non c\'è più» sul posto', assertSucceeds(vote(remo, 'remo', 'v1', 'notThereBy', 'lastNotThereAt')));
+await check('«non c\'è più» da remoto dopo uno sul posto rifiutato', assertFails(vote(remo, 'remo', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt')));
+await check('«non c\'è più» sul posto dopo uno da remoto, spostandolo', assertSucceeds(vote(remo2, 'remo2', 'v1', 'notThereBy', 'lastNotThereAt', { notThereRemoteBy: arrayRemove('remo2') })));
+await check('«si passa?» da remoto', assertSucceeds(vote(remo, 'remo', 'v1', 'passYesRemoteBy', 'lastRemoteVoteAt')));
+await check('altra risposta da remoto dello stesso utente rifiutata', assertFails(vote(remo, 'remo', 'v1', 'passNoRemoteBy', 'lastRemoteVoteAt')));
+await check('due risposte da remoto insieme rifiutate', assertFails(updateDoc(doc(remo2, 'segnalazioni/v1'), { passYesRemoteBy: arrayUnion('remo2'), passNoRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: serverTimestamp() })));
+await check('risposta da remoto con lastPassVoteAt rifiutata', assertFails(vote(remo2, 'remo2', 'v1', 'passNoRemoteBy', 'lastRemoteVoteAt', { lastPassVoteAt: serverTimestamp() })));
+await check('autrice non risponde da remoto sulla propria', assertFails(vote(remo, 'remo', 'v2', 'passYesRemoteBy', 'lastRemoteVoteAt')));
+await check('risposta sul posto dopo una da remoto senza toglierla rifiutata', assertFails(vote(remo, 'remo', 'v1', 'passNoBy', 'lastPassVoteAt')));
+await check('risposta sul posto dopo una da remoto, spostandola', assertSucceeds(vote(remo, 'remo', 'v1', 'passNoBy', 'lastPassVoteAt', { passYesRemoteBy: arrayRemove('remo') })));
+await check('risposta da remoto dopo una sul posto rifiutata', assertFails(vote(remo, 'remo', 'v1', 'passHardRemoteBy', 'lastRemoteVoteAt')));
+await seed('v3', base('z', { confirmedRemoteBy: ['wd', 'x'], notThereRemoteBy: ['wd'], passYesRemoteBy: ['wd'], passHardRemoteBy: ['wd', 'x'], passNoRemoteBy: ['wd'] }));
+const wd = ctx('wd', 'anonymous');
+for (const field of ['confirmedRemoteBy', 'notThereRemoteBy', 'passYesRemoteBy', 'passHardRemoteBy', 'passNoRemoteBy']) {
+  await check('ritiro del proprio voto da remoto: ' + field, assertSucceeds(updateDoc(doc(wd, 'segnalazioni/v3'), { [field]: arrayRemove('wd') })));
+}
+await check('ritiro del voto da remoto di un altro rifiutato', assertFails(updateDoc(doc(wd, 'segnalazioni/v3'), { passHardRemoteBy: arrayRemove('x') })));
+await fresh();
+await check('segnalazione da remoto accettata', assertSucceeds(add(alice, 'alice', 'rm1', report('alice', { remote: true }))));
+await bad('remote false rifiutato', report('alice', { remote: false }));
+await bad('remote stringa rifiutato', report('alice', { remote: 'si' }));
+await bad('remote numerico rifiutato', report('alice', { remote: 1 }));
+await check('remote cambiato dopo rifiutato', assertFails(updateDoc(doc(alice, 'segnalazioni/rm1'), { remote: false })));
+await check('remote aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { remote: true })));
+await fresh();
+await check('da remoto con foto e impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'rm2', { reportData: report('alice', { hasPhoto: true, impact: 'blocca', remote: true }) })));
+
 // --- viaggio condiviso ---
 const tripId = 'Tr1pAbCdEfGhIjKlMnOp';
 const inHours = h => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);

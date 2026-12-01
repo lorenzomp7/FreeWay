@@ -148,14 +148,19 @@ ObstacleImpact obstacleImpactOf(String type) {
 
 /// Risposta a "Si riesce a passare in sedia a rotelle?" su un ostacolo.
 enum PassVote {
-  yes('passYesBy', 'Sì'),
-  hard('passHardBy', 'A fatica'),
-  no('passNoBy', 'No');
+  yes('passYesBy', 'passYesRemoteBy', 'Sì'),
+  hard('passHardBy', 'passHardRemoteBy', 'A fatica'),
+  no('passNoBy', 'passNoRemoteBy', 'No');
 
-  const PassVote(this.field, this.label);
+  const PassVote(this.field, this.remoteField, this.label);
 
-  /// Campo di Firestore con gli uid di chi ha dato questa risposta.
+  /// Campo di Firestore con gli uid di chi ha dato questa risposta sul
+  /// posto.
   final String field;
+
+  /// Campo con gli uid di chi l'ha data da lontano (vedi `vote_band.dart`):
+  /// si mostrano, ma non contano per [Obstacle.isWheelchairPassable].
+  final String remoteField;
   final String label;
 }
 
@@ -180,6 +185,12 @@ class Obstacle {
     this.resolvedAt,
     this.resolvedBy,
     this.reportedImpact,
+    this.reportedRemotely = false,
+    this.confirmedRemoteBy = const [],
+    this.notThereRemoteBy = const [],
+    this.passYesRemoteBy = const [],
+    this.passHardRemoteBy = const [],
+    this.passNoRemoteBy = const [],
   }) : _storedCategory = category;
 
   final String id;
@@ -220,6 +231,19 @@ class Obstacle {
   /// segnalazione vale più della gravità tipica del tipo.
   final ObstacleImpact? reportedImpact;
 
+  /// Segnalata da lontano (campo `remote`): resta «Segnalata da remoto»
+  /// finché qualcuno non la conferma sul posto.
+  final bool reportedRemotely;
+
+  /// Voti dati da lontano (vedi `vote_band.dart`): si mostrano, ma non
+  /// tolgono l'ostacolo dalla mappa, non contano per «si passa» e non ne
+  /// allungano la durata. I campi senza «Remote» sono i voti sul posto.
+  final List<String> confirmedRemoteBy;
+  final List<String> notThereRemoteBy;
+  final List<String> passYesRemoteBy;
+  final List<String> passHardRemoteBy;
+  final List<String> passNoRemoteBy;
+
   final String? _storedCategory;
 
   factory Obstacle.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
@@ -258,11 +282,41 @@ class Obstacle {
       resolvedAt: resolved is Timestamp ? resolved.toDate() : null,
       resolvedBy: data['resolvedBy'] as String?,
       reportedImpact: ObstacleImpact.reportedFromId(data['impact']),
+      reportedRemotely: data['remote'] == true,
+      confirmedRemoteBy: _uids(data['confirmedRemoteBy']),
+      notThereRemoteBy: _uids(data['notThereRemoteBy']),
+      passYesRemoteBy: _uids(data[PassVote.yes.remoteField]),
+      passHardRemoteBy: _uids(data[PassVote.hard.remoteField]),
+      passNoRemoteBy: _uids(data[PassVote.no.remoteField]),
     );
   }
 
   static List<String> _uids(Object? value) =>
       (value as List?)?.whereType<String>().toList() ?? const [];
+
+  /// Gli uid salvati nel campo di voto [field] di Firestore (vuoto per un
+  /// campo che non è un elenco di voti).
+  List<String> uidsIn(String field) => switch (field) {
+    'confirmedBy' => confirmedBy,
+    'notThereBy' => notThereBy,
+    'passYesBy' => passYesBy,
+    'passHardBy' => passHardBy,
+    'passNoBy' => passNoBy,
+    'thankedBy' => thankedBy,
+    'confirmedRemoteBy' => confirmedRemoteBy,
+    'notThereRemoteBy' => notThereRemoteBy,
+    'passYesRemoteBy' => passYesRemoteBy,
+    'passHardRemoteBy' => passHardRemoteBy,
+    'passNoRemoteBy' => passNoRemoteBy,
+    _ => const [],
+  };
+
+  /// Segnalata da remoto e non ancora confermata da nessuno sul posto.
+  bool get isRemoteUnconfirmed => reportedRemotely && confirmedBy.isEmpty;
+
+  /// Risposte a «Si passa?» date da lontano.
+  int get remotePassVoteCount =>
+      passYesRemoteBy.length + passHardRemoteBy.length + passNoRemoteBy.length;
 
   /// [uid] può ringraziare chi ha segnalato: una volta, e solo se la
   /// segnalazione è di qualcun altro e se ne conosce l'autore.
@@ -276,13 +330,19 @@ class Obstacle {
       passYesBy.length + passHardBy.length + passNoBy.length;
 
   /// [uid] può dire se si passa: una volta sola e non sulla propria
-  /// segnalazione.
-  bool canVotePassBy(String? uid) =>
+  /// segnalazione. Con [remote] (chi vota è lontano) neanche se ha già
+  /// risposto da lontano; da vicino invece la risposta data da lontano si
+  /// può ridare, e sostituisce quella.
+  bool canVotePassBy(String? uid, {bool remote = false}) =>
       uid != null &&
       !isReportedBy(uid) &&
       !passYesBy.contains(uid) &&
       !passHardBy.contains(uid) &&
-      !passNoBy.contains(uid);
+      !passNoBy.contains(uid) &&
+      !(remote &&
+          (passYesRemoteBy.contains(uid) ||
+              passHardRemoteBy.contains(uid) ||
+              passNoRemoteBy.contains(uid)));
 
   /// Almeno due persone dicono che in sedia a rotelle si passa, e sono più
   /// di quelle che dicono "a fatica" o "no": i percorsi in sedia a rotelle
@@ -392,16 +452,23 @@ class Obstacle {
   bool isHidden([DateTime? now]) =>
       isResolved || isExpired(now) || isDismissedByVotes;
 
-  /// [uid] può votare che l'ostacolo non c'è più.
-  bool canVoteNotThereBy(String? uid) =>
-      uid != null && !isReportedBy(uid) && !notThereBy.contains(uid);
+  /// [uid] può votare che l'ostacolo non c'è più (con [remote], da lontano).
+  bool canVoteNotThereBy(String? uid, {bool remote = false}) =>
+      uid != null &&
+      !isReportedBy(uid) &&
+      !notThereBy.contains(uid) &&
+      !(remote && notThereRemoteBy.contains(uid));
 
   /// La segnalazione è stata fatta da [uid].
   bool isReportedBy(String? uid) => uid != null && userId == uid;
 
-  /// [uid] può confermare che l'ostacolo c'è ancora.
-  bool canBeConfirmedBy(String? uid) =>
-      uid != null && !isReportedBy(uid) && !confirmedBy.contains(uid);
+  /// [uid] può confermare che l'ostacolo c'è ancora (con [remote], da
+  /// lontano).
+  bool canBeConfirmedBy(String? uid, {bool remote = false}) =>
+      uid != null &&
+      !isReportedBy(uid) &&
+      !confirmedBy.contains(uid) &&
+      !(remote && confirmedRemoteBy.contains(uid));
 
   bool _has(String text) => type.contains(text);
 

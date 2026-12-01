@@ -25,9 +25,11 @@ service cloud.firestore {
     // facoltativa perché le versioni precedenti non la salvavano. Con
     // hasPhoto la foto va salvata nella stessa scrittura. impact è la
     // risposta facoltativa di chi segnala a «Si passa?» ('blocca' o
-    // 'rallenta'); non si può cambiare dopo.
+    // 'rallenta'); non si può cambiare dopo. remote (solo true) vuol dire
+    // che chi segnalava era lontano dal punto: l'app mostra «Segnalata da
+    // remoto» finché qualcuno non la conferma sul posto.
     function validReport(data, reportId) {
-      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto', 'impact'])
+      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto', 'impact', 'remote'])
         && data.keys().hasAll(['lat', 'lng', 'type', 'timestamp', 'userId'])
         && (!('category' in data) || data.category in [
           'Dislivello e pavimentazione',
@@ -43,7 +45,8 @@ service cloud.firestore {
         && data.userId == request.auth.uid
         && (!('hasPhoto' in data)
           || (data.hasPhoto == true && existsAfter(photoPath(reportId))))
-        && (!('impact' in data) || data.impact in ['blocca', 'rallenta']);
+        && (!('impact' in data) || data.impact in ['blocca', 'rallenta'])
+        && (!('remote' in data) || data.remote == true);
     }
 
     // --- Limite di frequenza -------------------------------------------------
@@ -72,16 +75,22 @@ service cloud.firestore {
         && getAfter(limitsPath()).data.get(field, null) == request.time;
     }
 
-    // "Confermo, c'è ancora": si aggiunge solo il proprio uid, una volta, a
-    // una segnalazione fatta da qualcun altro.
-    function validConfirmation() {
-      let before = resource.data.get('confirmedBy', []);
-      let after = request.resource.data.confirmedBy;
-      return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['confirmedBy', 'lastConfirmedAt'])
-        && request.resource.data.lastConfirmedAt == request.time
-        && resource.data.get('userId', '') != request.auth.uid
-        && !(request.auth.uid in before)
+    // --- Voti sul posto e da remoto (punto 32) --------------------------------
+    // Chi vota vicino all'ostacolo vota «sul posto» (confirmedBy,
+    // notThereBy, passYesBy...), chi è lontano «da remoto» (gli stessi nomi
+    // con Remote). La banda la dichiara l'app: le regole non conoscono la
+    // posizione di chi vota (che non si salva) e garantiscono solo che gli
+    // elenchi restino coerenti: il proprio uid una volta sola per tipo di
+    // voto, mai sulle proprie segnalazioni, con l'ora del server. I voti da
+    // remoto non toccano le ore dei voti sul posto (lastConfirmedAt...),
+    // quindi non allungano la durata né battono le conferme; un voto sul
+    // posto dopo uno da remoto sposta l'uid nella stessa scrittura.
+
+    // Si aggiunge a [field] solo il proprio uid, una volta.
+    function addsOwnUid(field) {
+      let before = resource.data.get(field, []);
+      let after = request.resource.data.get(field, []);
+      return !(request.auth.uid in before)
         && after is list
         && after.size() == before.size() + 1
         && after.size() <= 1000
@@ -89,27 +98,67 @@ service cloud.firestore {
         && request.auth.uid in after;
     }
 
-    // "Non c'è più" come voto: si aggiunge solo il proprio uid, una volta, a
-    // una segnalazione fatta da qualcun altro. L'app nasconde l'ostacolo
-    // quando i voti sono almeno due e più recenti dell'ultima conferma.
-    function validNotThere() {
-      let before = resource.data.get('notThereBy', []);
-      let after = request.resource.data.notThereBy;
+    // [field] perde il proprio uid, se c'era, e nient'altro (resta com'era
+    // se non c'era): un voto sul posto dopo uno da remoto lo sposta.
+    function keepsOrDropsOwn(field) {
+      return request.resource.data.get(field, [])
+        == resource.data.get(field, []).removeAll([request.auth.uid]);
+    }
+
+    // [uid] non è in [field] prima della scrittura.
+    function notVotedIn(field) {
+      return !(request.auth.uid in resource.data.get(field, []));
+    }
+
+    // "Confermo, c'è ancora" sul posto: si aggiunge solo il proprio uid, una
+    // volta, a una segnalazione fatta da qualcun altro; se c'era una
+    // conferma da remoto dello stesso utente, si toglie.
+    function validConfirmation() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['notThereBy', 'lastNotThereAt'])
+          .hasOnly(['confirmedBy', 'lastConfirmedAt', 'confirmedRemoteBy'])
+        && request.resource.data.lastConfirmedAt == request.time
+        && resource.data.get('userId', '') != request.auth.uid
+        && addsOwnUid('confirmedBy')
+        && keepsOrDropsOwn('confirmedRemoteBy');
+    }
+
+    // "Confermo, c'è ancora" da remoto: una volta, se non si è già
+    // confermato sul posto; non tocca lastConfirmedAt.
+    function validRemoteConfirmation() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['confirmedRemoteBy', 'lastRemoteVoteAt'])
+        && request.resource.data.lastRemoteVoteAt == request.time
+        && resource.data.get('userId', '') != request.auth.uid
+        && notVotedIn('confirmedBy')
+        && addsOwnUid('confirmedRemoteBy');
+    }
+
+    // "Non c'è più" come voto sul posto: si aggiunge solo il proprio uid, una
+    // volta, a una segnalazione fatta da qualcun altro. L'app nasconde
+    // l'ostacolo quando i voti sul posto sono almeno due e più recenti
+    // dell'ultima conferma.
+    function validNotThere() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['notThereBy', 'lastNotThereAt', 'notThereRemoteBy'])
         && request.resource.data.lastNotThereAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
-        && !(request.auth.uid in before)
-        && after is list
-        && after.size() == before.size() + 1
-        && after.size() <= 1000
-        && after.hasAll(before)
-        && request.auth.uid in after;
+        && addsOwnUid('notThereBy')
+        && keepsOrDropsOwn('notThereRemoteBy');
+    }
+
+    // "Non c'è più" da remoto: si vede, ma non toglie l'ostacolo.
+    function validRemoteNotThere() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['notThereRemoteBy', 'lastRemoteVoteAt'])
+        && request.resource.data.lastRemoteVoteAt == request.time
+        && resource.data.get('userId', '') != request.auth.uid
+        && notVotedIn('notThereBy')
+        && addsOwnUid('notThereRemoteBy');
     }
 
     // Diritto alla cancellazione (art. 17 GDPR): chi elimina i propri dati
-    // toglie il proprio uid da [field] ("Confermo" o "Non c'è più") senza
-    // cambiare altro.
+    // toglie il proprio uid da [field] (conferme, voti, risposte, "grazie",
+    // segnalazioni di contenuti) senza cambiare altro.
     function withdrawsOwnVote(field) {
       let before = resource.data.get(field, []);
       let after = request.resource.data.get(field, []);
@@ -138,30 +187,52 @@ service cloud.firestore {
         && request.auth.uid in after;
     }
 
-    // "Si riesce a passare in sedia a rotelle?": si aggiunge il proprio uid a
-    // una sola delle tre liste (passYesBy, passHardBy, passNoBy), una volta,
-    // su una segnalazione altrui.
+    // "Si riesce a passare in sedia a rotelle?" sul posto: si aggiunge il
+    // proprio uid a una sola delle tre liste (passYesBy, passHardBy,
+    // passNoBy), una volta, su una segnalazione altrui; una risposta da
+    // remoto dello stesso utente si toglie nella stessa scrittura.
     function validPassVoteOn(field) {
-      let before = resource.data.get(field, []);
-      let after = request.resource.data.get(field, []);
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([field, 'lastPassVoteAt'])
-        && after is list
-        && after.size() == before.size() + 1
-        && after.size() <= 1000
-        && after.hasAll(before)
-        && request.auth.uid in after;
+          .hasOnly([field, 'lastPassVoteAt', 'passYesRemoteBy', 'passHardRemoteBy', 'passNoRemoteBy'])
+        && addsOwnUid(field);
+    }
+
+    function notPassVoter() {
+      return notVotedIn('passYesBy')
+        && notVotedIn('passHardBy')
+        && notVotedIn('passNoBy');
     }
 
     function validPassVote() {
       return request.resource.data.get('lastPassVoteAt', null) == request.time
         && resource.data.get('userId', '') != request.auth.uid
-        && !(request.auth.uid in resource.data.get('passYesBy', []))
-        && !(request.auth.uid in resource.data.get('passHardBy', []))
-        && !(request.auth.uid in resource.data.get('passNoBy', []))
+        && notPassVoter()
+        && keepsOrDropsOwn('passYesRemoteBy')
+        && keepsOrDropsOwn('passHardRemoteBy')
+        && keepsOrDropsOwn('passNoRemoteBy')
         && (validPassVoteOn('passYesBy')
           || validPassVoteOn('passHardBy')
           || validPassVoteOn('passNoBy'));
+    }
+
+    // "Si passa?" da remoto: una sola risposta in tutto, né sul posto né da
+    // remoto; non tocca lastPassVoteAt.
+    function validRemotePassVoteOn(field) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([field, 'lastRemoteVoteAt'])
+        && addsOwnUid(field);
+    }
+
+    function validRemotePassVote() {
+      return request.resource.data.get('lastRemoteVoteAt', null) == request.time
+        && resource.data.get('userId', '') != request.auth.uid
+        && notPassVoter()
+        && notVotedIn('passYesRemoteBy')
+        && notVotedIn('passHardRemoteBy')
+        && notVotedIn('passNoRemoteBy')
+        && (validRemotePassVoteOn('passYesRemoteBy')
+          || validRemotePassVoteOn('passHardRemoteBy')
+          || validRemotePassVoteOn('passNoRemoteBy'));
     }
 
     // "L'ostacolo non c'è più": la segnalazione non si cancella ma diventa
@@ -189,15 +260,23 @@ service cloud.firestore {
         && stampsNow('lastReportAt');
 
       // Le uniche modifiche ammesse sono la conferma che l'ostacolo c'è
-      // ancora, il voto "non c'è più", la risposta "si riesce a passare?",
+      // ancora, il voto "non c'è più", la risposta "si riesce a passare?"
+      // (sul posto o da remoto),
       // il "grazie" a chi ha segnalato, "l'ostacolo non c'è più" (risolta) e
       // il ritiro del proprio uid quando si eliminano i propri dati.
       allow update: if signedIn()
         && (validConfirmation() || validNotThere() || validPassVote()
+          || validRemoteConfirmation() || validRemoteNotThere()
+          || validRemotePassVote()
           || validThank() || validResolve()
           || withdrawsOwnVote('confirmedBy') || withdrawsOwnVote('notThereBy')
           || withdrawsOwnVote('thankedBy') || withdrawsOwnVote('passYesBy')
-          || withdrawsOwnVote('passHardBy') || withdrawsOwnVote('passNoBy'));
+          || withdrawsOwnVote('passHardBy') || withdrawsOwnVote('passNoBy')
+          || withdrawsOwnVote('confirmedRemoteBy')
+          || withdrawsOwnVote('notThereRemoteBy')
+          || withdrawsOwnVote('passYesRemoteBy')
+          || withdrawsOwnVote('passHardRemoteBy')
+          || withdrawsOwnVote('passNoRemoteBy'));
 
       // Le proprie segnalazioni si cancellano sempre, anche tutte insieme
       // ("Elimina account e dati"). "L'ostacolo non c'è più" su quelle degli

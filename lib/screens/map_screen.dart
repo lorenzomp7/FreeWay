@@ -61,6 +61,7 @@ import '../services/voice_report_matcher.dart';
 import '../services/traffic_service.dart';
 import '../services/tts_service.dart';
 import '../services/voice_guidance.dart';
+import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
 import '../widgets/along_route_widgets.dart';
 import '../widgets/contributions_sheet.dart';
@@ -2403,6 +2404,10 @@ class _MapScreenState extends State<MapScreen>
       }
     }
 
+    // Lontano dal punto scelto: la segnalazione resta «Segnalata da remoto»
+    // finché qualcuno non la conferma sul posto.
+    final remote = await _voteBand(point) == VoteBand.remote;
+    if (!mounted) return;
     final before = _myContributions();
     bool photoSaved;
     try {
@@ -2413,6 +2418,7 @@ class _MapScreenState extends State<MapScreen>
         userId,
         photo: draft.photo,
         impact: draft.impact,
+        remote: remote,
       );
       _lastReportAt = DateTime.now();
     } on FirebaseException catch (error) {
@@ -2443,7 +2449,45 @@ class _MapScreenState extends State<MapScreen>
       );
       return;
     }
+    if (remote) {
+      _showThanks(
+        'Ostacolo segnalato. Eri lontano dal punto scelto: resterà '
+        '"Segnalata da remoto" finché qualcuno non la conferma sul posto.',
+        before,
+        iconColor: AppColors.of(context).info,
+        icon: Icons.info_outline_rounded,
+      );
+      return;
+    }
     _showThanks('Ostacolo segnalato. Grazie per il contributo!', before);
+  }
+
+  /// La posizione recente, se c'è, senza chiederne una nuova.
+  PositionFix? get _recentFix {
+    final fix = _userFix.last;
+    if (fix == null) return null;
+    return DateTime.now().difference(fix.time) > kFixMaxAge ? null : fix;
+  }
+
+  /// Se un voto su [target] è «sul posto» o «da remoto» (vedi
+  /// `vote_band.dart`). Con una posizione vecchia o assente se ne chiede una
+  /// sola nuova; la posizione non viene salvata, conta solo la banda.
+  Future<VoteBand> _voteBand(LatLng target) async {
+    var fix = _recentFix;
+    if (fix == null) {
+      try {
+        final result = await _locationService.getCurrentLocation();
+        final position = result.position;
+        // La stima dall'indirizzo IP non dice dove si è.
+        if (position != null && !result.isApproximate) {
+          fix = PositionFix(position, result.accuracy ?? 0, DateTime.now());
+          _userFix.accept(fix);
+        }
+      } catch (_) {
+        fix = null;
+      }
+    }
+    return voteBandFor(target: target, fix: fix, now: DateTime.now());
   }
 
   /// Segnala un ostacolo nella posizione dell'utente o, se non è nota, al
@@ -2540,12 +2584,28 @@ class _MapScreenState extends State<MapScreen>
   }
 
   Future<void> _confirmObstacle(Obstacle obstacle, String userId) async {
+    final band = await _voteBand(obstacle.position);
+    if (!mounted) return;
+    final remote = band == VoteBand.remote;
+    if (!obstacle.canBeConfirmedBy(userId, remote: remote)) {
+      _showSnack(
+        'Hai già confermato questo ostacolo. Grazie!',
+        icon: Icons.info_outline_rounded,
+      );
+      return;
+    }
     final before = _myContributions();
     try {
-      await _obstacleService?.confirm(obstacle.id, userId);
+      await _obstacleService?.confirm(obstacle, userId, band: band);
       await _logHelp(userId, HelpKind.confirm, obstacle);
       if (!mounted) return;
-      _showThanks("Grazie! Hai confermato che l'ostacolo c'è ancora.", before);
+      _showThanks(
+        remote
+            ? 'Grazie! Sei lontano: la conferma si vede ma non allunga la '
+                  'durata della segnalazione.'
+            : "Grazie! Hai confermato che l'ostacolo c'è ancora.",
+        before,
+      );
     } catch (_) {
       if (!mounted) return;
       _showError(
@@ -2681,11 +2741,24 @@ class _MapScreenState extends State<MapScreen>
 
   Future<void> _openObstacle(Obstacle obstacle) async {
     final userId = Backend.userId;
+    // Con una posizione recente la scheda dice se si vota da lontano; senza,
+    // lo si decide al momento del voto.
+    final fix = _recentFix;
     final action = await showObstacleDetailsSheet(
       context,
       obstacle,
       currentUserId: userId,
       loadPhoto: _obstacleService?.loadPhoto,
+      band: fix == null
+          ? null
+          : voteBandFor(
+              target: obstacle.position,
+              fix: fix,
+              now: DateTime.now(),
+            ),
+      distance: fix == null
+          ? null
+          : haversineDistance(fix.position, obstacle.position),
     );
     if (action == null || !mounted) return;
     if (action == ObstacleAction.confirm) {
@@ -2766,11 +2839,16 @@ class _MapScreenState extends State<MapScreen>
   }
 
   Future<void> _removeObstacle(Obstacle obstacle, String userId) async {
-    // Un ospite non può cancellare le segnalazioni altrui: il suo "non c'è
-    // più" diventa un voto, e con due voti l'ostacolo sparisce.
-    if (!_canRemove(obstacle, userId)) {
-      await _voteNotThere(obstacle, userId);
-      return;
+    // Sulle segnalazioni altrui il "non c'è più" di un ospite, o di chiunque
+    // sia lontano dall'ostacolo, diventa un voto: con due voti sul posto
+    // l'ostacolo sparisce, quelli da lontano si vedono soltanto.
+    if (!obstacle.isReportedBy(userId)) {
+      final band = await _voteBand(obstacle.position);
+      if (!mounted) return;
+      if (!_canRemove(obstacle, userId) || band == VoteBand.remote) {
+        await _voteNotThere(obstacle, userId, band: band);
+        return;
+      }
     }
     final wait = _secondsToWait(_lastRemovalAt, _removalInterval);
     if (wait != null) {
@@ -2781,11 +2859,7 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     try {
-      await _obstacleService?.resolve(
-        obstacle.id,
-        userId,
-        hasPhoto: obstacle.hasPhoto,
-      );
+      await _obstacleService?.resolve(obstacle, userId);
       _lastRemovalAt = DateTime.now();
       if (!obstacle.isReportedBy(userId)) {
         await _logHelp(userId, HelpKind.gone, obstacle);
@@ -2817,8 +2891,13 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  Future<void> _voteNotThere(Obstacle obstacle, String userId) async {
-    if (!obstacle.canVoteNotThereBy(userId)) {
+  Future<void> _voteNotThere(
+    Obstacle obstacle,
+    String userId, {
+    required VoteBand band,
+  }) async {
+    final remote = band == VoteBand.remote;
+    if (!obstacle.canVoteNotThereBy(userId, remote: remote)) {
       _showSnack(
         "Hai già detto che questo ostacolo non c'è più. Grazie!",
         icon: Icons.info_outline_rounded,
@@ -2826,13 +2905,16 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     try {
-      await _obstacleService?.voteNotThere(obstacle.id, userId);
+      await _obstacleService?.voteNotThere(obstacle, userId, band: band);
       await _logHelp(userId, HelpKind.gone, obstacle);
       if (!mounted) return;
       final hides =
           obstacle.notThereBy.length + 1 >= Obstacle.notThereVotesToHide;
       _showSnack(
-        hides
+        remote
+            ? "Grazie! Sei lontano dall'ostacolo: il tuo voto si vede, ma non "
+                  "lo toglie dalla mappa. Conta chi lo verifica sul posto."
+            : hides
             ? "Grazie! Anche altri l'avevano segnalato: l'ostacolo è stato "
                   'tolto dalla mappa.'
             : 'Grazie! Se anche un\'altra persona lo conferma, l\'ostacolo '
@@ -2996,7 +3078,7 @@ class _MapScreenState extends State<MapScreen>
 
   Future<void> _thankReporter(Obstacle obstacle, String userId) async {
     try {
-      await _obstacleService?.thank(obstacle.id, userId);
+      await _obstacleService?.thank(obstacle, userId);
       if (!mounted) return;
       _showSnack(
         'Grazie inviato a chi ha segnalato questo ostacolo.',
@@ -3035,13 +3117,26 @@ class _MapScreenState extends State<MapScreen>
     String userId,
     PassVote vote,
   ) async {
+    final band = await _voteBand(obstacle.position);
+    if (!mounted) return;
+    final remote = band == VoteBand.remote;
+    if (!obstacle.canVotePassBy(userId, remote: remote)) {
+      _showSnack(
+        'Hai già risposto per questo ostacolo. Grazie!',
+        icon: Icons.info_outline_rounded,
+      );
+      return;
+    }
     final before = _myContributions();
     try {
-      await _obstacleService?.votePass(obstacle.id, userId, vote);
+      await _obstacleService?.votePass(obstacle, userId, vote, band: band);
       await _logHelp(userId, HelpKind.pass, obstacle);
       if (!mounted) return;
       _showThanks(
-        'Grazie! La tua risposta aiuta a scegliere i percorsi.',
+        remote
+            ? 'Grazie! Sei lontano: la tua risposta si vede, ma contano solo '
+                  'quelle date sul posto.'
+            : 'Grazie! La tua risposta aiuta a scegliere i percorsi.',
         before,
       );
     } catch (_) {

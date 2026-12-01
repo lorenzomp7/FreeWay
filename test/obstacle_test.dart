@@ -290,4 +290,97 @@ void main() {
       expect(o.canVoteNotThereBy(null), isFalse);
     });
   });
+
+  group('voti da remoto (punto 32)', () {
+    test('fromMap legge i campi da remoto', () {
+      final o = Obstacle.fromMap(
+        'o1',
+        report(
+          extra: {
+            'remote': true,
+            'confirmedRemoteBy': ['a'],
+            'notThereRemoteBy': ['b', 'c'],
+            'passYesRemoteBy': ['d'],
+            'passHardRemoteBy': ['e'],
+            'passNoRemoteBy': ['f', 7],
+          },
+        ),
+      );
+      expect(o.reportedRemotely, isTrue);
+      expect(o.confirmedRemoteBy, ['a']);
+      expect(o.notThereRemoteBy, ['b', 'c']);
+      expect(o.passYesRemoteBy, ['d']);
+      expect(o.passHardRemoteBy, ['e']);
+      expect(o.passNoRemoteBy, ['f']);
+      expect(o.remotePassVoteCount, 3);
+      expect(o.uidsIn('notThereRemoteBy'), ['b', 'c']);
+      expect(Obstacle.fromMap('o2', report()).reportedRemotely, isFalse);
+      expect(
+        Obstacle.fromMap('o3', report(extra: {'remote': 'si'})).reportedRemotely,
+        isFalse,
+      );
+    });
+
+    Obstacle remoteVotes({
+      List<String> notThereRemote = const [],
+      List<String> passYesRemote = const [],
+      List<String> confirmedRemote = const [],
+      List<String> confirmed = const [],
+      bool remote = false,
+    }) => Obstacle(
+      id: 'r',
+      position: const LatLng(45.54, 10.22),
+      type: 'Cantieri con percorsi accessibili bloccati',
+      userId: 'autore',
+      reportedAt: DateTime(2026, 11, 1),
+      notThereRemoteBy: notThereRemote,
+      passYesRemoteBy: passYesRemote,
+      confirmedRemoteBy: confirmedRemote,
+      confirmedBy: confirmed,
+      reportedRemotely: remote,
+    );
+
+    test("due «non c'è più» da remoto non nascondono l'ostacolo", () {
+      final o = remoteVotes(notThereRemote: ['a', 'b']);
+      expect(o.isDismissedByVotes, isFalse);
+      expect(o.isHidden(DateTime(2026, 11, 2)), isFalse);
+    });
+
+    test('due «si passa» da remoto non lo rendono superabile', () {
+      expect(remoteVotes(passYesRemote: ['a', 'b']).isWheelchairPassable,
+          isFalse);
+    });
+
+    test('una conferma da remoto non allunga la durata', () {
+      expect(
+        remoteVotes(confirmedRemote: ['a']).expiresAt,
+        remoteVotes().expiresAt,
+      );
+    });
+
+    test('«Segnalata da remoto» finché nessuno conferma sul posto', () {
+      expect(remoteVotes(remote: true).isRemoteUnconfirmed, isTrue);
+      expect(
+        remoteVotes(remote: true, confirmedRemote: ['a']).isRemoteUnconfirmed,
+        isTrue,
+      );
+      expect(
+        remoteVotes(remote: true, confirmed: ['a']).isRemoteUnconfirmed,
+        isFalse,
+      );
+      expect(remoteVotes().isRemoteUnconfirmed, isFalse);
+    });
+
+    test('da lontano non si vota due volte; da vicino il voto si ridà', () {
+      final o = remoteVotes(confirmedRemote: ['a'], notThereRemote: ['b']);
+      expect(o.canBeConfirmedBy('a', remote: true), isFalse);
+      expect(o.canBeConfirmedBy('a'), isTrue);
+      expect(o.canVoteNotThereBy('b', remote: true), isFalse);
+      expect(o.canVoteNotThereBy('b'), isTrue);
+      final p = remoteVotes(passYesRemote: ['c']);
+      expect(p.canVotePassBy('c', remote: true), isFalse);
+      expect(p.canVotePassBy('c'), isTrue);
+      expect(p.canVotePassBy('autore'), isFalse);
+    });
+  });
 }

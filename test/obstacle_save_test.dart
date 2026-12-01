@@ -11,6 +11,7 @@ FirebaseException denied() =>
 Future<(bool, List<SaveAttempt>, bool)> run({
   required bool photo,
   required bool impact,
+  bool remote = false,
   Set<SaveAttempt> rejected = const {},
 }) async {
   final tried = <SaveAttempt>[];
@@ -18,6 +19,7 @@ Future<(bool, List<SaveAttempt>, bool)> run({
   final saved = await ObstacleService.saveWithFallback(
     photo: photo,
     impact: impact,
+    remote: remote,
     commit: (attempt) async {
       tried.add(attempt);
       if (rejected.contains(attempt)) throw denied();
@@ -29,10 +31,12 @@ Future<(bool, List<SaveAttempt>, bool)> run({
   return (saved, tried, legacy);
 }
 
-const both = (photo: true, impact: true);
-const photoOnly = (photo: true, impact: false);
-const impactOnly = (photo: false, impact: true);
-const neither = (photo: false, impact: false);
+const both = (photo: true, impact: true, remote: false);
+const photoOnly = (photo: true, impact: false, remote: false);
+const impactOnly = (photo: false, impact: true, remote: false);
+const neither = (photo: false, impact: false, remote: false);
+const everything = (photo: true, impact: true, remote: true);
+const remoteOnly = (photo: false, impact: false, remote: true);
 
 void main() {
   group('saveAttempts', () {
@@ -63,6 +67,17 @@ void main() {
       expect(ObstacleService.saveAttempts(photo: false, impact: false), [
         neither,
       ]);
+    });
+
+    test('da remoto: cinque tentativi, «da remoto» si toglie per primo', () {
+      expect(
+        ObstacleService.saveAttempts(photo: true, impact: true, remote: true),
+        [everything, both, photoOnly, impactOnly, neither],
+      );
+      expect(
+        ObstacleService.saveAttempts(photo: false, impact: false, remote: true),
+        [remoteOnly, neither],
+      );
     });
   });
 
@@ -123,6 +138,18 @@ void main() {
       );
       expect(saved, isTrue);
       expect(tried, [impactOnly, neither]);
+    });
+
+    test('regole senza remote: si salvano foto e risposta', () async {
+      final (saved, tried, legacy) = await run(
+        photo: true,
+        impact: true,
+        remote: true,
+        rejected: {everything},
+      );
+      expect(saved, isTrue);
+      expect(tried, [everything, both]);
+      expect(legacy, isFalse);
     });
 
     test('un errore diverso da permission-denied non si nasconde', () async {
