@@ -189,4 +189,35 @@ void main() {
     expect(find.text('Non verificato'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a piedi con «Evita scale» l\'avviso parla di scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final walk = route(provider: 'openrouteservice', level: RouteDataLevel.complete)
+      ..ignoresPreferences = true;
+    Widget withText(String text) => MaterialApp(
+      home: Scaffold(
+        body: RouteOptionsSheet(
+          routes: [walk],
+          selectedIndex: 0,
+          onSelect: (_) {},
+          onStart: () {},
+          onClose: () {},
+          ignoredPreferencesText: text,
+        ),
+      ),
+    );
+    await tester.pumpWidget(withText(kStepsNotAvoidedText));
+    expect(
+      find.text('Non c\'è un percorso senza scale: questo potrebbe averne.'),
+      findsOneWidget,
+    );
+    expect(find.text(kIgnoredPreferencesText), findsNothing);
+    await tester.pumpWidget(withText(kIgnoredPreferencesText));
+    expect(find.text(kIgnoredPreferencesText), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

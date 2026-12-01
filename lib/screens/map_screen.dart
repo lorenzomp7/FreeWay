@@ -1147,8 +1147,12 @@ class _MapScreenState extends State<MapScreen>
       unawaited(_loadWeather(start));
       if (routes.isNotEmpty && routes.first.ignoresPreferences) {
         _showSnack(
-          'Nessun percorso rispetta tutte le tue opzioni: ti mostro il '
-          'migliore senza limiti. Controlla le difficoltà nella scheda.',
+          // A piedi l'unica opzione che cambia il percorso è «Evita scale».
+          mode == TravelMode.walking
+              ? '$kStepsNotAvoidedText Controlla prima di partire.'
+              : 'Nessun percorso rispetta tutte le tue opzioni: ti mostro il '
+                    'migliore senza limiti. Controlla le difficoltà nella '
+                    'scheda.',
           icon: Icons.warning_amber_rounded,
         );
       }
@@ -3692,6 +3696,9 @@ class _MapScreenState extends State<MapScreen>
             offlineProgress: _offlineProgress,
             isSavedOffline: identical(_offlineSavedFor, _routePoints),
             arrivalWarning: _arrivalWarning,
+            ignoredPreferencesText: _travelMode == TravelMode.walking
+                ? kStepsNotAvoidedText
+                : kIgnoredPreferencesText,
           ),
         ),
       );

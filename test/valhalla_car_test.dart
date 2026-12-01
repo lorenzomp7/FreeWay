@@ -593,6 +593,30 @@ void main() {
       expect(routes.single.parking, isNull);
     });
 
+    test('se il tratto a piedi ignora le opzioni, anche in auto', () {
+      final drive = RouteOption(
+        points: const [start, parkingPoint],
+        distance: 900,
+        duration: 300,
+        steps: const [],
+        index: 0,
+      );
+      final walk = RouteOption(
+        points: const [parkingPoint, end],
+        distance: 50,
+        duration: 60,
+        steps: const [],
+        index: 0,
+      )..ignoresPreferences = true;
+      final combined = RoutingService.combineCarAndWalk(
+        drive,
+        walk,
+        parking,
+        0,
+      );
+      expect(combined.ignoresPreferences, isTrue);
+    });
+
     test('stalli vicini contano come un solo parcheggio', () async {
       var drives = 0;
       final client = MockClient((request) async {

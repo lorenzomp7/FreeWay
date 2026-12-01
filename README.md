@@ -58,8 +58,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   che evita gradini, pendenze e fondi sconnessi; gli ostacoli segnalati vengono
   passati come zone da evitare. Senza chiave OpenRouteService (o se il servizio
   non risponde) l'app usa Valhalla sul server pubblico di FOSSGIS, con il
-  costo pedonale di tipo `wheelchair` (evita gradini e pendenze ripide, anche
-  qui con gli ostacoli come zone da evitare). Se anche Valhalla non risponde
+  costo pedonale di tipo `wheelchair` (evita i gradini, ma in pratica non le
+  pendenze; anche qui gli ostacoli sono zone da evitare). Se anche Valhalla non risponde
   usa il profilo pedonale di OSRM su `routing.openstreetmap.de` e prova una
   deviazione intorno al primo ostacolo. Ogni percorso riceve un punteggio di accessibilità
   in base agli ostacoli lungo il tragitto (misurati dal tratto più vicino, non
@@ -255,9 +255,11 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   controlla i tratti nel verso di marcia (dati `steepness`): un percorso con
   una salita o una discesa oltre il limite scelto scende in classifica, non
   è mai «Consigliato» e l'avviso dice «oltre il tuo limite»; se lo sono
-  tutti, il primo si chiama «Oltre i tuoi limiti». Valhalla riceve la
-  pendenza più bassa come `max_grade`. Se nessun percorso rispetta i limiti
-  l'app mostra il migliore senza (sempre senza scale) e lo dice. I cordoli
+  tutti, il primo si chiama «Oltre i limiti». Valhalla riceve la pendenza
+  più bassa come `max_grade`, ma per i pedoni in pratica non la usa: con
+  Valhalla le pendenze non sono controllate. Se OpenRouteService risponde
+  che nessun percorso rispetta i limiti (404, codici 2009 e 2010) l'app
+  mostra il migliore senza (sempre senza scale) e lo dice. I cordoli
   nel verso di marcia li controlla l'app su OpenStreetMap (Overpass, al
   massimo 5 secondi, i primi tre percorsi; in auto solo dopo il
   parcheggio): negli attraversamenti percorsi (`footway=crossing`) il

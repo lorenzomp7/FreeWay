@@ -37,8 +37,8 @@ const String kOsrmCarBase = 'https://router.project-osrm.org';
 /// In sedia a rotelle prova, nell'ordine:
 /// 1. OpenRouteService con il profilo `wheelchair` (evita gradini, pendenze
 ///    e fondi sconnessi e dà i dati sul terreno), se c'è la chiave;
-/// 2. Valhalla con il costo pedonale di tipo `wheelchair` (evita gradini e
-///    pendenze ripide), gratuito e senza chiave;
+/// 2. Valhalla con il costo pedonale di tipo `wheelchair` (evita i gradini;
+///    le pendenze in pratica no), gratuito e senza chiave;
 /// 3. il profilo pedonale di OSRM con una deviazione intorno al primo
 ///    ostacolo.
 /// Gli ostacoli segnalati sono passati come zone da evitare.
@@ -160,7 +160,8 @@ class RoutingService {
         candidates = await _fetchValhallaRoutes(
           waypoints,
           obstacles,
-          // Valhalla ha un solo limite: il più basso tra salita e discesa.
+          // Il più basso tra salita e discesa. Per i pedoni Valhalla in
+          // pratica non lo usa: le pendenze restano da verificare.
           maxGrade: preferences.strictestIncline.percent,
         );
       } catch (_) {
@@ -226,18 +227,27 @@ class RoutingService {
       return a.distance.compareTo(b.distance);
     });
 
-    final shortest = unique.map((r) => r.distance).reduce(math.min);
-    for (var i = 0; i < unique.length; i++) {
-      final route = unique[i];
+    labelWheelchairRoutes(unique);
+    return unique;
+  }
+
+  /// Etichette e «Consigliato» dei percorsi in sedia a rotelle, già in
+  /// ordine. Serve anche dopo gli avvisi arrivati in un secondo momento
+  /// (cordoli), senza riordinare.
+  static void labelWheelchairRoutes(List<RouteOption> routes) {
+    if (routes.isEmpty) return;
+    final shortest = routes.map((r) => r.distance).reduce(math.min);
+    for (var i = 0; i < routes.length; i++) {
+      final route = routes[i];
       // Un percorso senza dati verificati non è mai «Consigliato».
       final unverified = route.dataLevel == RouteDataLevel.unverified;
+      route.isRecommended = false;
       if (i == 0 && route.exceedsLimits && !unverified) {
         // Tutti superano i limiti: si mostrano comunque, senza consigliarli.
-        route.isRecommended = false;
-        route.label = 'Oltre i tuoi limiti';
+        route.label = 'Oltre i limiti';
       } else if (i == 0 &&
           route.obstacleCount == 0 &&
-          unique.any((r) => r.obstacleCount > 0)) {
+          routes.any((r) => r.obstacleCount > 0)) {
         route.isRecommended = !unverified;
         route.label = 'Evita ostacoli';
       } else if (i == 0) {
@@ -249,7 +259,22 @@ class RoutingService {
         route.label = 'Alternativa ${i + 1}';
       }
     }
-    return unique;
+  }
+
+  /// Etichette e «Consigliato» dei percorsi in auto con il parcheggio, già
+  /// in ordine.
+  static void labelCarRoutes(List<RouteOption> routes) {
+    for (var i = 0; i < routes.length; i++) {
+      final unverified = routes[i].dataLevel == RouteDataLevel.unverified;
+      final overLimits = routes[i].exceedsLimits;
+      routes[i]
+        ..isRecommended = i == 0 && !unverified && !overLimits
+        ..label = i == 0
+            ? (unverified
+                  ? 'Da verificare'
+                  : (overLimits ? 'Oltre i limiti' : 'Consigliato'))
+            : 'Altro parcheggio';
+    }
   }
 
   /// Quanto sono affidabili i dati di accessibilità di un percorso in sedia
@@ -330,9 +355,19 @@ class RoutingService {
         ),
     ];
     final results = await Future.wait(
-      requests.map((r) => r.catchError((Object _) => <RouteOption>[])),
+      requests.map(
+        (r) => r.then<List<RouteOption>?>(
+          (routes) => routes,
+          onError: (Object _) => null,
+        ),
+      ),
     );
-    return [for (final routes in results) ...routes];
+    // Nessuna risposta utile (quota, errore del server, rete): si passa a
+    // Valhalla senza ripiegare su OpenRouteService.
+    if (results.every((routes) => routes == null)) {
+      throw const OrsUnavailableException();
+    }
+    return [for (final routes in results) ...?routes];
   }
 
   /// [limits]: pendenze massime nel verso di marcia per gli avvisi; `null`
@@ -364,11 +399,32 @@ class RoutingService {
       },
       body: jsonEncode(body),
     );
-    if (response.statusCode != 200) return [];
+    if (response.statusCode != 200) {
+      // «Nessun percorso» è una risposta: con altri limiti può esserci.
+      // Quota, errori del server e richieste rifiutate no.
+      final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+      if (isOrsNoRoute(response.statusCode, text)) return [];
+      throw OrsUnavailableException(response.statusCode);
+    }
     return parseOrsRoutes(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
       limits: limits,
     );
+  }
+
+  /// `true` se OpenRouteService ha risposto che non c'è un percorso (404,
+  /// codici 2009 «Route could not be found» e 2010 «Point not found»).
+  @visibleForTesting
+  static bool isOrsNoRoute(int statusCode, String body) {
+    if (statusCode == 404) return true;
+    try {
+      final data = jsonDecode(body);
+      final error = data is Map ? data['error'] : null;
+      final code = error is Map ? error['code'] : null;
+      return code == 2009 || code == 2010;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Corpo della richiesta a OpenRouteService. `options` c'è solo se serve:
@@ -932,17 +988,7 @@ class RoutingService {
       if (byWalk != 0) return byWalk;
       return a.duration.compareTo(b.duration);
     });
-    for (var i = 0; i < result.length; i++) {
-      final unverified = result[i].dataLevel == RouteDataLevel.unverified;
-      final overLimits = result[i].exceedsLimits;
-      result[i]
-        ..isRecommended = i == 0 && !unverified && !overLimits
-        ..label = i == 0
-            ? (unverified
-                  ? 'Da verificare'
-                  : (overLimits ? 'Oltre i tuoi limiti' : 'Consigliato'))
-            : 'Altro parcheggio';
-    }
+    labelCarRoutes(result);
     return result;
   }
 
@@ -1003,6 +1049,7 @@ class RoutingService {
           ObstacleOnRoute(hit.obstacle, hit.along + driveLength, hit.offset),
       ]
       ..warnings = walk.warnings
+      ..ignoresPreferences = walk.ignoresPreferences
       ..hasTerrainData = walk.hasTerrainData
       ..provider = walk.provider
       ..dataLevel = walk.dataLevel;
@@ -1260,4 +1307,15 @@ class RoutingService {
     hits.sort((a, b) => a.along.compareTo(b.along));
     return hits;
   }
+}
+
+/// OpenRouteService non ha dato una risposta utile (quota, errore del
+/// server, rete, richiesta rifiutata): non è «nessun percorso».
+class OrsUnavailableException implements Exception {
+  const OrsUnavailableException([this.statusCode]);
+
+  final int? statusCode;
+
+  @override
+  String toString() => 'OpenRouteService non disponibile ($statusCode)';
 }

@@ -270,7 +270,13 @@ void main() {
 
       final routes = await service.getRoutes(start, end, []);
 
-      // Prima Valhalla (qui risponde senza percorsi), poi OSRM pedonale.
+      // Quota finita: nessun secondo tentativo senza limiti su
+      // OpenRouteService. Prima Valhalla (qui risponde senza percorsi), poi
+      // OSRM pedonale.
+      expect(
+        hosts.where((h) => h == 'api.openrouteservice.org'),
+        hasLength(1),
+      );
       expect(hosts, contains('valhalla1.openstreetmap.de'));
       expect(hosts.last, 'routing.openstreetmap.de');
       expect(routes.single.distance, 470);
@@ -491,6 +497,86 @@ void main() {
     });
   });
 
+  test('solo «nessun percorso» è una risposta di OpenRouteService', () {
+    expect(RoutingService.isOrsNoRoute(404, ''), isTrue);
+    expect(
+      RoutingService.isOrsNoRoute(400, '{"error":{"code":2010}}'),
+      isTrue,
+    );
+    expect(
+      RoutingService.isOrsNoRoute(400, '{"error":{"code":2009}}'),
+      isTrue,
+    );
+    expect(RoutingService.isOrsNoRoute(403, '{"error":"quota"}'), isFalse);
+    expect(RoutingService.isOrsNoRoute(500, 'errore'), isFalse);
+    expect(
+      RoutingService.isOrsNoRoute(400, '{"error":{"code":2003}}'),
+      isFalse,
+    );
+  });
+
+  test('con un errore 500 di OpenRouteService si passa a Valhalla', () async {
+    final hosts = <String>[];
+    final client = MockClient((request) async {
+      hosts.add(request.url.host);
+      if (request.url.host == 'api.openrouteservice.org') {
+        return http.Response('errore', 500);
+      }
+      return http.Response(jsonEncode(osrmResponse), 200);
+    });
+    final service = RoutingService(client: client, orsApiKey: 'test-key');
+    await service.getRoutes(start, end, [obstacle]);
+    // Due richieste in parallelo (con le alternative e con le zone da
+    // evitare), nessun ripiego senza limiti.
+    expect(
+      hosts.where((h) => h == 'api.openrouteservice.org'),
+      hasLength(2),
+    );
+    expect(hosts, contains('valhalla1.openstreetmap.de'));
+  });
+
+  group('etichette in sedia a rotelle', () {
+    RouteOption option(double distance, {List<RouteWarning> warnings = const []}) =>
+        RouteOption(
+            points: const [start, end],
+            distance: distance,
+            duration: distance,
+            steps: const [],
+            index: 0,
+          )
+          ..dataLevel = RouteDataLevel.complete
+          ..warnings = warnings;
+
+    test('si possono ricalcolare dopo un avviso arrivato dopo', () {
+      final routes = [option(500), option(520)];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.first.isRecommended, isTrue);
+      expect(routes.last.label, 'Alternativa 2');
+
+      routes.first.warnings = const [
+        RouteWarning(RouteWarningKind.highKerb, 0, count: 1, limit: '3 cm'),
+      ];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(routes.first.label, 'Oltre i limiti');
+      expect(routes.first.isRecommended, isFalse);
+      expect(routes.last.isRecommended, isFalse);
+    });
+
+    test('in auto il primo oltre i limiti non è consigliato', () {
+      final routes = [
+        option(900, warnings: const [
+          RouteWarning(RouteWarningKind.steepUp, 40, limit: '7%'),
+        ]),
+        option(950),
+      ];
+      RoutingService.labelCarRoutes(routes);
+      expect(routes.first.label, 'Oltre i limiti');
+      expect(routes.first.isRecommended, isFalse);
+      expect(routes.last.label, 'Altro parcheggio');
+    });
+  });
+
   group('limiti di pendenza e scale', () {
     /// Profilo carrozzina manuale: salita fino al 7%, discesa fino al 10%.
     const manual = RoutePreferences(
@@ -573,7 +659,7 @@ void main() {
         preferences: manual,
       )).single;
       expect(route.isRecommended, isFalse);
-      expect(route.label, 'Oltre i tuoi limiti');
+      expect(route.label, 'Oltre i limiti');
       expect(route.ignoresPreferences, isFalse);
     });
 
