@@ -168,7 +168,7 @@ class _FlagSheetState extends State<FlagSheet> {
           const Center(child: DragHandle()),
           const SheetHeader(
             title: 'Cosa non va?',
-            subtitle: 'La segnalazione resta anonima per chi l\'ha fatta.',
+            subtitle: 'Scegli il motivo: la segnalazione la controlla il team.',
             icon: Icons.flag_outlined,
           ),
           Flexible(

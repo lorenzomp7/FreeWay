@@ -53,9 +53,9 @@ const InfoPage privacyPage = InfoPage(
         'lontano"): chi legge i dati può quindi capire che eri entro circa '
         '200 m dall’ostacolo quando hai votato "sul posto".',
     'Segnala un problema: se segnali una foto o una segnalazione, salviamo '
-        'il motivo, l’ora, il tuo codice utente e se sei ospite. Lo vedono '
-        'solo tu e chi controlla le segnalazioni; gli altri vedono soltanto '
-        'che la foto è nascosta o che la segnalazione è meno affidabile.',
+        'il motivo, l’ora, il tuo codice utente e se sei ospite. Il motivo '
+        'lo vedete solo tu e chi controlla le segnalazioni; come per i voti, '
+        'il tuo codice utente resta nell’elenco di chi ha segnalato.',
     'Risposte "Com\'era l\'ingresso?": posizione, risposta, ora e codice '
         'utente.',
     'Viaggio condiviso: solo se lo attivi, la tua posizione e la '
