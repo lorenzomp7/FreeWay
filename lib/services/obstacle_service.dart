@@ -9,6 +9,10 @@ import 'package:latlong2/latlong.dart';
 import '../models/obstacle.dart';
 import 'geo_utils.dart';
 
+/// Un tentativo di salvataggio di una segnalazione: con o senza foto, con
+/// o senza la risposta a «Si passa?».
+typedef SaveAttempt = ({bool photo, bool impact});
+
 /// Lettura e scrittura delle segnalazioni condivise su Firestore.
 class ObstacleService {
   ObstacleService(this._firestore);
@@ -134,25 +138,53 @@ class ObstacleService {
       return batch;
     }
 
-    final attempts = <({bool photo, bool impact})>[
-      if (photo != null && hasImpact) (photo: true, impact: true),
-      if (photo != null) (photo: true, impact: false),
-      if (hasImpact) (photo: false, impact: true),
-      (photo: false, impact: false),
-    ];
-    for (final attempt in attempts) {
+    return saveWithFallback(
+      photo: photo != null,
+      impact: hasImpact,
+      commit: (attempt) => combined(
+        withPhoto: attempt.photo,
+        withImpact: attempt.impact,
+      ).commit(),
+      legacy: () =>
+          doc.set(reportData(position, type, userId, withCategory: false)),
+    );
+  }
+
+  /// I tentativi di salvataggio, dal più completo: foto e risposta, solo
+  /// foto, solo risposta, nessuna delle due (saltando quelli inutili).
+  @visibleForTesting
+  static List<SaveAttempt> saveAttempts({
+    required bool photo,
+    required bool impact,
+  }) => [
+    if (photo && impact) (photo: true, impact: true),
+    if (photo) (photo: true, impact: false),
+    if (impact) (photo: false, impact: true),
+    (photo: false, impact: false),
+  ];
+
+  /// Prova i [saveAttempts] con [commit] finché le regole pubblicate li
+  /// rifiutano (`permission-denied`); se li rifiutano tutti salva con
+  /// [legacy] nel formato originale. Ogni altro errore passa al chiamante.
+  /// Restituisce `false` solo se c'era una foto ([photo]) e non è stata
+  /// salvata.
+  @visibleForTesting
+  static Future<bool> saveWithFallback({
+    required bool photo,
+    required bool impact,
+    required Future<void> Function(SaveAttempt attempt) commit,
+    required Future<void> Function() legacy,
+  }) async {
+    for (final attempt in saveAttempts(photo: photo, impact: impact)) {
       try {
-        await combined(
-          withPhoto: attempt.photo,
-          withImpact: attempt.impact,
-        ).commit();
-        return photo == null || attempt.photo;
+        await commit(attempt);
+        return !photo || attempt.photo;
       } on FirebaseException catch (error) {
         if (error.code != 'permission-denied') rethrow;
       }
     }
-    await doc.set(reportData(position, type, userId, withCategory: false));
-    return photo == null;
+    await legacy();
+    return !photo;
   }
 
   /// Registra che [userId] ha visto l'ostacolo ancora al suo posto.
