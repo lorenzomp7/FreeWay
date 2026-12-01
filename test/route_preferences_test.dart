@@ -60,10 +60,49 @@ Map<String, dynamic> orsResponse(double distance) => {
 };
 
 const strict = RoutePreferences(
-  maxIncline: MaxIncline.three,
-  maxKerb: MaxKerb.three,
+  maxUphill: MaxIncline.three,
+  maxDownhill: MaxIncline.three,
+  maxKerbUp: MaxKerb.three,
+  maxKerbDown: MaxKerb.three,
+  minWidth: MinWidth.cm90,
   avoidRoughSurfaces: true,
 );
+
+/// Apre il pannello delle opzioni e restituisce le scelte dopo [actions].
+Future<RoutePreferences?> pickPreferences(
+  WidgetTester tester,
+  RoutePreferences initial,
+  Future<void> Function() actions, {
+  bool wheelchair = true,
+  bool walking = false,
+}) async {
+  RoutePreferences? chosen;
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => chosen = await showRoutePreferencesSheet(
+            context,
+            initial,
+            showWheelchairOptions: wheelchair,
+            showWalkingOptions: walking,
+          ),
+          child: const Text('apri'),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('apri'));
+  await tester.pumpAndSettle();
+  await actions();
+  await tester.tap(find.text('Applica'));
+  await tester.pumpAndSettle();
+  return chosen;
+}
+
+/// Il testo [text] dentro il gruppo di scelte con la chiave [key].
+Finder choice(String key, String text) =>
+    find.descendant(of: find.byKey(Key(key)), matching: find.text(text));
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -79,15 +118,28 @@ void main() {
     );
     final routes = await service.getRoutes(start, end, [], preferences: strict);
 
-    final restrictions =
-        bodies.single['options']['profile_params']['restrictions'] as Map;
+    final options = bodies.single['options'] as Map;
+    expect(options['avoid_features'], ['steps']);
+    final restrictions = options['profile_params']['restrictions'] as Map;
     expect(restrictions['maximum_incline'], 3);
     expect(restrictions['maximum_sloped_kerb'], 0.03);
+    expect(restrictions['minimum_width'], 0.9);
     expect(restrictions['smoothness_type'], 'good');
     expect(routes.single.ignoresPreferences, isFalse);
   });
 
-  test('con le opzioni predefinite non si mandano limiti', () async {
+  test('i predefiniti sono quelli della carrozzina manuale', () async {
+    const defaults = RoutePreferences.defaults;
+    expect(defaults.maxUphill, MaxIncline.seven);
+    expect(defaults.maxDownhill, MaxIncline.ten);
+    expect(defaults.maxKerbUp, MaxKerb.three);
+    expect(defaults.maxKerbDown, MaxKerb.three);
+    expect(defaults.minWidth, MinWidth.cm70);
+    expect(defaults.avoidRoughSurfaces, isFalse);
+    expect(defaults.avoidStepsOnFoot, isFalse);
+    expect(defaults.summary, isEmpty);
+
+    // In sedia a rotelle i limiti si mandano sempre, scale escluse.
     final bodies = <Map<String, dynamic>>[];
     final service = RoutingService(
       orsApiKey: 'test-key',
@@ -97,16 +149,106 @@ void main() {
       }),
     );
     await service.getRoutes(start, end, []);
-    expect(bodies.single.containsKey('options'), isFalse);
+    expect(bodies.single['options'], {
+      'avoid_features': ['steps'],
+      'profile_params': {
+        'restrictions': {
+          'maximum_incline': 6,
+          'maximum_sloped_kerb': 0.03,
+          'minimum_width': 0.7,
+        },
+      },
+    });
+  });
+
+  test('il riepilogo elenca solo le scelte diverse dal profilo', () {
+    expect(
+      const RoutePreferences(
+        maxDownhill: MaxIncline.six,
+        maxKerbUp: MaxKerb.six,
+        minWidth: MinWidth.none,
+        pace: TravelPace.slow,
+      ).summary,
+      'discesa max 6% · cordolo da salire max 6 cm · senza larghezza minima '
+      '· velocità lenta',
+    );
+    expect(
+      const RoutePreferences(maxKerbDown: MaxKerb.ten).summary,
+      'cordolo da scendere max 10 cm',
+    );
+  });
+
+  group('orsRestrictions', () {
+    test('OpenRouteService riceve la pendenza più bassa, per difetto', () {
+      expect(RoutePreferences.orsIncline(3), 3);
+      expect(RoutePreferences.orsIncline(6), 6);
+      expect(RoutePreferences.orsIncline(7), 6);
+      expect(RoutePreferences.orsIncline(10), 10);
+      expect(RoutePreferences.orsIncline(15), 15);
+      expect(RoutePreferences.orsIncline(2), 3);
+      const prefs = RoutePreferences(
+        maxUphill: MaxIncline.ten,
+        maxDownhill: MaxIncline.seven,
+      );
+      expect(prefs.strictestIncline, MaxIncline.seven);
+      expect(prefs.orsRestrictions['maximum_incline'], 6);
+      expect(
+        const RoutePreferences(
+          maxUphill: MaxIncline.fifteen,
+          maxDownhill: MaxIncline.ten,
+        ).orsRestrictions['maximum_incline'],
+        10,
+      );
+    });
+
+    test('la larghezza minima si manda solo se scelta', () {
+      expect(
+        const RoutePreferences(minWidth: MinWidth.none).orsRestrictions,
+        isNot(contains('minimum_width')),
+      );
+      expect(
+        const RoutePreferences(
+          minWidth: MinWidth.cm120,
+        ).orsRestrictions['minimum_width'],
+        1.2,
+      );
+    });
+
+    test('OpenRouteService riceve il cordolo più basso', () {
+      expect(
+        const RoutePreferences(
+          maxKerbUp: MaxKerb.three,
+          maxKerbDown: MaxKerb.six,
+        ).orsRestrictions['maximum_sloped_kerb'],
+        0.03,
+      );
+      const prefs = RoutePreferences(
+        maxKerbUp: MaxKerb.ten,
+        maxKerbDown: MaxKerb.six,
+      );
+      expect(prefs.strictestKerb, MaxKerb.six);
+      expect(prefs.orsRestrictions['maximum_sloped_kerb'], 0.06);
+    });
+
+    test('i limiti nel verso di marcia restano separati', () {
+      const prefs = RoutePreferences(
+        maxUphill: MaxIncline.seven,
+        maxDownhill: MaxIncline.ten,
+      );
+      expect(prefs.slopeLimits.uphill, 7);
+      expect(prefs.slopeLimits.downhill, 10);
+    });
   });
 
   test(
     'se nessun percorso rispetta i limiti si ripiega e lo si dice',
     () async {
+      final bodies = <Map<String, dynamic>>[];
       final service = RoutingService(
         orsApiKey: 'test-key',
         client: MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
+          bodies.add(body);
           // OpenRouteService risponde 404 "Route could not be found".
           if (body['options']?['profile_params'] != null) {
             return http.Response('{"error":{"code":2009}}', 404);
@@ -121,6 +263,11 @@ void main() {
         preferences: strict,
       );
       expect(routes.single.ignoresPreferences, isTrue);
+      // Il ripiego toglie i limiti, non le scale.
+      expect(bodies, hasLength(2));
+      expect(bodies.last['options'], {
+        'avoid_features': ['steps'],
+      });
     },
   );
 
@@ -144,15 +291,83 @@ void main() {
     expect(slow.single.withPace(0.5).duration, 1600);
   });
 
-  test('le opzioni restano sul dispositivo', () async {
-    await strict.copyWith(pace: TravelPace.fast).save();
-    final loaded = await RoutePreferences.load();
-    expect(loaded.maxIncline, MaxIncline.three);
-    expect(loaded.maxKerb, MaxKerb.three);
-    expect(loaded.avoidRoughSurfaces, isTrue);
-    expect(loaded.pace, TravelPace.fast);
-    expect(loaded.sameRestrictions(strict), isTrue);
-    expect(RoutePreferences.defaults.hasDefaultRestrictions, isTrue);
+  group('salvataggio', () {
+    test('le opzioni restano sul dispositivo', () async {
+      final saved = strict.copyWith(
+        maxDownhill: MaxIncline.ten,
+        pace: TravelPace.fast,
+        avoidStepsOnFoot: true,
+      );
+      await saved.save();
+      final loaded = await RoutePreferences.load();
+      expect(loaded.maxUphill, MaxIncline.three);
+      expect(loaded.maxDownhill, MaxIncline.ten);
+      expect(loaded.maxKerbUp, MaxKerb.three);
+      expect(loaded.maxKerbDown, MaxKerb.three);
+      expect(loaded.minWidth, MinWidth.cm90);
+      expect(loaded.avoidRoughSurfaces, isTrue);
+      expect(loaded.pace, TravelPace.fast);
+      expect(loaded.avoidStepsOnFoot, isTrue);
+      expect(loaded.sameRestrictions(saved), isTrue);
+      expect(RoutePreferences.defaults.hasDefaultRestrictions, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(RoutePreferences.storageKey), isNotNull);
+    });
+
+    test('le scelte delle versioni precedenti si convertono', () async {
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.legacyStorageKey: ['three', 'ten', 'true', 'fast'],
+      });
+      final loaded = await RoutePreferences.load();
+      expect(loaded.maxUphill, MaxIncline.three);
+      expect(loaded.maxDownhill, MaxIncline.three);
+      expect(loaded.maxKerbUp, MaxKerb.ten);
+      expect(loaded.maxKerbDown, MaxKerb.ten);
+      expect(loaded.minWidth, MinWidth.cm70);
+      expect(loaded.avoidRoughSurfaces, isTrue);
+      expect(loaded.pace, TravelPace.fast);
+      expect(loaded.avoidStepsOnFoot, isFalse);
+
+      // Dopo il primo salvataggio resta solo il formato nuovo.
+      await loaded.save();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey(RoutePreferences.legacyStorageKey), isFalse);
+      expect(
+        (await RoutePreferences.load()).sameRestrictions(loaded),
+        isTrue,
+      );
+    });
+
+    test('i vecchi predefiniti diventano il profilo carrozzina manuale',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.legacyStorageKey: ['six', 'six', 'false', 'normal'],
+      });
+      final loaded = await RoutePreferences.load();
+      expect(loaded.sameRestrictions(RoutePreferences.defaults), isTrue);
+      expect(loaded.maxUphill, MaxIncline.seven);
+      expect(loaded.maxDownhill, MaxIncline.ten);
+      expect(loaded.maxKerbUp, MaxKerb.three);
+      expect(loaded.maxKerbDown, MaxKerb.three);
+      expect(loaded.pace, TravelPace.normal);
+    });
+
+    test('un salvataggio rovinato dà le opzioni predefinite', () async {
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.storageKey: '{"uphill": "three", ',
+      });
+      final broken = await RoutePreferences.load();
+      expect(broken.sameRestrictions(RoutePreferences.defaults), isTrue);
+
+      // Un campo mancante o sconosciuto prende il valore predefinito.
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.storageKey: '{"uphill": "ten", "downhill": "boh"}',
+      });
+      final partial = await RoutePreferences.load();
+      expect(partial.maxUphill, MaxIncline.ten);
+      expect(partial.maxDownhill, RoutePreferences.defaults.maxDownhill);
+      expect(partial.pace, TravelPace.normal);
+    });
   });
 
   group('ostacoli che non posso superare', () {
@@ -172,8 +387,13 @@ void main() {
       );
       await chosen.save();
       final stored = await SharedPreferences.getInstance();
-      // La chiave delle versioni precedenti resta di quattro valori.
-      expect(stored.getStringList('freeway.route_preferences'), hasLength(4));
+      // L'elenco sta in chiavi a parte, fuori dal JSON delle altre scelte.
+      expect(stored.getString(RoutePreferences.storageKey), isNotNull);
+      expect(
+        stored.getString(RoutePreferences.storageKey),
+        isNot(contains(potholes)),
+      );
+      expect(stored.containsKey(RoutePreferences.legacyStorageKey), isFalse);
       expect(stored.getStringList('freeway.route_preferences.avoid_added'), [
         potholes,
       ]);
@@ -182,7 +402,7 @@ void main() {
       ]);
       final loaded = await RoutePreferences.load();
       expect(loaded.blockingTypes, chosen.blockingTypes);
-      expect(loaded.maxIncline, MaxIncline.three);
+      expect(loaded.maxUphill, MaxIncline.three);
       expect(loaded.sameRestrictions(chosen), isTrue);
     });
 
@@ -192,7 +412,8 @@ void main() {
         'freeway.route_preferences': ['three', 'six', 'false', 'slow'],
       });
       final loaded = await RoutePreferences.load();
-      expect(loaded.maxIncline, MaxIncline.three);
+      expect(loaded.maxUphill, MaxIncline.three);
+      expect(loaded.maxDownhill, MaxIncline.three);
       expect(loaded.pace, TravelPace.slow);
       expect(loaded.blockingTypes, kDefaultBlockingTypes);
     });
@@ -299,32 +520,83 @@ void main() {
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    RoutePreferences? chosen;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => chosen = await showRoutePreferencesSheet(
-              context,
-              RoutePreferences.defaults,
-            ),
-            child: const Text('apri'),
-          ),
-        ),
-      ),
+    final chosen = await pickPreferences(
+      tester,
+      RoutePreferences.defaults,
+      () async {
+        await tester.tap(choice('maxUphill', '3%'));
+        await tester.tap(choice('maxDownhill', '15%'));
+        await tester.tap(choice('maxKerbDown', '6 cm'));
+        await tester.tap(choice('minWidth', '80 cm'));
+        await tester.tap(find.text('Evita ciottoli, ghiaia e sterrato'));
+        await tester.tap(find.text('Lenta'));
+        await tester.pump();
+      },
     );
-    await tester.tap(find.text('apri'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('3%'));
-    await tester.tap(find.text('Evita ciottoli, ghiaia e sterrato'));
-    await tester.tap(find.text('Lenta'));
-    await tester.pump();
-    await tester.tap(find.text('Applica'));
-    await tester.pumpAndSettle();
-    expect(chosen?.maxIncline, MaxIncline.three);
+    expect(chosen?.maxUphill, MaxIncline.three);
+    expect(chosen?.maxDownhill, MaxIncline.fifteen);
+    expect(chosen?.maxKerbUp, MaxKerb.three);
+    expect(chosen?.maxKerbDown, MaxKerb.six);
+    expect(chosen?.minWidth, MinWidth.cm80);
     expect(chosen?.avoidRoughSurfaces, isTrue);
     expect(chosen?.pace, TravelPace.slow);
-    expect(chosen?.maxKerb, MaxKerb.six);
+    expect(find.text('Evita scale'), findsNothing);
+  });
+
+  testWidgets('a piedi il pannello propone «Evita scale»', (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final chosen = await pickPreferences(
+      tester,
+      RoutePreferences.defaults,
+      () async {
+        expect(find.byKey(const Key('maxUphill')), findsNothing);
+        await tester.tap(find.text('Evita scale'));
+        await tester.pump();
+      },
+      wheelchair: false,
+      walking: true,
+    );
+    expect(chosen?.avoidStepsOnFoot, isTrue);
+    expect(chosen?.sameWheelchairRestrictions(RoutePreferences.defaults),
+        isTrue);
+  });
+
+  testWidgets('su un telefono stretto (360×800) il pannello sta nello '
+      'schermo', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (wheelchair, walking) in [(true, false), (false, true)]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RoutePreferencesSheet(
+              initial: RoutePreferences.defaults,
+              showWheelchairOptions: wheelchair,
+              showWalkingOptions: walking,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      if (wheelchair) {
+        // Cinque valori per riga vanno a capo: nessuno esce dallo schermo.
+        for (final key in [
+          'maxUphill',
+          'maxDownhill',
+          'maxKerbUp',
+          'maxKerbDown',
+          'minWidth',
+        ]) {
+          final box = tester.getRect(find.byKey(Key(key)));
+          expect(box.left, greaterThanOrEqualTo(0));
+          expect(box.right, lessThanOrEqualTo(360));
+        }
+      }
+    }
   });
 
   testWidgets('l\'elenco delle indicazioni legge ogni passo', (tester) async {

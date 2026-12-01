@@ -58,9 +58,9 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   che evita gradini, pendenze e fondi sconnessi; gli ostacoli segnalati che
   bloccano vengono passati come zone da evitare. Senza chiave OpenRouteService
   (o se il servizio non risponde) l'app usa Valhalla sul server pubblico di
-  FOSSGIS, con il costo pedonale di tipo `wheelchair` (evita gradini e
-  pendenze ripide, anche qui con gli ostacoli che bloccano come zone da
-  evitare). Se anche Valhalla non risponde usa il profilo pedonale di OSRM su
+  FOSSGIS, con il costo pedonale di tipo `wheelchair` (evita i gradini, ma
+  in pratica non le pendenze; anche qui gli ostacoli che bloccano sono zone
+  da evitare). Se anche Valhalla non risponde usa il profilo pedonale di OSRM su
   `routing.openstreetmap.de` e prova una deviazione intorno al primo ostacolo
   che blocca. Ogni percorso riceve un punteggio di accessibilità in base agli
   ostacoli che bloccano lungo il tragitto (misurati dal tratto più vicino, non
@@ -163,7 +163,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   minuti.
 - Avvisi sul percorso, come "This route has stairs" o "Steep hill" di Google
   Maps: con OpenRouteService l'app chiede pendenza, fondo stradale e tipo di
-  via e segnala gradini, salite e discese oltre il 7%, pendenze del 4–6% e
+  via e segnala gradini, salite e discese oltre il 7% (in sedia a rotelle:
+  oltre i limiti scelti, nel verso di marcia), pendenze del 4–6% e
   fondi sconnessi (ghiaia, ciottoli, sterrato…), con i metri. In sedia a
   rotelle i percorsi con gradini, salite ripide o lavori scendono in classifica
   e perdono punti di accessibilità. Valhalla segnala solo scale e scale
@@ -262,15 +263,46 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   quando torna la rete. L'app va aperta con la rete: il service worker
   resta dismesso apposta, per non servire versioni vecchie.
 - "Opzioni del percorso" (icona con i cursori nella scheda dei percorsi),
-  come "Route options" di Google Maps ma per la sedia a rotelle: pendenza
-  massima (3, 6, 10 o 15%), altezza massima di cordoli e scalini (3, 6 o
-  10 cm) ed "Evita ciottoli, ghiaia e sterrato", passati al profilo
-  carrozzina di OpenRouteService (`profile_params.restrictions`). Se nessun
-  percorso li rispetta l'app mostra il migliore senza limiti e lo dice.
-  "Ostacoli che non posso superare" apre l'elenco dei 14 tipi di ostacolo:
-  solo quelli scelti diventano zone da evitare ("Predefiniti" riporta i 6 che
-  bloccano). Nello stesso pannello la velocità personale (lenta, normale,
-  veloce) corregge tutti i tempi. Le scelte restano sul dispositivo.
+  come "Route options" di Google Maps ma per la sedia a rotelle: salita e
+  discesa massime, separate (3, 6, 7, 10 o 15%), cordolo da salire e da
+  scendere, separati (3, 6 o 10 cm), larghezza minima del passaggio (70, 80,
+  90 cm o 1,2 m, dove è nota) ed "Evita ciottoli, ghiaia e sterrato",
+  passati sempre al profilo carrozzina di OpenRouteService
+  (`profile_params.restrictions`, con `avoid_features: steps`). I valori
+  iniziali sono quelli del profilo «carrozzina manuale» di Route4U: salita
+  7%, discesa 10%, cordoli 3 cm, larghezza 70 cm; chi aveva i vecchi
+  predefiniti (6%, 6 cm) passa a questi, quindi i cordoli diventano più
+  severi. OpenRouteService ha una sola pendenza massima e un solo cordolo
+  massimo, senza verso, e accetta solo 3, 6, 10 o 15%: l'app manda il cordolo
+  più basso e la pendenza più bassa arrotondata per difetto (7% → 6%) e poi
+  controlla i tratti nel verso di marcia (dati `steepness`): un percorso con
+  una salita o una discesa oltre il limite scelto scende in classifica, non
+  è mai «Consigliato» e l'avviso dice «oltre il tuo limite»; se lo sono
+  tutti, il primo si chiama «Oltre i limiti». Valhalla riceve la pendenza
+  più bassa come `max_grade`, ma per i pedoni in pratica non la usa: con
+  Valhalla le pendenze non sono controllate. Se OpenRouteService risponde
+  che nessun percorso rispetta i limiti (404, codici 2009 e 2010) l'app
+  mostra il migliore senza (sempre senza scale) e lo dice. I cordoli
+  nel verso di marcia li controlla l'app su OpenStreetMap (Overpass, al
+  massimo 5 secondi, i primi tre percorsi; in auto solo dopo il
+  parcheggio), dopo aver mostrato i percorsi: negli attraversamenti
+  percorsi (`footway=crossing`, estremi e punto medio entro 4 m) il
+  cordolo all'inizio si scende e quello alla fine si sale, con l'altezza da
+  `kerb:height` o dal tipo (`kerb=lowered` 3 cm, `flush` 0 cm, `raised`
+  «non ribassato»); quelli oltre il limite diventano l'avviso «Cordolo da
+  scendere di 4 cm (il tuo limite è 3 cm)». I percorsi non si riordinano,
+  ma uno che ora supera i limiti perde «Consigliato». A piedi
+  c'è "Evita scale" (passeggino, deambulatore, bastone): `avoid_features:
+  steps` sul profilo `foot-walking`; se non c'è un percorso senza scale, o
+  si arriva a OSRM, l'app lo dice. "Ostacoli che non posso superare" apre
+  l'elenco dei 14 tipi di ostacolo: solo quelli scelti diventano zone da
+  evitare ("Predefiniti" riporta i 6 che bloccano). Nello stesso pannello la
+  velocità
+  personale (lenta, normale, veloce) corregge tutti i tempi. Le scelte
+  restano sul dispositivo (`freeway.route_preferences.v2`, in JSON; quelle
+  delle versioni precedenti si convertono alla prima apertura; l'elenco
+  degli ostacoli in `freeway.route_preferences.avoid_added` e
+  `avoid_removed`, come differenza dai predefiniti).
 - "Elenco indicazioni" nella scheda dei percorsi, come "Steps" di Google
   Maps: tutte le svolte con le distanze prima di partire, lette una per una
   dai lettori di schermo ("Passo 2 di 5: …").

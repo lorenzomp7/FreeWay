@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/disabled_parking.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/disabled_parking_service.dart';
 import 'package:freeway/services/geo_utils.dart';
@@ -323,6 +324,38 @@ void main() {
       ])).single;
       expect(sent.single.containsKey('exclude_polygons'), isFalse);
       expect(route.blockingCount, 0);
+    });
+
+    test('Valhalla riceve la pendenza più bassa tra salita e discesa',
+        () async {
+      final grades = <Object?>[];
+      final client = MockClient((request) async {
+        final json =
+            jsonDecode(request.url.queryParameters['json']!)
+                as Map<String, dynamic>;
+        grades.add(json['costing_options']['pedestrian']['max_grade']);
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip(const [start, LatLng(45.5405, 10.223), end]),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      await service.getRoutes(
+        start,
+        end,
+        const [],
+        preferences: const RoutePreferences(
+          maxUphill: MaxIncline.ten,
+          maxDownhill: MaxIncline.seven,
+        ),
+      );
+      expect(grades, [7]);
+
+      // Con il profilo carrozzina manuale (7% in salita, 10% in discesa).
+      await service.getRoutes(start, end, const []);
+      expect(grades, [7, 7]);
     });
 
     group('scale dalle manovre', () {
@@ -714,6 +747,30 @@ void main() {
       final routes = await service.getCarRoutes(start, end, const []);
       expect(routes.single.usesCar, isTrue);
       expect(routes.single.parking, isNull);
+    });
+
+    test('se il tratto a piedi ignora le opzioni, anche in auto', () {
+      final drive = RouteOption(
+        points: const [start, parkingPoint],
+        distance: 900,
+        duration: 300,
+        steps: const [],
+        index: 0,
+      );
+      final walk = RouteOption(
+        points: const [parkingPoint, end],
+        distance: 50,
+        duration: 60,
+        steps: const [],
+        index: 0,
+      )..ignoresPreferences = true;
+      final combined = RoutingService.combineCarAndWalk(
+        drive,
+        walk,
+        parking,
+        0,
+      );
+      expect(combined.ignoresPreferences, isTrue);
     });
 
     test('stalli vicini contano come un solo parcheggio', () async {

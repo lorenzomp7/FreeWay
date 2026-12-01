@@ -11,6 +11,14 @@ import '../services/transit_service.dart' show TransitService;
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 
+/// Avviso quando nessun percorso rispetta le opzioni scelte.
+const String kIgnoredPreferencesText =
+    'Nessun percorso rispetta tutte le tue opzioni: questo non ne tiene conto.';
+
+/// A piedi con «Evita scale», quando non c'è un percorso senza scale.
+const String kStepsNotAvoidedText =
+    'Non c\'è un percorso senza scale: questo potrebbe averne.';
+
 /// Pannello in basso con i percorsi trovati e il pulsante "Avvia navigazione".
 class RouteOptionsSheet extends StatelessWidget {
   const RouteOptionsSheet({
@@ -34,6 +42,7 @@ class RouteOptionsSheet extends StatelessWidget {
     this.onShowSteps,
     this.arrivalWarning,
     this.now,
+    this.ignoredPreferencesText = kIgnoredPreferencesText,
   });
 
   final List<RouteOption> routes;
@@ -79,6 +88,10 @@ class RouteOptionsSheet extends StatelessWidget {
 
   /// Ora di partenza per gli orari di arrivo; di solito adesso.
   final DateTime? now;
+
+  /// Avviso sotto le schede quando il percorso scelto non rispetta le
+  /// opzioni ([RouteOption.ignoresPreferences]).
+  final String ignoredPreferencesText;
 
   @override
   Widget build(BuildContext context) {
@@ -216,8 +229,7 @@ class RouteOptionsSheet extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Nessun percorso rispetta tutte le tue opzioni: '
-                        'questo non ne tiene conto.',
+                        ignoredPreferencesText,
                         style: Theme.of(
                           context,
                         ).textTheme.bodySmall?.copyWith(color: colors.warning),
@@ -850,6 +862,8 @@ IconData routeWarningIcon(RouteWarningKind kind) {
       return Icons.construction_rounded;
     case RouteWarningKind.busyRoad:
       return Icons.traffic_rounded;
+    case RouteWarningKind.highKerb:
+      return Icons.height_rounded;
   }
 }
 
@@ -887,10 +901,14 @@ class RouteWarningsList extends StatelessWidget {
                     color: warning.isHard ? colors.danger : colors.warning,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    warning.label,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: warning.isHard ? colors.danger : colors.warning,
+                  // Gli avvisi lunghi («Cordolo da scendere di 4 cm (il tuo
+                  // limite è 3 cm)») vanno a capo invece di uscire.
+                  Flexible(
+                    child: Text(
+                      warning.label,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: warning.isHard ? colors.danger : colors.warning,
+                      ),
                     ),
                   ),
                 ],

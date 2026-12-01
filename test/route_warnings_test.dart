@@ -49,6 +49,96 @@ void main() {
     expect(warnings.where((w) => w.isHard), hasLength(2));
   });
 
+  group('pendenze nel verso di marcia', () {
+    // Profilo carrozzina manuale: salita fino al 7%, discesa fino al 10%.
+    const manual = SlopeLimits(uphill: 7, downhill: 10);
+
+    test('una discesa al 9% è accettata dal profilo manuale', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 10, -3], // 7-10% in discesa, circa 100 m
+          [10, 20, 0],
+        ]),
+      }, points, limits: manual);
+      expect(warnings.map((w) => w.kind), [RouteWarningKind.moderateSlope]);
+      final warning = warnings.single;
+      expect(warning.meters, closeTo(100, 1));
+      expect(warning.isHard, isFalse);
+      expect(warning.overLimit, isFalse);
+      expect(
+        warning.label,
+        'Pendenza fino al 10% (entro i tuoi limiti) per 100 m',
+      );
+    });
+
+    test('una salita al 9% no', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 10, 3], // 7-10% in salita, circa 100 m
+          [10, 20, 0],
+        ]),
+      }, points, limits: manual);
+      final warning = warnings.single;
+      expect(warning.kind, RouteWarningKind.steepUp);
+      expect(warning.meters, closeTo(100, 1));
+      expect(warning.overLimit, isTrue);
+      expect(warning.label, 'Salita oltre il tuo limite (7%) per 100 m');
+    });
+
+    test('con i limiti al contrario vale il contrario', () {
+      const reversed = SlopeLimits(uphill: 10, downhill: 7);
+      final down = parseRouteWarnings({
+        'steepness': extra([
+          [0, 10, -3],
+        ]),
+      }, points, limits: reversed).single;
+      expect(down.kind, RouteWarningKind.steepDown);
+      expect(down.label, 'Discesa oltre il tuo limite (7%) per 100 m');
+      final up = parseRouteWarnings({
+        'steepness': extra([
+          [0, 10, 3],
+        ]),
+      }, points, limits: reversed).single;
+      expect(up.kind, RouteWarningKind.moderateSlope);
+      expect(up.overLimit, isFalse);
+    });
+
+    test('senza limiti personali i testi restano quelli di sempre', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 10, -3],
+          [10, 20, 2],
+        ]),
+      }, points);
+      expect(warnings.map((w) => w.kind), [
+        RouteWarningKind.steepDown,
+        RouteWarningKind.moderateSlope,
+      ]);
+      expect(warnings.first.label, 'Discesa ripida (oltre il 7%) per 100 m');
+      expect(warnings.first.overLimit, isFalse);
+      expect(warnings.last.label, 'Pendenza del 4–6% per 100 m');
+    });
+
+    test('exceedsSlope confronta il valore più basso della classe', () {
+      expect(exceedsSlope(3, manual), isTrue);
+      expect(exceedsSlope(-3, manual), isFalse);
+      expect(exceedsSlope(-4, manual), isTrue);
+      expect(exceedsSlope(0, manual), isFalse);
+      expect(exceedsSlope(4, const SlopeLimits(uphill: 10)), isTrue);
+      expect(exceedsSlope(2, const SlopeLimits(uphill: 6)), isFalse);
+      expect(exceedsSlope(5, const SlopeLimits(uphill: 15)), isTrue);
+      expect(exceedsSlope(4, const SlopeLimits(uphill: 15)), isFalse);
+      expect(exceedsSlope(2, const SlopeLimits(uphill: 3)), isTrue);
+      expect(exceedsSlope(1, const SlopeLimits(uphill: 3)), isFalse);
+    });
+
+    test('steepnessLowerBound per tutte le classi', () {
+      expect([for (var c = -5; c <= 5; c++) steepnessLowerBound(c)], [
+        16, 10, 7, 4, 1, 0, 1, 4, 7, 10, 16, //
+      ]);
+    });
+  });
+
   test('dati mancanti o malformati non producono avvisi', () {
     expect(parseRouteWarnings({}, points), isEmpty);
     expect(

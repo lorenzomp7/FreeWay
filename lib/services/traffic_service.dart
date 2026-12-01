@@ -170,6 +170,8 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
     if (route.busyRoadCount >= first.busyRoadCount) continue;
     if (route.duration > first.duration * 1.15) continue;
     if (!walking && rank(route) > rank(first)) continue;
+    // Né uno oltre i limiti scelti (pendenze) davanti a uno che li rispetta.
+    if (!walking && route.exceedsLimits && !first.exceedsLimits) continue;
     // In sedia a rotelle gli ostacoli e le barriere contano di più.
     if (!walking &&
         (route.blockingCount > first.blockingCount ||
@@ -188,8 +190,10 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
     ..isRecommended = false
     ..label = walking ? 'Più veloce' : 'Alternativa';
   better
-    // Mai «Consigliato» (né l'icona verde) senza dati verificati.
-    ..isRecommended = better.dataLevel != RouteDataLevel.unverified
+    // Mai «Consigliato» (né l'icona verde) senza dati verificati o oltre i
+    // limiti scelti.
+    ..isRecommended =
+        better.dataLevel != RouteDataLevel.unverified && !better.exceedsLimits
     ..label = 'Meno traffico';
   return true;
 }

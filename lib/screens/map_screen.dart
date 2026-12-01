@@ -42,6 +42,7 @@ import '../services/camera_motion.dart';
 import '../services/two_finger_tap.dart';
 import '../services/compass/compass.dart';
 import '../services/heading.dart';
+import '../services/kerb_service.dart';
 import '../services/offline/connectivity.dart';
 import '../services/offline/offline_route_service.dart';
 import '../services/position_filter.dart';
@@ -149,6 +150,9 @@ class _MapScreenState extends State<MapScreen>
   final AlongRouteService _alongRouteService = AlongRouteService();
   final WeatherService _weatherService = WeatherService();
   final TrafficService _trafficService = TrafficService();
+
+  /// Cordoli oltre i limiti nel verso di marcia (OpenStreetMap).
+  final KerbService _kerbService = KerbService();
   static const MapTiles _mapTiles = MapTiles();
   final DisabledParkingService _parkingService = DisabledParkingService();
 
@@ -489,6 +493,7 @@ class _MapScreenState extends State<MapScreen>
     _alongRouteService.dispose();
     _weatherService.dispose();
     _trafficService.dispose();
+    _kerbService.dispose();
     _parkingService.dispose();
     _transitService.dispose();
     _parkingDebounce?.cancel();
@@ -1210,10 +1215,20 @@ class _MapScreenState extends State<MapScreen>
         );
       }
       unawaited(_loadWeather(start));
+      // Cordoli da salire e da scendere oltre i limiti scelti (in auto solo
+      // nel tratto dopo il parcheggio): arrivano dopo, senza far aspettare i
+      // percorsi.
+      if (mode == TravelMode.wheelchair || mode == TravelMode.car) {
+        unawaited(_annotateKerbs(routes, start, end, mode));
+      }
       if (routes.isNotEmpty && routes.first.ignoresPreferences) {
         _showSnack(
-          'Nessun percorso rispetta tutte le tue opzioni: ti mostro il '
-          'migliore senza limiti. Controlla le difficoltà nella scheda.',
+          // A piedi l'unica opzione che cambia il percorso è «Evita scale».
+          mode == TravelMode.walking
+              ? '$kStepsNotAvoidedText Controlla prima di partire.'
+              : 'Nessun percorso rispetta tutte le tue opzioni: ti mostro il '
+                    'migliore senza limiti. Controlla le difficoltà nella '
+                    'scheda.',
           icon: Icons.warning_amber_rounded,
         );
       }
@@ -1233,6 +1248,56 @@ class _MapScreenState extends State<MapScreen>
         Icons.error_outline_rounded,
       );
     }
+  }
+
+  /// Aggiunge ai percorsi mostrati l'avviso sui cordoli quando arriva da
+  /// Overpass; «Consigliato» ed etichette si aggiornano senza riordinare.
+  /// Se nel frattempo sono cambiati partenza, arrivo, mezzo o percorsi, non
+  /// si ridisegna nulla. Se è cambiata solo la velocità (copie con
+  /// [RouteOption.withPace]), avvisi ed etichette passano alle copie.
+  Future<void> _annotateKerbs(
+    List<RouteOption> routes,
+    LatLng start,
+    LatLng end,
+    TravelMode mode,
+  ) async {
+    try {
+      final changed = await _kerbService.annotate(routes, _routePrefs);
+      if (!changed ||
+          !mounted ||
+          _startPoint != start ||
+          _endPoint != end ||
+          _travelMode != mode) {
+        return;
+      }
+      final shown = _routes;
+      if (!identical(shown, routes) && !_sameRoutes(shown, routes)) return;
+      setState(() {
+        if (identical(shown, routes)) return;
+        for (var i = 0; i < routes.length; i++) {
+          shown[i]
+            ..warnings = routes[i].warnings
+            ..label = routes[i].label
+            ..isRecommended = routes[i].isRecommended;
+        }
+      });
+    } catch (_) {
+      // I cordoli sono un avviso in più: senza, i percorsi restano come
+      // sono.
+    }
+  }
+
+  /// Gli stessi percorsi, anche se copiati (per esempio con un'altra
+  /// velocità): stessi punti e stesso servizio, nello stesso ordine.
+  static bool _sameRoutes(List<RouteOption> a, List<RouteOption> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i].points, b[i].points) ||
+          a[i].provider != b[i].provider) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Percorsi con il mezzo scelto. In auto cerca prima i parcheggi per
@@ -1447,17 +1512,25 @@ class _MapScreenState extends State<MapScreen>
       context,
       _routePrefs,
       showWheelchairOptions: _travelMode == TravelMode.wheelchair,
+      showWalkingOptions: _travelMode == TravelMode.walking,
     );
     if (chosen == null || !mounted) return;
     final before = _routePrefs;
     setState(() => _routePrefs = chosen);
     unawaited(chosen.save());
     if (_routes.isEmpty) return;
-    if (!chosen.sameRestrictions(before) &&
-        (_travelMode == TravelMode.wheelchair ||
-            _travelMode == TravelMode.car)) {
-      // Pendenza, cordoli, fondo o ostacoli da evitare diversi: serve un
-      // nuovo percorso (in auto per il tratto in sedia a rotelle).
+    final newRoute = switch (_travelMode) {
+      // Anche in auto: il tratto dopo il parcheggio è in sedia a rotelle.
+      // Le restrizioni della carrozzina includono «Ostacoli che non posso
+      // superare».
+      TravelMode.wheelchair || TravelMode.car =>
+        !chosen.sameWheelchairRestrictions(before),
+      TravelMode.walking => chosen.avoidStepsOnFoot != before.avoidStepsOnFoot,
+      TravelMode.transit => false,
+    };
+    if (newRoute) {
+      // Pendenze, cordoli, larghezza, fondo, ostacoli da evitare o scale
+      // diversi: serve un nuovo percorso.
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
       // Cambia solo la velocità: si correggono i tempi.
@@ -1483,9 +1556,15 @@ class _MapScreenState extends State<MapScreen>
   String? get _routePrefsSummary {
     final prefs = _routePrefs;
     if (_travelMode != TravelMode.wheelchair) {
-      return prefs.pace == TravelPace.normal
-          ? null
-          : 'Velocità ${prefs.pace.label.toLowerCase()}';
+      final parts = [
+        if (_travelMode == TravelMode.walking && prefs.avoidStepsOnFoot)
+          'evita scale',
+        if (prefs.pace != TravelPace.normal)
+          'velocità ${prefs.pace.label.toLowerCase()}',
+      ];
+      if (parts.isEmpty) return null;
+      final text = parts.join(' · ');
+      return '${text[0].toUpperCase()}${text.substring(1)}';
     }
     if (prefs.hasDefaultRestrictions &&
         prefs.hasDefaultBlocking &&
@@ -1628,7 +1707,7 @@ class _MapScreenState extends State<MapScreen>
                   .ignoresPreferences
           ? 22
           : 0) +
-      32.0 * _selectedRouteWarningCount +
+      _selectedRouteWarningsHeight +
       (_stops.isEmpty ? 0 : 44) +
       (_weatherWarning == null ? 0 : 36) +
       _transitInfoHeight;
@@ -3476,9 +3555,16 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  int get _selectedRouteWarningCount => _selectedRouteIndex < _routes.length
-      ? _routes[_selectedRouteIndex].warnings.length
-      : 0;
+  /// Altezza dell'elenco delle difficoltà: 32 px per avviso, 16 in più per
+  /// quelli lunghi che vanno a capo su un telefono stretto (come «Cordolo da
+  /// scendere di 4 cm (il tuo limite è 3 cm)»).
+  double get _selectedRouteWarningsHeight {
+    if (_selectedRouteIndex >= _routes.length) return 0;
+    return _routes[_selectedRouteIndex].warnings.fold(
+      0.0,
+      (acc, w) => acc + (w.label.length > 32 ? 48 : 32),
+    );
+  }
 
   // --- UI ------------------------------------------------------------------
 
@@ -3965,6 +4051,9 @@ class _MapScreenState extends State<MapScreen>
             offlineProgress: _offlineProgress,
             isSavedOffline: identical(_offlineSavedFor, _routePoints),
             arrivalWarning: _arrivalWarning,
+            ignoredPreferencesText: _travelMode == TravelMode.walking
+                ? kStepsNotAvoidedText
+                : kIgnoredPreferencesText,
           ),
         ),
       );

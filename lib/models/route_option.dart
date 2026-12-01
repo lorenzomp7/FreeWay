@@ -40,6 +40,10 @@ enum RouteWarningKind {
 
   /// Strade principali con traffico intenso in quel momento (TomTom).
   busyRoad,
+
+  /// Cordoli più alti del limite scelto, nel verso di marcia (OpenStreetMap
+  /// tramite Overpass).
+  highKerb,
 }
 
 /// Una difficoltà sul percorso con i metri che copre, come gli avvisi
@@ -50,16 +54,34 @@ class RouteWarning {
     this.meters, {
     this.detail = '',
     this.count = 0,
+    this.limit = '',
   });
 
   final RouteWarningKind kind;
   final double meters;
 
-  /// Per il traffico: punti del percorso su strade trafficate.
+  /// Per il traffico: punti del percorso su strade trafficate. Per i
+  /// cordoli: quanti superano i limiti.
   final int count;
 
   /// Per il fondo stradale: i tipi trovati, per esempio "ghiaia, sterrato".
+  /// Per una pendenza entro i limiti: fino a quanto arriva ("fino al 10%").
+  /// Per i cordoli: verso e altezza ("da scendere di 4 cm") o, se sono più
+  /// di uno, la più alta ("fino a 6 cm").
   final String detail;
+
+  /// Il limite personale superato, per esempio "7%": vuoto senza un profilo
+  /// personale (a piedi) o se l'avviso non riguarda un limite. Per i
+  /// cordoli: "3 cm".
+  final String limit;
+
+  /// Supera un limite scelto nelle "Opzioni del percorso": il percorso
+  /// scende in classifica e non è «Consigliato».
+  bool get overLimit =>
+      limit.isNotEmpty &&
+      (kind == RouteWarningKind.steepUp ||
+          kind == RouteWarningKind.steepDown ||
+          kind == RouteWarningKind.highKerb);
 
   /// Difficoltà che può rendere il percorso impraticabile in sedia a rotelle.
   bool get isHard =>
@@ -88,6 +110,8 @@ class RouteWarning {
         return 'Lavori';
       case RouteWarningKind.busyRoad:
         return 'Traffico';
+      case RouteWarningKind.highKerb:
+        return 'Cordolo alto';
     }
   }
 
@@ -97,11 +121,17 @@ class RouteWarning {
       case RouteWarningKind.steps:
         return 'Gradini o scale per $_length';
       case RouteWarningKind.steepUp:
-        return 'Salita ripida (oltre il 7%) per $_length';
+        return limit.isEmpty
+            ? 'Salita ripida (oltre il 7%) per $_length'
+            : 'Salita oltre il tuo limite ($limit) per $_length';
       case RouteWarningKind.steepDown:
-        return 'Discesa ripida (oltre il 7%) per $_length';
+        return limit.isEmpty
+            ? 'Discesa ripida (oltre il 7%) per $_length'
+            : 'Discesa oltre il tuo limite ($limit) per $_length';
       case RouteWarningKind.moderateSlope:
-        return 'Pendenza del 4–6% per $_length';
+        return detail.isEmpty
+            ? 'Pendenza del 4–6% per $_length'
+            : 'Pendenza $detail (entro i tuoi limiti) per $_length';
       case RouteWarningKind.roughSurface:
         return detail.isEmpty
             ? 'Fondo sconnesso per $_length'
@@ -113,6 +143,10 @@ class RouteWarning {
         return detail.isEmpty
             ? 'Strade trafficate $where, adesso'
             : 'Strade trafficate $where, adesso ($detail)';
+      case RouteWarningKind.highKerb:
+        return count > 1
+            ? '$count cordoli oltre i tuoi limiti ($detail)'
+            : 'Cordolo $detail (il tuo limite è $limit)';
     }
   }
 }
@@ -280,6 +314,9 @@ class RouteOption {
   }
 
   int get hardWarningCount => warnings.where((w) => w.isHard).length;
+
+  /// Ha tratti oltre i limiti scelti dalla persona, nel verso di marcia.
+  bool get exceedsLimits => warnings.any((w) => w.overLimit);
 
   /// Punti su strade trafficate, dai dati del traffico in tempo reale.
   int get busyRoadCount => warnings
