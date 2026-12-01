@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 8
     env:
       VM_URL: ${{ vars.API_VM_URL || 'https://freeway.ip-della-vm.sslip.io' }}
-      RENDER_URL: ${{ vars.API_RENDER_URL || 'https://freeway-api.onrender.com' }}
+      RENDER_URL: ${{ vars.API_RENDER_URL || 'https://freeway-api-dld9.onrender.com' }}
       TITLE: "Sentinella: server API sulla VM Oracle non raggiungibile"
     steps:
       - name: Controlla la VM

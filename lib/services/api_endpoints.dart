@@ -16,7 +16,7 @@ const String kApiUrl = _envPrimary.length > 0
 const String _envBackup = String.fromEnvironment('API_BACKUP_URL');
 const String kApiBackupUrl = _envBackup.length > 0
     ? _envBackup
-    : 'https://freeway-api.onrender.com';
+    : 'https://freeway-api-dld9.onrender.com';
 
 /// Server principale e riserva, nell'ordine in cui provarli.
 ///

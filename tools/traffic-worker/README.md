@@ -20,7 +20,7 @@ Render, deploy e sentinella sono solo di FreeWay.
 | | Indirizzo | Come si aggiorna |
 |---|---|---|
 | **VM Oracle** (principale) | `https://freeway.ip-della-vm.sslip.io` | workflow **Deploy backend** a ogni push su `main` che tocca il server (container `freeway-api`, cartella `/opt/apps/freeway`, file Caddy `/opt/caddy/sites/freeway.caddy`; configurazione in `deploy/`) |
-| **Render** (riserva, piano Free) | servizio `freeway-api` | da solo a ogni push su `main`, da `render.yaml` |
+| **Render** (riserva, piano Free) | `https://freeway-api-dld9.onrender.com` (servizio `freeway-api`) | da solo a ogni push su `main`, da `render.yaml` |
 
 Sulla VM l'unica cosa in comune con gli altri progetti è il Caddy che fa da
 HTTPS sulle porte 80 e 443 (un solo indirizzo IP non può avere due programmi
