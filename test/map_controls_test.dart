@@ -292,7 +292,7 @@ void main() {
     test('una scheda che sale fino alle frecce si stringe a sinistra', () {
       PanPadPlacement place(double cardTop, {double topReserved = 200}) =>
           placePanPad(
-            screen: const Size(400, 900),
+            screen: const Size(600, 900),
             topReserved: topReserved,
             controlsBottom: 32,
             compass: false,
@@ -302,11 +302,49 @@ void main() {
       // Il fondo della riga delle frecce è a 900 - 32 - 168 = 700 dp.
       expect(place(600).layout, PanPadLayout.cross);
       expect(place(600).cardRightInset, 12 + 186 + 8);
+      expect(place(720).layout, PanPadLayout.cross);
       expect(place(720).cardRightInset, 64);
       // Con la riga compatta serve più spazio a destra.
       final row = place(600, topReserved: 560);
       expect(row.layout, PanPadLayout.row);
       expect(row.cardRightInset, 12 + 234 + 8);
+    });
+
+    test('la scheda resta larga almeno 280 dp, se no niente frecce', () {
+      PanPadPlacement place(double width, double cardTop) => placePanPad(
+        screen: Size(width, 640),
+        topReserved: 200,
+        controlsBottom: 80,
+        compass: false,
+        buttons: 2,
+        bottomCardTop: cardTop,
+      );
+      // Colonna di 67 + 2 x 42 = 151 dp; il fondo delle frecce è a
+      // 640 - 80 - 84 = 476 dp.
+      // 360 dp: con la croce la scheda sarebbe larga 360 - 12 - 206 = 142,
+      // con la riga 94: frecce nascoste finché la scheda è visibile.
+      final narrow = place(360, 420);
+      expect(narrow.layout, PanPadLayout.hidden);
+      expect(narrow.cardRightInset, 64);
+      // Una scheda bassa, sotto le frecce, non le tocca: croce.
+      final low = place(360, 500);
+      expect(low.layout, PanPadLayout.cross);
+      expect(low.cardRightInset, 64);
+      // 500 dp: con la croce restano 500 - 12 - 206 = 282 dp.
+      final wide = place(500, 420);
+      expect(wide.layout, PanPadLayout.cross);
+      expect(wide.cardRightInset, 206);
+      // Senza schede tutto come prima.
+      expect(
+        placePanPad(
+          screen: const Size(360, 640),
+          topReserved: 200,
+          controlsBottom: 80,
+          compass: false,
+          buttons: 2,
+        ).layout,
+        PanPadLayout.cross,
+      );
     });
   });
 }

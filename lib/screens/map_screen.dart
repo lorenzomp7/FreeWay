@@ -113,6 +113,7 @@ class _MapScreenState extends State<MapScreen>
   /// dopo il disegno: dicono quanto spazio resta per le frecce.
   final GlobalKey _stackKey = GlobalKey();
   final GlobalKey _topPanelKey = GlobalKey();
+  final GlobalKey _chooseBarKey = GlobalKey();
   final GlobalKey _promptCardKey = GlobalKey();
   final GlobalKey _tripCardKey = GlobalKey();
   double? _topPanelBottom;
@@ -3420,7 +3421,9 @@ class _MapScreenState extends State<MapScreen>
       return bottom ? top + box.size.height : top;
     }
 
-    final topPanel = edge(_topPanelKey, bottom: true);
+    // In alto c'è la ricerca oppure la barra di «Scegli sulla mappa».
+    final topPanel =
+        edge(_topPanelKey, bottom: true) ?? edge(_chooseBarKey, bottom: true);
     final prompt = edge(_promptCardKey, bottom: false);
     final trip = edge(_tripCardKey, bottom: false);
     final card = prompt == null
@@ -3996,7 +3999,7 @@ class _MapScreenState extends State<MapScreen>
           child: Align(
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
-              key: _topPanelKey,
+              key: _chooseBarKey,
               constraints: const BoxConstraints(maxWidth: kSearchPanelMaxWidth),
               child: ChooseOnMapBar(
                 isStart: isStart,

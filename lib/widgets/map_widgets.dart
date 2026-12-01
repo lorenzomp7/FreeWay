@@ -481,7 +481,9 @@ class PanPadPlacement {
 ///
 /// Con le frecce visibili, una scheda in basso a sinistra che sale fino
 /// all'altezza delle frecce ([bottomCardTop], dall'alto dello schermo) si
-/// stringe a sinistra delle frecce.
+/// stringe a sinistra delle frecce, ma resta larga almeno [minCardWidth]:
+/// se con la croce non ci sta si prova la riga, e se non basta neanche
+/// quella le frecce si nascondono finché la scheda è visibile.
 PanPadPlacement placePanPad({
   required Size screen,
   required double topReserved,
@@ -491,6 +493,7 @@ PanPadPlacement placePanPad({
   double? bottomCardTop,
   double margin = 12,
   double defaultCardInset = 64,
+  double minCardWidth = 280,
 }) {
   const gap = MapControlsMetrics.gap;
   const zoomWidth = MapControlsMetrics.button;
@@ -502,28 +505,28 @@ PanPadPlacement placePanPad({
     buttons: buttons,
   );
   final available = screen.height - topReserved - controlsBottom;
-  final PanPadLayout layout;
-  if (base + crossExtra <= available &&
-      crossWidth + 2 * margin <= screen.width) {
-    layout = PanPadLayout.cross;
-  } else if (base <= available && rowWidth + 2 * margin <= screen.width) {
-    layout = PanPadLayout.row;
-  } else {
-    layout = PanPadLayout.hidden;
-  }
-  final card = bottomCardTop;
-  if (layout == PanPadLayout.hidden || card == null) {
-    return PanPadPlacement(layout, defaultCardInset);
-  }
   // Il fondo della riga con frecce e zoom, dall'alto dello schermo.
   final padBottom =
       screen.height - controlsBottom - MapControlsMetrics.belowZoom(buttons);
-  if (card >= padBottom) return PanPadPlacement(layout, defaultCardInset);
-  final width = layout == PanPadLayout.cross ? crossWidth : rowWidth;
-  return PanPadPlacement(
-    layout,
-    math.max(defaultCardInset, margin + width + gap),
-  );
+  final card = bottomCardTop;
+  final cardReachesPad = card != null && card < padBottom;
+
+  // Prima la croce, poi la riga: la prima che ci sta in altezza e in
+  // larghezza e lascia alla scheda in basso abbastanza spazio.
+  for (final (layout, width, height) in const [
+    (PanPadLayout.cross, crossWidth, crossExtra),
+    (PanPadLayout.row, rowWidth, 0.0),
+  ]) {
+    if (base + height > available || width + 2 * margin > screen.width) {
+      continue;
+    }
+    if (!cardReachesPad) return PanPadPlacement(layout, defaultCardInset);
+    final inset = math.max(defaultCardInset, margin + width + gap);
+    if (screen.width - margin - inset >= minCardWidth) {
+      return PanPadPlacement(layout, inset);
+    }
+  }
+  return PanPadPlacement(PanPadLayout.hidden, defaultCardInset);
 }
 
 /// Etichette brevi dei filtri per categoria.
