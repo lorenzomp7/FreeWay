@@ -2934,23 +2934,22 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     if (action == ObstacleAction.flag) {
-      if (userId != null) await _flagObstacle(obstacle, userId);
+      await _flagObstacle(obstacle, userId);
       return;
     }
     if (action == ObstacleAction.confirm) {
-      if (userId != null) await _confirmObstacle(obstacle, userId);
+      await _confirmObstacle(obstacle, userId);
       return;
     }
     if (action == ObstacleAction.thank) {
-      if (userId != null) await _thankReporter(obstacle, userId);
+      await _thankReporter(obstacle, userId);
       return;
     }
     final vote = action.passVote;
     if (vote != null) {
-      if (userId != null) await _votePass(obstacle, userId, vote);
+      await _votePass(obstacle, userId, vote);
       return;
     }
-    if (userId == null) return;
     if (action == ObstacleAction.delete) {
       await _deleteOwnReport(obstacle, userId);
       return;

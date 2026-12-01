@@ -121,8 +121,9 @@ class GeocodingService {
     }
     final data = jsonDecode(utf8.decode(response.bodyBytes));
     final features = data is Map<String, dynamic> ? data['features'] : null;
-    if (features is! List)
+    if (features is! List) {
       throw const FormatException('Risposta Photon non valida');
+    }
     return features
         .whereType<Map<String, dynamic>>()
         .map(_photonPlace)
