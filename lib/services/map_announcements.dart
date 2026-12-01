@@ -3,8 +3,10 @@ import 'dart:math' as math;
 
 import 'package:latlong2/latlong.dart';
 
+import 'along_route_service.dart';
 import 'camera_motion.dart' show PanDirection;
 import 'geo_utils.dart';
+import 'nearby_accessible_service.dart' show NearbyFilter;
 import 'voice_guidance.dart';
 
 // Tempi degli annunci al lettore di schermo. Non sono animazioni (non
@@ -78,7 +80,11 @@ String routesReadyAnnouncement({
   return '$count percorsi, il primo $distance, $obstacles';
 }
 
-/// Partenza o arrivo scelti: «Partenza: Via Roma, Brescia».
+/// Luogo cercato e aperto nella sua scheda: «Luogo: Piazza Loggia».
+String placeAnnouncement(String name) => 'Luogo: $name';
+
+/// Partenza o arrivo scelti nelle indicazioni: «Partenza: Via Roma,
+/// Brescia».
 String endpointAnnouncement({required bool isStart, required String name}) =>
     '${isStart ? 'Partenza' : 'Arrivo'}: $name';
 
@@ -89,6 +95,43 @@ String markerSemanticsLabel(
   bool selected = false,
   bool saved = false,
 }) => [base, if (selected) 'selezionato', if (saved) 'salvato'].join(', ');
+
+/// Luoghi davvero accessibili dentro lo schermo ([inView]): i bagni
+/// accessibili lungo il percorso (non quelli «in parte») e i risultati di
+/// «luoghi accessibili vicini» con i filtri sedia a rotelle e bagni. Panchine,
+/// fontanelle e parcheggi non contano; un luogo presente in entrambi gli
+/// elenchi conta una volta.
+int accessiblePlacesInView(
+  bool Function(LatLng position) inView, {
+  Map<AlongRouteCategory, List<AlongRoutePlace>> along = const {},
+  NearbyFilter? nearbyFilter,
+  List<Map<String, dynamic>>? nearbyResults,
+}) {
+  final seen = <String>{};
+  void add(LatLng position) {
+    if (!inView(position)) return;
+    seen.add(
+      '${position.latitude.toStringAsFixed(5)},'
+      '${position.longitude.toStringAsFixed(5)}',
+    );
+  }
+
+  for (final place
+      in along[AlongRouteCategory.toilets] ?? const <AlongRoutePlace>[]) {
+    if (!place.isLimited) add(place.position);
+  }
+  if (nearbyFilter == NearbyFilter.wheelchair ||
+      nearbyFilter == NearbyFilter.toilets) {
+    for (final place in nearbyResults ?? const <Map<String, dynamic>>[]) {
+      final lat = place['lat'];
+      final lon = place['lon'];
+      if (lat is num && lon is num) {
+        add(LatLng(lat.toDouble(), lon.toDouble()));
+      }
+    }
+  }
+  return seen.length;
+}
 
 /// Nomi delle vie già chiesti, per celle di circa 100 m: spostandosi di
 /// poco non si richiama Nominatim (al massimo una richiesta al secondo).
@@ -223,12 +266,18 @@ class MapAnnouncer {
   /// La mappa si è mossa (evento di flutter_map).
   void cameraMoved() => _moved(quick: false);
 
-  /// La mappa si muove per un pulsante (zoom).
-  void buttonMoved() => _moved(quick: true);
+  /// La mappa si muove per un pulsante (zoom). Chi preme un pulsante vuole
+  /// sapere dove è arrivato: un annuncio esplicito appena fatto non lo
+  /// copre.
+  void buttonMoved() {
+    _endSuppression();
+    _moved(quick: true);
+  }
 
   /// La mappa si muove per una freccia verso [direction] partendo da [from].
   void panned(PanDirection direction, LatLng from) {
     if (_disposed || !enabled) return;
+    _endSuppression();
     final pan = _pan;
     if (pan == null || pan.direction != direction) {
       _pan = (direction: direction, origin: from);
@@ -267,6 +316,12 @@ class MapAnnouncer {
     _disposed = true;
   }
 
+  void _endSuppression() {
+    _suppressing = false;
+    _suppressTimer?.cancel();
+    _suppressTimer = null;
+  }
+
   void _moved({required bool quick}) {
     if (_disposed) return;
     if (!enabled) {
@@ -294,9 +349,7 @@ class MapAnnouncer {
     if (view == null) return;
     _pending = false;
     if (_suppressing) {
-      _suppressing = false;
-      _suppressTimer?.cancel();
-      _suppressTimer = null;
+      _endSuppression();
       _pan = null;
       _quick = false;
       return;
@@ -328,12 +381,15 @@ class MapAnnouncer {
     _lookupInFlight = true;
     // Future.sync: anche un errore immediato diventa una risposta mancata.
     final request = Future<String?>.sync(() => lookup(view.center));
-    // La risposta va in memoria anche se arriva tardi.
+    // Una risposta valida va in memoria anche se arriva tardi ('' = nessuna
+    // via); errori e risposte mancate no, così la si richiede più avanti.
     unawaited(
       request
           .then<void>(
-            (street) => cache.store(view.center, street),
-            onError: (Object _) => cache.store(view.center, null),
+            (street) {
+              if (street != null) cache.store(view.center, street);
+            },
+            onError: (Object _) {},
           )
           .whenComplete(() {
             _lookupInFlight = false;

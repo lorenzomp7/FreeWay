@@ -56,6 +56,27 @@ void main() {
     expect(third, isNot(again));
   });
 
+  testWidgets('la regione live si svuota dopo qualche secondo', (
+    tester,
+  ) async {
+    final live = LiveRegionText();
+    addTearDown(live.dispose);
+    var changes = 0;
+    live.addListener(() => changes++);
+    live.show('Partenza: Via Roma');
+    expect(live.message, 'Partenza: Via Roma');
+    expect(changes, 1);
+    await tester.pump(kLiveRegionClearDelay - const Duration(milliseconds: 1));
+    expect(live.message, 'Partenza: Via Roma');
+    // Un nuovo messaggio fa ripartire l'attesa.
+    live.show('Arrivo: Piazza Loggia');
+    await tester.pump(const Duration(seconds: 1));
+    expect(live.message, 'Arrivo: Piazza Loggia');
+    await tester.pump(kLiveRegionClearDelay);
+    expect(live.message, isEmpty);
+    expect(changes, 3);
+  });
+
   testWidgets('la regione live espone il messaggio a TalkBack', (
     tester,
   ) async {
@@ -77,7 +98,7 @@ void main() {
     );
     expect(
       tester.getSemantics(find.byType(ScreenReaderLiveRegion)),
-      containsSemantics(label: 'Partenza: Via Roma', isLiveRegion: true),
+      isSemantics(label: 'Partenza: Via Roma', isLiveRegion: true),
     );
   });
 }

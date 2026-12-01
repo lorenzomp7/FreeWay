@@ -127,8 +127,8 @@ class _MapScreenState extends State<MapScreen>
   );
 
   /// Testo della regione live per TalkBack (Android non ha più l'annuncio
-  /// diretto).
-  String _liveMessage = '';
+  /// diretto); si svuota da solo dopo qualche secondo.
+  final LiveRegionText _liveRegion = LiveRegionText();
 
   /// Dita (o pulsanti del mouse) premuti sulla mappa: finché ce n'è uno la
   /// mappa non è «ferma».
@@ -464,6 +464,7 @@ class _MapScreenState extends State<MapScreen>
   void dispose() {
     _cameraAnimation?.stop();
     _mapAnnouncer.dispose();
+    _liveRegion.dispose();
     _mapFocus.dispose();
     if (_isNavigating) _keepScreenOn(false);
     _ttsService.stop();
@@ -679,8 +680,11 @@ class _MapScreenState extends State<MapScreen>
     final lon = double.parse(place['lon'].toString());
     final point = LatLng(lat, lon);
     FocusScope.of(context).unfocus();
+    // Nelle indicazioni è la partenza o l'arrivo; prima è il luogo cercato.
     _mapAnnouncer.announceNow(
-      endpointAnnouncement(isStart: isStart, name: _fieldText(place)),
+      _stage == SearchPhase.directions
+          ? endpointAnnouncement(isStart: isStart, name: _fieldText(place))
+          : placeAnnouncement(_fieldText(place)),
     );
     setState(() {
       _setPoint(isStart, point, _fieldText(place));
@@ -3346,7 +3350,8 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Quello che si vede ora: centro, zoom, ostacoli e luoghi accessibili
-  /// lungo il percorso dentro lo schermo; `null` se la mappa non è pronta.
+  /// (bagni lungo il percorso, luoghi accessibili vicini) dentro lo schermo;
+  /// `null` se la mappa non è pronta.
   MapViewSnapshot? _readMapView() {
     if (!mounted) return null;
     MapCamera camera;
@@ -3365,15 +3370,16 @@ class _MapScreenState extends State<MapScreen>
         p.latitude <= north &&
         p.longitude >= west &&
         p.longitude <= east;
-    var places = 0;
-    for (final list in _along.values) {
-      places += list.where((place) => inView(place.position)).length;
-    }
     return MapViewSnapshot(
       center: camera.center,
       zoom: camera.zoom,
       obstacles: _filteredObstacles.where((o) => inView(o.position)).length,
-      accessiblePlaces: places,
+      accessiblePlaces: accessiblePlacesInView(
+        inView,
+        along: _along,
+        nearbyFilter: _nearby.filter,
+        nearbyResults: _nearby.results,
+      ),
     );
   }
 
@@ -3384,9 +3390,9 @@ class _MapScreenState extends State<MapScreen>
     final live = announceToScreenReader(
       context,
       message,
-      previousLive: _liveMessage,
+      previousLive: _liveRegion.message,
     );
-    if (live != null) setState(() => _liveMessage = live);
+    if (live != null) _liveRegion.show(live);
   }
 
   /// Il punto coincide (entro 15 m) con un luogo salvato.
@@ -3951,7 +3957,11 @@ class _MapScreenState extends State<MapScreen>
         top: 0,
         width: 1,
         height: 1,
-        child: ScreenReaderLiveRegion(message: _liveMessage),
+        child: ListenableBuilder(
+          listenable: _liveRegion,
+          builder: (context, _) =>
+              ScreenReaderLiveRegion(message: _liveRegion.message),
+        ),
       ),
     );
 

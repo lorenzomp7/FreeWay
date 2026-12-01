@@ -193,9 +193,10 @@ class GeocodingService {
   }
 
   /// Solo il nome della via in [position] («Via Musei»), per dire al lettore
-  /// di schermo dove è centrata la mappa; `null` se non c'è o in caso di
-  /// errore. Usa la stessa coda di [reverse]: al massimo una richiesta al
-  /// secondo a Nominatim.
+  /// di schermo dove è centrata la mappa: '' se la risposta non ha una via,
+  /// `null` in caso di errore (da non ricordare come «nessuna via»). Usa la
+  /// stessa coda di [reverse]: al massimo una richiesta al secondo a
+  /// Nominatim.
   Future<String?> streetName(LatLng position) async {
     try {
       final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
@@ -210,15 +211,16 @@ class GeocodingService {
       if (response.statusCode != 200) return null;
       final data = jsonDecode(utf8.decode(response.bodyBytes));
       if (data is! Map<String, dynamic>) return null;
+      // Nominatim risponde {"error": "Unable to geocode"} dove non c'è nulla.
       final address = data['address'];
-      if (address is! Map<String, dynamic>) return null;
+      if (address is! Map<String, dynamic>) return '';
       final street =
           address['road'] ??
           address['pedestrian'] ??
           address['footway'] ??
           address['square'] ??
           address['suburb'];
-      if (street is! String || street.trim().isEmpty) return null;
+      if (street is! String) return '';
       return street.trim();
     } catch (_) {
       return null;

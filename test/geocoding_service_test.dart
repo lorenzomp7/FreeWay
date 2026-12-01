@@ -218,7 +218,7 @@ void main() {
       );
     });
 
-    test('con un errore o senza indirizzo restituisce null', () async {
+    test('con un errore null, senza via una stringa vuota', () async {
       final error = GeocodingService(
         client: MockClient((_) async => http.Response('', 500)),
       );
@@ -235,7 +235,15 @@ void main() {
         client: MockClient((_) async => nominatim({'city': 'Brescia'})),
       );
       addTearDown(empty.dispose);
-      expect(await empty.streetName(const LatLng(45.5396, 10.2187)), isNull);
+      expect(await empty.streetName(const LatLng(45.5396, 10.2187)), '');
+
+      final nothing = GeocodingService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode({'error': 'Unable'}), 200),
+        ),
+      );
+      addTearDown(nothing.dispose);
+      expect(await nothing.streetName(const LatLng(0, -30)), '');
     });
   });
 

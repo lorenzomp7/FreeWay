@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/services/along_route_service.dart';
 import 'package:freeway/services/camera_motion.dart';
 import 'package:freeway/services/map_announcements.dart';
+import 'package:freeway/services/nearby_accessible_service.dart';
 import 'package:freeway/widgets/map_widgets.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -124,12 +126,79 @@ void main() {
         endpointAnnouncement(isStart: false, name: 'Piazza Loggia'),
         'Arrivo: Piazza Loggia',
       );
+      expect(placeAnnouncement('Piazza Loggia'), 'Luogo: Piazza Loggia');
       expect(markerSemanticsLabel('Arrivo'), 'Arrivo');
       expect(
         markerSemanticsLabel('Arrivo', selected: true, saved: true),
         'Arrivo, selezionato, salvato',
       );
       expect(markerSemanticsLabel('Partenza', saved: true), 'Partenza, salvato');
+    });
+  });
+
+  group('accessiblePlacesInView', () {
+    // Lo schermo copre il centro di Brescia, non i 300 m più a nord.
+    bool inView(LatLng p) => p.latitude < 45.541;
+    AlongRoutePlace along(
+      AlongRouteCategory category,
+      LatLng position, {
+      bool limited = false,
+    }) => AlongRoutePlace(
+      category: category,
+      position: position,
+      name: category.singular,
+      metersFromStart: 0,
+      isLimited: limited,
+    );
+    Map<String, dynamic> nearby(LatLng p) => {
+      'name': 'Luogo di prova',
+      'lat': p.latitude,
+      'lon': p.longitude,
+    };
+
+    test('contano i bagni accessibili, non panchine e fontanelle', () {
+      final places = {
+        AlongRouteCategory.toilets: [
+          along(AlongRouteCategory.toilets, loggia),
+          along(AlongRouteCategory.toilets, nearLoggia, limited: true),
+          along(AlongRouteCategory.toilets, north300),
+        ],
+        AlongRouteCategory.benches: [
+          along(AlongRouteCategory.benches, loggia),
+        ],
+        AlongRouteCategory.water: [along(AlongRouteCategory.water, loggia)],
+      };
+      expect(accessiblePlacesInView(inView, along: places), 1);
+    });
+
+    test('contano i luoghi accessibili vicini, una volta sola', () {
+      final results = [
+        nearby(loggia), // Anche bagno lungo il percorso.
+        nearby(nearLoggia),
+        nearby(north300), // Fuori dallo schermo.
+      ];
+      final places = {
+        AlongRouteCategory.toilets: [along(AlongRouteCategory.toilets, loggia)],
+      };
+      expect(
+        accessiblePlacesInView(
+          inView,
+          along: places,
+          nearbyFilter: NearbyFilter.wheelchair,
+          nearbyResults: results,
+        ),
+        2,
+      );
+      // I parcheggi non sono luoghi accessibili.
+      expect(
+        accessiblePlacesInView(
+          inView,
+          nearbyFilter: NearbyFilter.parking,
+          nearbyResults: results,
+        ),
+        0,
+      );
+      expect(accessiblePlacesInView(inView), 0);
     });
   });
 
@@ -333,6 +402,87 @@ void main() {
       expect(probe.announced.last, startsWith('Zoom 15 di 19'));
     });
 
+    testWidgets('dopo un annuncio esplicito le frecce si annunciano', (
+      tester,
+    ) async {
+      final probe = _Probe();
+      addTearDown(probe.announcer.dispose);
+      probe.announcer.announceNow('Partenza: Via Roma');
+      probe.view = MapViewSnapshot(
+        center: panCenter(loggia, 16, PanDirection.east, 390, 844),
+        zoom: 16,
+      );
+      probe.announcer.panned(PanDirection.east, loggia);
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(probe.announced, hasLength(2));
+      expect(probe.announced.last, startsWith('Spostata di'));
+      expect(probe.announced.last, contains('verso est.'));
+    });
+
+    testWidgets('dopo un annuncio esplicito lo zoom si annuncia', (
+      tester,
+    ) async {
+      final probe = _Probe();
+      addTearDown(probe.announcer.dispose);
+      probe.announcer.announceNow('Arrivo: Piazza Loggia');
+      probe.view = const MapViewSnapshot(center: loggia, zoom: 17);
+      probe.announcer.buttonMoved();
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(probe.announced.last, startsWith('Zoom 17 di 19'));
+    });
+
+    testWidgets('un errore di Nominatim non vale come «nessuna via»', (
+      tester,
+    ) async {
+      var calls = 0;
+      final probe = _Probe(
+        streetNames: true,
+        street: (_) async {
+          calls++;
+          if (calls == 1) throw StateError('rete assente');
+          return 'Via Musei';
+        },
+      );
+      addTearDown(probe.announcer.dispose);
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump();
+      expect(probe.announced.single, startsWith('Zoom 16 di 19'));
+      expect(probe.announcer.cache.contains(loggia), isFalse);
+
+      // Stessa cella, altro zoom: si richiede e la via arriva.
+      probe.view = const MapViewSnapshot(center: nearLoggia, zoom: 17);
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump();
+      expect(probe.lookups, hasLength(2));
+      expect(probe.announced.last, startsWith('Centrata su Via Musei'));
+    });
+
+    testWidgets('una risposta senza via si ricorda e non si richiede', (
+      tester,
+    ) async {
+      final probe = _Probe(
+        streetNames: true,
+        street: (_) => Future<String?>.value(''),
+      );
+      addTearDown(probe.announcer.dispose);
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump();
+      expect(probe.announced.single, startsWith('Zoom 16 di 19'));
+      expect(probe.announcer.cache.lookup(loggia), '');
+
+      probe.view = const MapViewSnapshot(center: nearLoggia, zoom: 17);
+      probe.announcer.cameraMoved();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump();
+      expect(probe.lookups, hasLength(1));
+      expect(probe.announced.last, startsWith('Zoom 17 di 19'));
+    });
+
     testWidgets('con Nominatim lento annuncia senza via dopo 2 s', (
       tester,
     ) async {
@@ -419,7 +569,7 @@ void main() {
         tester.getSemantics(
           find.bySemanticsLabel('Luogo cercato, selezionato, salvato'),
         ),
-        containsSemantics(isSelected: true),
+        isSemantics(isSelected: true),
       );
     });
 
@@ -462,7 +612,7 @@ void main() {
         tester.getSemantics(
           find.bySemanticsLabel('Parcheggio per disabili, selezionato'),
         ),
-        containsSemantics(isSelected: true, isButton: true),
+        isSemantics(isSelected: true, isButton: true),
       );
     });
   });
