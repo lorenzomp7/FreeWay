@@ -6,12 +6,14 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
 import 'account_token.dart';
+import 'api_endpoints.dart';
 import 'geo_utils.dart';
 import 'geocoding_service.dart' show PlaceKind;
 import 'traffic_service.dart' show kTrafficUrl;
 
-/// Servizi HERE tramite il Worker di FreeWay (`tools/traffic-worker/`), lo
-/// stesso del traffico ([kTrafficUrl]): la chiave HERE resta nel Worker.
+/// Servizi HERE tramite il server API di FreeWay (`tools/traffic-worker/`),
+/// lo stesso del traffico ([kTrafficUrl], con Render di riserva): la chiave
+/// HERE resta nel server.
 ///
 /// Solo per chi ha fatto l'accesso con un account: senza token
 /// ([accountToken]) non parte nessuna richiesta. Il Worker ha tetti per
@@ -20,17 +22,20 @@ import 'traffic_service.dart' show kTrafficUrl;
 class HereService {
   HereService({
     String baseUrl = kTrafficUrl,
+    String backupUrl = kApiBackupUrl,
     http.Client? client,
     TokenProvider token = accountToken,
-  }) : _baseUrl = baseUrl,
+  }) : _endpoints = ApiEndpoints(
+         baseUrl.isEmpty ? const [] : [baseUrl, backupUrl],
+       ),
        _client = client ?? http.Client(),
        _token = token;
 
-  final String _baseUrl;
+  final ApiEndpoints _endpoints;
   final http.Client _client;
   final TokenProvider _token;
 
-  bool get isEnabled => _baseUrl.isNotEmpty;
+  bool get isEnabled => _endpoints.isEnabled;
 
   /// Nome del servizio da mostrare accanto ai dati, come chiede HERE.
   static const String provider = 'here';
@@ -50,10 +55,12 @@ class HereService {
     final token = await _token();
     if (token == null) return null;
     try {
-      final uri = Uri.parse(_baseUrl).replace(path: path, queryParameters: query);
-      final response = await _client
-          .get(uri, headers: {'Authorization': 'Bearer $token'})
-          .timeout(timeout);
+      final response = await _endpoints.get(
+        _client,
+        (base) => Uri.parse(base).replace(path: path, queryParameters: query),
+        headers: {'Authorization': 'Bearer $token'},
+        timeout: timeout,
+      );
       if (response.statusCode != 200) return null;
       return jsonDecode(utf8.decode(response.bodyBytes));
     } catch (_) {

@@ -1,0 +1,73 @@
+# Sentinella del server API di FreeWay, separata da quelle degli altri
+# progetti: ogni 5 minuti controlla il server sulla VM Oracle. Se non
+# risponde sveglia il servizio di riserva su Render e lo tiene sveglio (Render
+# Free dorme dopo 15 minuti senza visite) finché la VM non torna: le ore
+# gratuite di Render si consumano solo durante i guasti. Apre una issue
+# quando la VM è giù e la chiude quando torna. L'app passa da sola a Render
+# anche senza la sentinella; con la sentinella il primo utente non aspetta
+# il risveglio di Render.
+name: Sentinella API
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sentinella
+  cancel-in-progress: false
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VM_URL: ${{ vars.API_VM_URL || 'https://freeway.ip-della-vm.sslip.io' }}
+      RENDER_URL: ${{ vars.API_RENDER_URL || 'https://freeway-api.onrender.com' }}
+      TITLE: "Sentinella: server API sulla VM Oracle non raggiungibile"
+    steps:
+      - name: Controlla la VM
+        id: vm
+        run: |
+          # due tentativi: un errore isolato non sveglia Render
+          if curl -fsS -o /dev/null --max-time 20 "$VM_URL/health" \
+             || { sleep 15; curl -fsS -o /dev/null --max-time 20 "$VM_URL/health"; }; then
+            echo "ok: $VM_URL"; echo "down=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::non risponde: $VM_URL"; echo "down=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Sveglia Render
+        if: steps.vm.outputs.down != ''
+        run: |
+          # Render tiene la richiesta finché il servizio non è sveglio (circa un minuto)
+          curl -sS -o /dev/null --max-time 120 -w "Render: HTTP %{http_code} in %{time_total} s\n" "$RENDER_URL/health" \
+            || echo "::warning::Render non risponde: $RENDER_URL"
+      - name: Stato dei server
+        env:
+          DOWN: ${{ steps.vm.outputs.down }}
+        run: |
+          # Render solo con la VM giù: controllarlo sempre lo terrebbe sveglio
+          urls="$VM_URL"; [ -n "$DOWN" ] && urls="$urls $RENDER_URL"
+          for u in $urls; do
+            curl -fsS --max-time 20 "$u/health" 2>/dev/null | jq -c --arg u "$u" '. + {indirizzo: $u}' \
+              || echo "{\"indirizzo\":\"$u\",\"stato\":\"non risponde\"}"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          DOWN: ${{ steps.vm.outputs.down }}
+        run: |
+          open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$DOWN" ] && [ -z "$open" ]; then
+            gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER il server API di FreeWay sulla VM Oracle non risponde: $VM_URL
+
+          L'app passa da sola a Render ($RENDER_URL), che la sentinella tiene sveglio. Si chiude da sola quando la VM torna."
+          elif [ -z "$DOWN" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "La VM risponde di nuovo."
+          fi

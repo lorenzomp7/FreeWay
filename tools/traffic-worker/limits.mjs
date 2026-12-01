@@ -1,9 +1,9 @@
 // Tetti alle richieste HERE, per non uscire dalle soglie gratuite.
 //
 // HERE non permette di impostare un tetto che blocchi le richieste: si
-// possono solo ricevere avvisi. Il tetto quindi è qui: un Durable Object
-// (un solo oggetto per tutto il Worker, quindi i conteggi non si
-// sovrappongono) conta, per ogni servizio:
+// possono solo ricevere avvisi. Il tetto quindi è qui: un contatore (un solo
+// oggetto per server, che serve una richiesta alla volta, quindi i conteggi
+// non si sovrappongono; vedi server.mjs) conta, per ogni servizio:
 //   - le richieste di ogni persona nel giorno (UTC);
 //   - le richieste a HERE nel mese (UTC), di tutte le persone insieme.
 // Arrivati a un tetto il Worker smette di chiamare HERE: l'app usa i servizi
@@ -11,7 +11,7 @@
 
 export const SERVICES = ['routing', 'traffic', 'transit', 'search'];
 
-/** Valori predefiniti; si cambiano con le variabili in wrangler.toml. */
+/** Valori predefiniti; si cambiano con le variabili LIMITE_* (deploy/compose.yml, render.yaml). */
 export const DEFAULTS = {
   perUserDay: 30,
   perMonth: { routing: 4500, traffic: 4400, transit: 2000, search: 25000 },
@@ -41,7 +41,7 @@ export function periods(now) {
 
 /**
  * Conta una richiesta, se entrambi i tetti lo permettono.
- * [storage] è lo storage di un Durable Object (get, put, list, delete).
+ * [storage] è un archivio chiave-valore (get, put, list, delete), come FileStorage di server.mjs.
  * Restituisce { ok: true, user, month } oppure { ok: false, reason }, con
  * reason 'utente' (tetto giornaliero della persona) o 'mese' (tetto mensile).
  */
@@ -64,10 +64,10 @@ export async function consume(storage, { user, service, perUserDay, perMonth, no
 }
 
 /**
- * Durable Object dei contatori. Si usa con
+ * I contatori dietro un'interfaccia a richieste:
  * env.CONTATORI.get(env.CONTATORI.idFromName('freeway')).fetch(...).
- * Un Durable Object esegue una richiesta alla volta: due persone che
- * chiedono insieme non superano il tetto.
+ * server.mjs le mette in fila una alla volta: due persone che chiedono
+ * insieme non superano il tetto.
  */
 export class Contatori {
   constructor(state) {

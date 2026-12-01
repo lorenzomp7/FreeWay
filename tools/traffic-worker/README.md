@@ -1,138 +1,113 @@
-# Worker di FreeWay: traffico (TomTom) e servizi HERE su Cloudflare
+# Server API di FreeWay: servizi HERE e traffico TomTom
 
-FreeWay usa i dati di traffico di TomTom per avvisare quando un percorso a
-piedi o in sedia a rotelle passa da strade principali trafficate. Se c'è un
-percorso più tranquillo che non allunga troppo (al massimo il 15% di tempo in
-più), lo propone per primo con l'etichetta "Meno traffico".
+L'app non può contenere chiavi di servizi a pagamento: tutto ciò che è
+nell'app finisce nel codice pubblico del sito. Per questo chiede i dati a
+questo piccolo server, che tiene le chiavi come segreti e:
 
-TomTom dà la velocità delle auto per tratto di strada, non il numero di auto.
-L'app considera trafficata una strada principale (classi FRC 0–3) con auto
-veloci (almeno 50 km/h a strada libera) o in coda (meno del 60% della velocità
-a strada libera).
+- risponde **solo a chi ha fatto l'accesso con un account** (email o Google);
+- tiene i **tetti** che fanno restare HERE nelle soglie gratuite;
+- offre i servizi HERE e, se c'è la chiave, il traffico TomTom.
 
-La chiave di TomTom non può stare nell'app, perché tutto ciò che è nell'app
-finisce nel codice pubblico del sito. Per questo l'app chiede i dati a questo
-piccolo Worker su Cloudflare, che:
-- tiene la chiave come segreto;
-- accetta solo le richieste del sito;
-- chiede al massimo 18 punti per volta;
-- riusa le risposte per 2 minuti.
+Il codice è in questa cartella: `worker.mjs` (indirizzi e controlli),
+`auth.mjs` (accesso), `limits.mjs` (tetti), `here.mjs` (HERE), `server.mjs`
+(il server Node che li esegue) e il `Dockerfile`.
 
-**Tutto avviene in cloud**: il Worker lo pubblica GitHub Actions (workflow
-"Worker del traffico"), non serve installare nulla sul computer. Finché i
-secret e `TRAFFIC_URL` non sono impostati, il traffico resta spento e l'app
-funziona come prima.
+## Dove gira: VM Oracle, con Render di riserva
 
-## 1. Chiave TomTom (browser)
+Tutto separato dagli altri progetti: indirizzo, container, volume, servizio
+Render, deploy e sentinella sono solo di FreeWay.
 
-1. Crea un account gratuito su <https://developer.tomtom.com>.
-2. In **Dashboard → Keys** copia la chiave (va bene quella creata
-   all'iscrizione). Il piano gratuito ha una quota giornaliera di richieste:
-   controlla il numero attuale nella pagina dei prezzi di TomTom.
+| | Indirizzo | Come si aggiorna |
+|---|---|---|
+| **VM Oracle** (principale) | `https://freeway.ip-della-vm.sslip.io` | workflow **Deploy backend** a ogni push su `main` che tocca il server (container `freeway-api`, cartella `/opt/apps/freeway`, file Caddy `/opt/caddy/sites/freeway.caddy`; configurazione in `deploy/`) |
+| **Render** (riserva, piano Free) | servizio `freeway-api` | da solo a ogni push su `main`, da `render.yaml` |
 
-## 2. Account e token Cloudflare (browser)
+Sulla VM l'unica cosa in comune con gli altri progetti è il Caddy che fa da
+HTTPS sulle porte 80 e 443 (un solo indirizzo IP non può avere due programmi
+su quelle porte). Il deploy di FreeWay non lo riavvia e non tocca i file degli
+altri: aggiunge il suo file e lo fa entrare solo se la configurazione resta
+valida, altrimenti rimette quella di prima.
 
-1. Crea un account gratuito su <https://dash.cloudflare.com/sign-up>.
-2. Apri **Workers & Pages** una prima volta: Cloudflare ti fa scegliere il
-   sottodominio `<nome>.workers.dev`. Serve prima di pubblicare.
-3. Nella stessa pagina copia l'**Account ID**, nella colonna a destra
-   (oppure è il codice nell'indirizzo, dopo `dash.cloudflare.com/`).
-4. Crea il token per GitHub:
-   1. in alto a destra **My Profile → API Tokens → Create Token**;
-   2. usa il modello **Edit Cloudflare Workers** e premi **Use template**;
-   3. in **Account Resources** scegli il tuo account; in **Zone Resources**
-      lascia **All zones**;
-   4. premi **Continue to summary → Create Token** e copia il token. Viene
-      mostrato una volta sola.
-
-## 3. Secret su GitHub (browser)
-
-Nel repository: **Settings → Secrets and variables → Actions**, scheda
-**Secrets**, sezione **Repository secrets**, poi **New repository secret**.
-Aggiungi questi secret:
-
-| Nome | Valore |
-|---|---|
-| `TOMTOM_KEY` | la chiave TomTom |
-| `CLOUDFLARE_API_TOKEN` | il token del passo 2 |
-| `CLOUDFLARE_ACCOUNT_ID` | l'Account ID del passo 2 |
-| `HERE_API_KEY` | la chiave HERE (facoltativa, vedi «Servizi HERE») |
-
-## 4. Pubblicare il Worker (browser)
-
-1. Nel repository apri **Actions → Worker del traffico → Run workflow**
-   (ramo `main`), poi premi **Run workflow**.
-2. A esecuzione finita, nella pagina dell'esecuzione trovi l'indirizzo del
-   Worker, per esempio `https://freeway-traffico.<nome>.workers.dev`.
-
-Il Worker si ripubblica da solo a ogni modifica di `tools/traffic-worker/` su
-`main`.
-
-## 5. Collegare l'app (browser)
-
-1. **Settings → Secrets and variables → Actions**, scheda **Variables**,
-   sezione **Repository variables**, poi **New repository variable**:
-   - nome: `TRAFFIC_URL`;
-   - valore: l'indirizzo del passo 4.
-
-   È una variabile e non un segreto perché l'indirizzo si vede comunque nel
-   sito.
-2. Ripubblica il sito: **Actions → Publish FreeWay → Run workflow**.
-
-Se pubblichi il sito su un altro indirizzo, aggiungilo ad `ALLOWED_ORIGINS` in
-`wrangler.toml`.
+**Passaggio a Render.** L'app chiede prima alla VM; se non risponde, ripete la
+richiesta a Render e ci resta per 5 minuti, poi riprova la VM. Il workflow
+**Sentinella API** controlla la VM ogni 5 minuti: se è giù sveglia Render (che
+sul piano Free dorme dopo 15 minuti senza visite e impiega circa un minuto a
+ripartire), lo tiene sveglio e apre una issue, che si chiude da sola quando la
+VM torna. Con la VM in funzione Render dorme e non consuma le ore gratuite.
 
 ## Solo con un account
 
-Il Worker risponde solo a chi ha fatto l'accesso a FreeWay con email o
-Google: l'app manda il token di Firebase e il Worker ne controlla firma,
-progetto (`FIREBASE_PROJECT_ID` in `wrangler.toml`) e scadenza (`auth.mjs`).
-L'ospite senza account e i vecchi account anonimi ricevono 401 o 403, e
-nessuna richiesta parte verso TomTom o HERE. Controllare solo il sito di
-provenienza non bastava: uno script può dichiarare qualsiasi sito.
+L'app manda il token di Firebase Authentication di chi ha fatto l'accesso; il
+server ne controlla firma, progetto (`FIREBASE_PROJECT_ID`) e scadenza. L'ospite
+senza account e i vecchi account anonimi ricevono 401 o 403 e nessuna
+richiesta parte verso HERE o TomTom. `/health` (stato del server, per la
+sentinella) è l'unico indirizzo senza accesso e non contiene dati.
 
-## Servizi HERE
+## Servizi
 
-Con il secret `HERE_API_KEY` il Worker offre all'app quattro servizi HERE
-(`here.mjs`):
-
-| Indirizzo | Servizio HERE | Uso in FreeWay |
+| Indirizzo | Servizio | Uso in FreeWay |
 |---|---|---|
-| `/here/route` | Routing API v8, a piedi | un percorso in più, con le scale segnalate |
-| `/here/incidents` | Traffic API v7, incidenti | cantieri e chiusure lungo il percorso |
-| `/here/transit` | Public Transit API v8, `accessibility=wheelchair` | mezzi accessibili quando Transitous non risponde o non trova nulla |
-| `/here/search` | Geocoding & Search API v7 | ricerca quando Photon non trova nulla |
+| `/here/route` | HERE Routing API v8, a piedi | un percorso in più, con le scale segnalate |
+| `/here/incidents` | HERE Traffic API v7, incidenti | cantieri e chiusure lungo il percorso |
+| `/here/transit` | HERE Public Transit API v8, `accessibility=wheelchair` | mezzi accessibili quando Transitous non risponde o non trova nulla |
+| `/here/search` | HERE Geocoding & Search API v7 | ricerca quando Photon non trova nulla |
+| `/?points=` | TomTom Flow Segment Data | «Meno traffico» (solo con `TOMTOM_KEY`) |
 
-### Tetti per restare gratis
+## Tetti per restare gratis
 
-HERE non permette di impostare un tetto che blocchi le richieste: si
-possono solo ricevere avvisi. Il tetto quindi è nel Worker (`limits.mjs`),
-con un Durable Object incluso nel piano gratuito di Cloudflare:
+HERE non permette di impostare un tetto che blocchi le richieste: si possono
+solo ricevere avvisi. Il tetto quindi è nel server. Ogni server conta per
+conto suo, quindi le soglie gratuite sono divise tra VM e Render:
 
-| Tetto | Valore | Variabile in `wrangler.toml` |
-|---|---|---|
-| per persona, per servizio, al giorno | 30 | `LIMITE_UTENTE_GIORNO` |
-| percorsi a piedi, al mese | 4.500 (gratis fino a 5.000) | `LIMITE_MESE_ROUTING` |
-| cantieri e chiusure, al mese | 4.400 (gratis fino a 5.000, condivise con DriveNow) | `LIMITE_MESE_TRAFFIC` |
-| mezzi pubblici, al mese | 2.000 (soglia gratuita da verificare sul listino) | `LIMITE_MESE_TRANSIT` |
-| ricerca, al mese | 25.000 (gratis fino a 30.000) | `LIMITE_MESE_SEARCH` |
+| Tetto | VM | Render | Soglia gratuita HERE |
+|---|---|---|---|
+| per persona, per servizio, al giorno | 30 | 30 | — |
+| percorsi a piedi, al mese | 4.000 | 250 | 5.000 |
+| cantieri e chiusure, al mese | 3.900 | 250 | 5.000, condivise con DriveNow |
+| mezzi pubblici, al mese | 1.800 | 100 | da verificare sul listino |
+| ricerca, al mese | 22.500 | 1.250 | 30.000 |
 
-Al tetto il Worker smette di chiamare HERE fino al giorno o al mese dopo
-(UTC) e l'app usa i servizi di sempre. Le risposte già in memoria (2 minuti
-per cantieri e mezzi, 10 per i percorsi, un giorno per la ricerca) non
-contano. Come seconda rete, nella dashboard di HERE imposta un avviso di
+Sulla VM i contatori stanno nel volume `freeway-data` e restano fra un deploy
+e l'altro. Su Render Free il disco non resta: i contatori ripartono a ogni
+riavvio del servizio, per questo i tetti di Render sono bassi e lasciano
+margine. Arrivati a un tetto il server smette di chiamare HERE fino al giorno o
+al mese dopo (UTC) e l'app usa i servizi di sempre. Le risposte già in memoria
+(2 minuti per cantieri e mezzi, 10 per i percorsi, un giorno per la ricerca)
+non contano. Come seconda rete, nella dashboard di HERE imposta un avviso di
 consumo per ogni servizio (per esempio a 4.000).
 
-### Prova dal vivo
+I valori si cambiano con le variabili `LIMITE_*` in `deploy/compose.yml` (VM)
+e `render.yaml` (Render).
 
-**Actions → Worker del traffico → Run workflow** prova anche i quattro
-servizi HERE con richieste vere a Brescia (4 richieste) e scrive l'esito
-nel riepilogo dell'esecuzione.
+## Configurazione (una volta sola)
+
+In **Settings → Secrets and variables → Actions** del repository:
+
+| Tipo | Nome | Valore |
+|---|---|---|
+| Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay. Al primo deploy il passo «Chiave SSH» stampa la chiave pubblica e il comando per autorizzarla sulla VM |
+| Secret | `HERE_API_KEY` | la chiave HERE di FreeWay |
+| Secret | `TOMTOM_KEY` | facoltativa: la chiave TomTom (account gratuito su <https://developer.tomtom.com>) |
+
+Su Render, nella sezione **Environment** del servizio `freeway-api`, le stesse
+`HERE_API_KEY` e, se c'è, `TOMTOM_KEY`.
+
+## Prova dal vivo
+
+**Actions → Server API → Run workflow** prova anche i quattro servizi HERE con
+richieste vere a Brescia (4 richieste) e scrive l'esito nel riepilogo.
 
 ## Test
 
-Girano da soli in GitHub Actions. In locale, se serve:
+Girano da soli in GitHub Actions. In locale:
 
 ```bash
 node --test tools/traffic-worker/*.test.mjs
+```
+
+## In locale
+
+```bash
+cd tools/traffic-worker
+HERE_API_KEY=... FIREBASE_PROJECT_ID=freewayonlineapp ALLOWED_ORIGINS=http://localhost:8080 node server.mjs
 ```

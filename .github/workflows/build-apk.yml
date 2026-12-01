@@ -49,12 +49,14 @@ jobs:
         env:
           ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
           TRAFFIC_URL: ${{ vars.TRAFFIC_URL }}
+          API_BACKUP_URL: ${{ vars.API_BACKUP_URL }}
           CARTO_KEY: ${{ secrets.CARTO_KEY }}
         run: >-
           flutter build apk --release
           --build-number=${{ github.run_number }}
           --dart-define=ORS_API_KEY="$ORS_API_KEY"
           --dart-define=TRAFFIC_URL="$TRAFFIC_URL"
+          --dart-define=API_BACKUP_URL="$API_BACKUP_URL"
           --dart-define=CARTO_KEY="$CARTO_KEY"
 
       # Blocca la build se l'APK non si chiama «FreeWay» o ha ancora l'icona

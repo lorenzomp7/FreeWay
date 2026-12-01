@@ -27,8 +27,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
 - Accesso con email e password o con Google (Firebase Auth), oppure come
   ospite senza account, che guarda mappa, percorsi e segnalazioni ma non
   scrive. Solo con un account: traffico e servizi HERE (percorso a piedi in
-  più, cantieri e chiusure, riserva per mezzi e ricerca), tramite il Worker
-  di `tools/traffic-worker/`.
+  più, cantieri e chiusure, riserva per mezzi e ricerca), tramite il server
+  API di `tools/traffic-worker/` (VM Oracle, con Render di riserva).
 - Mappa con i dati di OpenStreetMap e posizione dell'utente (GPS, con stima
   tramite IP se il GPS non è disponibile), con tema chiaro e scuro. Con la
   chiave di CARTO (`CARTO_KEY`) le immagini sono Voyager (in entrambi i temi)

@@ -84,7 +84,7 @@ function memoryStorage() {
   };
 }
 
-/** Durable Object dei contatori, in memoria. */
+/** Contatori in memoria, come li dà server.mjs. */
 function contatori() {
   const object = new Contatori({ storage: memoryStorage() });
   return {
@@ -144,6 +144,18 @@ test('risponde all\'app con un account, senza mai mostrare la chiave', async () 
 
   const noKey = await ask('/?points=45.54,10.22', baseEnv({ TOMTOM_KEY: undefined }), { auth: await token() });
   assert.equal(noKey.status, 503);
+
+  // L'app Android non manda Origin: con un account passa, senza no.
+  const android = (auth) =>
+    worker.fetch(
+      new Request('https://api.example/?points=45.54,10.22', { headers: auth ? { Authorization: `Bearer ${auth}` } : {} }),
+      env,
+      {},
+    );
+  const app = await android(await token());
+  assert.equal(app.status, 200);
+  assert.equal(app.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal((await android(null)).status, 401);
 });
 
 test('senza account non risponde e non chiama nessun servizio', async () => {

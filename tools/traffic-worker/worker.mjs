@@ -1,4 +1,4 @@
-// Servizio intermedio di FreeWay (Cloudflare Worker): tiene le chiavi di
+// Servizio intermedio di FreeWay (lo esegue server.mjs): tiene le chiavi di
 // TomTom e HERE, che nell'app finirebbero nel codice pubblico del sito.
 //
 // Risponde solo a chi ha fatto l'accesso con un account (email o Google):
@@ -12,17 +12,18 @@
 //   GET /here/transit?origin=&destination=
 //                                       mezzi accessibili HERE (formato MOTIS)
 //   GET /here/search?q=&at=lat,lng      ricerca di indirizzi e luoghi HERE
+//   GET /health                         salute del server (senza accesso)
 //
 // Le richieste a HERE passano dai tetti di limits.mjs: per persona al giorno
 // e per servizio al mese, sotto le soglie gratuite.
 //
-// Variabili del Worker (wrangler.toml / pannello Cloudflare):
+// Variabili (deploy/compose.yml per la VM, render.yaml per Render):
 //   TOMTOM_KEY           segreto: chiave API di TomTom
 //   HERE_API_KEY         segreto: chiave API di HERE
 //   ALLOWED_ORIGINS      siti che possono usarlo, separati da virgole
 //   FIREBASE_PROJECT_ID  progetto Firebase dei token accettati
 //   LIMITE_*             tetti (vedi limits.mjs)
-//   CONTATORI            Durable Object dei contatori
+//   CONTATORI            i contatori dei tetti (server.mjs)
 
 import { AuthError, bearerToken, googleKeys, verifyIdToken } from './auth.mjs';
 import * as here from './here.mjs';
@@ -102,6 +103,8 @@ export function allowedOrigin(origin, allowed) {
 }
 
 function corsHeaders(origin) {
+  // Senza Origin (app Android, sentinella) non servono intestazioni CORS.
+  if (!origin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -209,7 +212,7 @@ export const HERE_ENDPOINTS = {
   },
 };
 
-/** Conta la richiesta nel Durable Object; senza contatori HERE resta spento. */
+/** Conta la richiesta; senza contatori HERE resta spento. */
 async function countRequest(env, body) {
   if (!env.CONTATORI) return { ok: false, reason: 'mese' };
   try {
@@ -278,8 +281,25 @@ async function handleTomTom(url, env, ctx, origin) {
 
 export default {
   async fetch(request, env, ctx) {
-    const origin = allowedOrigin(request.headers.get('Origin'), env.ALLOWED_ORIGINS);
-    if (!origin) return new Response('Origine non ammessa', { status: 403 });
+    // Salute del server, per la sentinella: senza accesso, nessun dato e
+    // nessuna chiave, solo quali servizi sono configurati.
+    if (new URL(request.url).pathname === '/health') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          server: env.SERVER_NAME ?? null,
+          here: Boolean(env.HERE_API_KEY),
+          tomtom: Boolean(env.TOMTOM_KEY),
+          contatori: Boolean(env.CONTATORI),
+        }),
+        { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },
+      );
+    }
+    // I browser mandano il sito di provenienza: solo quelli ammessi. L'app
+    // Android non lo manda: passa, perché sotto serve comunque un account.
+    const sentOrigin = request.headers.get('Origin');
+    const origin = sentOrigin ? allowedOrigin(sentOrigin, env.ALLOWED_ORIGINS) : '';
+    if (sentOrigin && !origin) return new Response('Origine non ammessa', { status: 403 });
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }

@@ -60,3 +60,8 @@ __pycache__/
 *.aab
 *.xapk
 apk-analisi/
+
+# Server API: file scritti dal workflow «Deploy backend»
+deploy/.env
+deploy/site.caddy
+tools/traffic-worker/data/

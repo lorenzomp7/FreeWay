@@ -1,0 +1,42 @@
+# Server API di FreeWay su Render (piano Free), di riserva rispetto alla VM
+# Oracle: stessa immagine (tools/traffic-worker/Dockerfile), servizio e
+# indirizzo propri, nessuna risorsa in comune con gli altri progetti.
+# Campi: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: freeway-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./tools/traffic-worker/Dockerfile
+    dockerContext: ./tools/traffic-worker
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths: [tools/traffic-worker/**, render.yaml]
+    envVars:
+      - key: SERVER_NAME
+        value: render
+      - key: ALLOWED_ORIGINS
+        value: https://lorenzomp7.github.io,http://localhost:8080
+      - key: FIREBASE_PROJECT_ID
+        value: freewayonlineapp
+      # Tetti HERE della riserva. Sul piano Free il disco non resta: i
+      # contatori ripartono a ogni riavvio del servizio, per questo sono bassi
+      # e lasciano margine sotto le soglie gratuite anche sommati alla VM.
+      - key: LIMITE_UTENTE_GIORNO
+        value: "30"
+      - key: LIMITE_MESE_ROUTING
+        value: "250"
+      - key: LIMITE_MESE_TRAFFIC
+        value: "250"
+      - key: LIMITE_MESE_TRANSIT
+        value: "100"
+      - key: LIMITE_MESE_SEARCH
+        value: "1250"
+      # Segreti: si scrivono nella sezione Environment di Render.
+      - key: HERE_API_KEY
+        sync: false
+      - key: TOMTOM_KEY
+        sync: false

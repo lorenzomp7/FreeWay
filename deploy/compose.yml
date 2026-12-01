@@ -1,0 +1,30 @@
+# Server API di FreeWay sulla VM Oracle, separato da ogni altro progetto:
+# container, volume e indirizzo propri. Il Caddy della VM lo raggiunge per
+# nome sulla rete Docker "web" (vedi bootstrap.sh).
+services:
+  freeway-api:
+    build: ../tools/traffic-worker
+    container_name: freeway-api
+    restart: unless-stopped
+    # Segreti (HERE_API_KEY, TOMTOM_KEY): li scrive il workflow «Deploy backend».
+    env_file: .env
+    environment:
+      SERVER_NAME: vm
+      ALLOWED_ORIGINS: https://lorenzomp7.github.io,http://localhost:8080
+      FIREBASE_PROJECT_ID: freewayonlineapp
+      # Tetti HERE della VM (la riserva su Render ha i suoi, in render.yaml):
+      # sommati restano sotto le soglie gratuite di HERE.
+      LIMITE_UTENTE_GIORNO: "30"
+      LIMITE_MESE_ROUTING: "4000"
+      LIMITE_MESE_TRAFFIC: "3900"
+      LIMITE_MESE_TRANSIT: "1800"
+      LIMITE_MESE_SEARCH: "22500"
+    # I contatori dei tetti restano fra un deploy e l'altro.
+    volumes: [freeway-data:/data]
+    mem_limit: 256m
+    networks: [web]
+networks:
+  web:
+    external: true
+volumes:
+  freeway-data: {}

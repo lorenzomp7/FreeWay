@@ -6,17 +6,17 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
 import 'account_token.dart';
+import 'api_endpoints.dart';
 import 'geo_utils.dart';
 import 'route_cost.dart';
 
-/// Indirizzo del servizio intermedio del traffico (Cloudflare Worker in
-/// `tools/traffic-worker/`), passato in fase di build con
-/// `--dart-define=TRAFFIC_URL=...`. Vuoto: il traffico è spento.
+/// Indirizzo del server API di FreeWay (`tools/traffic-worker/`) sulla VM
+/// Oracle, con Render di riserva ([kApiBackupUrl], vedi [ApiEndpoints]).
 ///
-/// La chiave di TomTom resta nel Worker: nell'app finirebbe nel codice
-/// pubblico del sito. Il Worker risponde solo a chi ha fatto l'accesso con un
+/// La chiave di TomTom resta nel server: nell'app finirebbe nel codice
+/// pubblico del sito. Il server risponde solo a chi ha fatto l'accesso con un
 /// account: l'ospite non vede il traffico.
-const String kTrafficUrl = String.fromEnvironment('TRAFFIC_URL');
+const String kTrafficUrl = kApiUrl;
 
 /// Traffico su una strada in un punto, come lo restituisce il Worker (dati
 /// TomTom Flow Segment Data).
@@ -214,15 +214,16 @@ class TrafficService {
     String baseUrl = kTrafficUrl,
     http.Client? client,
     TokenProvider token = accountToken,
-  }) : _baseUrl = baseUrl,
+    String backupUrl = kApiBackupUrl,
+  }) : _endpoints = ApiEndpoints(baseUrl.isEmpty ? const [] : [baseUrl, backupUrl]),
        _client = client ?? http.Client(),
        _token = token;
 
-  final String _baseUrl;
+  final ApiEndpoints _endpoints;
   final http.Client _client;
   final TokenProvider _token;
 
-  bool get isEnabled => _baseUrl.isNotEmpty;
+  bool get isEnabled => _endpoints.isEnabled;
 
   /// Al massimo tanti punti per richiesta, come accetta il Worker.
   static const int maxPoints = 18;
@@ -281,9 +282,9 @@ class TrafficService {
               '${p.longitude.toStringAsFixed(5)}',
         )
         .join('|');
-    final uri = Uri.parse(_baseUrl).replace(queryParameters: {'points': query});
-    final response = await _client.get(
-      uri,
+    final response = await _endpoints.get(
+      _client,
+      (base) => Uri.parse(base).replace(queryParameters: {'points': query}),
       headers: {'Authorization': 'Bearer $token'},
     );
     if (response.statusCode != 200) {
