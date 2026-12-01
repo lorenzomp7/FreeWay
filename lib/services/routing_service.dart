@@ -12,9 +12,11 @@ import '../models/route_preferences.dart';
 import '../models/travel_mode.dart';
 import 'arrival_side.dart';
 import 'geo_utils.dart';
+import 'kerb_service.dart';
 import 'obstacle_avoidance.dart';
 import 'route_cost.dart';
 import 'route_warnings.dart';
+import 'traffic_service.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
 
@@ -291,8 +293,12 @@ class RoutingService {
   /// percorso che era scelto ([selected]) nel nuovo ordine.
   ///
   /// Il tempo cambia e le penalità no, quindi in sedia a rotelle (e in auto
-  /// con il parcheggio) l'ordine per costo e le etichette si ricalcolano. A
-  /// piedi e con i mezzi l'ordine resta com'è.
+  /// con il parcheggio) l'ordine e le etichette si rifanno come in un nuovo
+  /// calcolo: costo senza traffico né cordoli, poi [rankByTraffic] (solo in
+  /// sedia a rotelle, come in `_calculateRoute`), poi i cordoli che non
+  /// riordinano ([KerbService.relabel]). Così un cordolo arrivato dopo non
+  /// fa scendere il percorso e «Meno traffico» resta dov'era. A piedi e con
+  /// i mezzi l'ordine resta com'è.
   static (List<RouteOption>, int) withPaceRanked(
     List<RouteOption> routes,
     double ratio, {
@@ -302,21 +308,46 @@ class RoutingService {
     final paced = [for (final r in routes) r.withPace(ratio)];
     if (paced.isEmpty) return (paced, 0);
     final chosen = paced[selected.clamp(0, paced.length - 1)];
-    switch (mode) {
-      case TravelMode.wheelchair:
-        sortByCost(paced);
-        labelWheelchairRoutes(paced);
-      case TravelMode.car:
-        // Senza parcheggi («In auto», «Alternativa») non c'è un costo da
-        // confrontare: si lasciano come sono.
-        if (paced.every((r) => r.parking != null)) {
-          sortByCost(paced);
-          labelCarRoutes(paced);
-        }
-      case TravelMode.walking:
-      case TravelMode.transit:
-        break;
+    final wheelchair = mode == TravelMode.wheelchair;
+    final carWithParking =
+        mode == TravelMode.car && paced.every((r) => r.parking != null);
+    if (!wheelchair && !carWithParking) {
+      // A piedi, con i mezzi e in auto senza parcheggi («In auto»,
+      // «Alternativa») non c'è un costo da confrontare.
+      return (paced, paced.indexOf(chosen));
     }
+    // Le liste degli avvisi si sostituiscono per il tempo del calcolo e poi
+    // tornano quelle di prima (le stesse liste: la cache del costo segue).
+    final original = Map<RouteOption, List<RouteWarning>>.identity();
+    for (final route in paced) {
+      original[route] = route.warnings;
+    }
+    List<RouteWarning> without(RouteOption route, Set<RouteWarningKind> kinds) =>
+        [
+          for (final w in original[route]!)
+            if (!kinds.contains(w.kind)) w,
+        ];
+    const traffic = RouteWarningKind.busyRoad;
+    const kerb = RouteWarningKind.highKerb;
+
+    for (final route in paced) {
+      route.warnings = without(route, const {traffic, kerb});
+    }
+    sortByCost(paced);
+    if (wheelchair) {
+      labelWheelchairRoutes(paced);
+      for (final route in paced) {
+        route.warnings = without(route, const {kerb});
+      }
+      rankByTraffic(paced, walking: false);
+    } else {
+      labelCarRoutes(paced);
+    }
+    final exceededBefore = [for (final route in paced) route.exceedsLimits];
+    for (final route in paced) {
+      route.warnings = original[route]!;
+    }
+    KerbService.relabel(paced, exceededBefore);
     return (paced, paced.indexOf(chosen));
   }
 

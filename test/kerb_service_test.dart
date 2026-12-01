@@ -498,6 +498,51 @@ void main() {
       expect(unchecked.isRecommended, isFalse);
     });
 
+    test('copyWarnings passa gli avvisi alle copie riordinate e rietichetta',
+        () {
+      // I percorsi annotati sono in un ordine; quelli mostrati (copie con
+      // un'altra velocità) nell'altro.
+      final over = option(eastward)..dataLevel = RouteDataLevel.complete;
+      final other = RouteOption(
+        points: const [LatLng(45.545, 10.2200), LatLng(45.545, 10.2240)],
+        distance: 330,
+        duration: 320,
+        steps: const [],
+        index: 1,
+      )..dataLevel = RouteDataLevel.complete;
+      final shownOver = over.withPace(0.75)
+        ..label = 'Consigliato'
+        ..isRecommended = true;
+      final shownOther = other.withPace(0.75)..label = 'Alternativa 2';
+      final shown = [shownOver, shownOther];
+      // Overpass ha trovato un cordolo oltre i limiti sul primo mostrato.
+      over.warnings = const [
+        RouteWarning(
+          RouteWarningKind.highKerb,
+          0,
+          count: 1,
+          limit: '3 cm',
+          positions: [156],
+        ),
+      ];
+
+      expect(KerbService.copyWarnings(shown, [other, over]), isTrue);
+
+      expect(shown, [shownOver, shownOther]);
+      expect(shownOver.warnings, same(over.warnings));
+      expect(shownOver.exceedsLimits, isTrue);
+      expect(shownOver.isRecommended, isFalse);
+      expect(shownOver.label, 'Oltre i limiti');
+      expect(shownOther.label, 'Alternativa 2');
+      expect(shownOther.warnings, isEmpty);
+
+      // Percorsi diversi: niente da copiare.
+      final stranger = option(const [LatLng(45.55, 10.22), LatLng(45.55, 10.23)]);
+      expect(KerbService.copyWarnings([stranger], [over]), isFalse);
+      expect(stranger.warnings, isEmpty);
+      expect(KerbService.copyWarnings(shown, [over]), isFalse);
+    });
+
     test('in auto conta solo il tratto dopo il parcheggio', () async {
       final service = KerbService(
         client: MockClient(

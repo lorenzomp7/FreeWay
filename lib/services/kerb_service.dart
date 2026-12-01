@@ -389,8 +389,9 @@ class KerbService {
   /// che torna nei limiti torna «Evita ostacoli» se gli altri hanno ostacoli
   /// che non si superano, altrimenti «Consigliato» (in auto sempre
   /// «Consigliato»). [exceededBefore] dice, per i primi percorsi, se
-  /// superavano i limiti prima.
-  @visibleForTesting
+  /// superavano i limiti prima. Si usa anche dopo un cambio di velocità
+  /// ([RoutingService.withPaceRanked]) e per le copie mostrate
+  /// ([copyWarnings]).
   static void relabel(List<RouteOption> routes, List<bool> exceededBefore) {
     for (var i = 0; i < exceededBefore.length && i < routes.length; i++) {
       final route = routes[i];
@@ -411,6 +412,38 @@ class KerbService {
               : (avoids ? 'Evita ostacoli' : 'Consigliato');
       }
     }
+  }
+
+  /// Passa gli avvisi calcolati da [annotate] su [annotated] ai percorsi
+  /// mostrati ([shown]): copie degli stessi percorsi (stessi punti e
+  /// servizio), anche con un'altra velocità e in un altro ordine. Gli
+  /// avvisi vanno al percorso con gli stessi punti; poi [relabel]
+  /// sull'ordine mostrato, così un percorso che ora supera i limiti perde
+  /// «Consigliato» anche se l'ordine è cambiato. `false`, senza toccare
+  /// nulla, se i percorsi non sono gli stessi.
+  static bool copyWarnings(
+    List<RouteOption> shown,
+    List<RouteOption> annotated,
+  ) {
+    if (shown.length != annotated.length) return false;
+    final sources = <RouteOption>[];
+    for (final copy in shown) {
+      final source = annotated
+          .where(
+            (r) =>
+                identical(r.points, copy.points) &&
+                r.provider == copy.provider,
+          )
+          .firstOrNull;
+      if (source == null) return false;
+      sources.add(source);
+    }
+    final exceededBefore = [for (final copy in shown) copy.exceedsLimits];
+    for (var i = 0; i < shown.length; i++) {
+      shown[i].warnings = sources[i].warnings;
+    }
+    relabel(shown, exceededBefore);
+    return true;
   }
 
   static const Set<RouteWarningKind> _slopeKinds = {

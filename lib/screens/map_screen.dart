@@ -1255,7 +1255,9 @@ class _MapScreenState extends State<MapScreen>
   /// Overpass; «Consigliato» ed etichette si aggiornano senza riordinare.
   /// Se nel frattempo sono cambiati partenza, arrivo, mezzo o percorsi, non
   /// si ridisegna nulla. Se è cambiata solo la velocità (copie con
-  /// [RouteOption.withPace]), avvisi ed etichette passano alle copie.
+  /// [RouteOption.withPace], forse riordinate), gli avvisi passano alle
+  /// copie con gli stessi punti e le etichette si rifanno sull'ordine
+  /// mostrato ([KerbService.copyWarnings]).
   Future<void> _annotateKerbs(
     List<RouteOption> routes,
     LatLng start,
@@ -1275,24 +1277,10 @@ class _MapScreenState extends State<MapScreen>
       if (!identical(shown, routes) && !_sameRoutes(shown, routes)) return;
       setState(() {
         if (identical(shown, routes)) return;
-        // Dopo un cambio di velocità l'ordine può essere cambiato: gli avvisi
-        // passano al percorso con gli stessi punti; le etichette solo se
-        // l'ordine è lo stesso.
-        final sameOrder = [
-          for (var i = 0; i < routes.length; i++)
-            identical(shown[i].points, routes[i].points),
-        ].every((same) => same);
-        for (final copy in shown) {
-          final original = routes.firstWhere(
-            (r) => identical(r.points, copy.points),
-          );
-          copy.warnings = original.warnings;
-          if (sameOrder) {
-            copy
-              ..label = original.label
-              ..isRecommended = original.isRecommended;
-          }
-        }
+        // Copie (per esempio con un'altra velocità), forse in un altro
+        // ordine: gli avvisi passano per punti e le etichette si rifanno
+        // sull'ordine mostrato.
+        KerbService.copyWarnings(shown, routes);
       });
     } catch (_) {
       // I cordoli sono un avviso in più: senza, i percorsi restano come

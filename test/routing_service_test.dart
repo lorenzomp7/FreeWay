@@ -898,6 +898,75 @@ void main() {
       expect(slow.last.isRecommended, isFalse);
     });
 
+    test('un cordolo arrivato dopo non fa scendere il percorso', () {
+      // Come un nuovo calcolo: il costo si confronta senza i cordoli, che
+      // poi tolgono solo «Consigliato» (D6).
+      final (a, b) = pair();
+      a.warnings = const [
+        RouteWarning(RouteWarningKind.roughSurface, 467),
+        RouteWarning(
+          RouteWarningKind.highKerb,
+          0,
+          count: 1,
+          limit: '3 cm',
+          positions: [100],
+        ),
+      ];
+      final kerbWarnings = a.warnings;
+      expect(a.exceedsLimits, isTrue);
+      // Con il cordolo nel costo A sarebbe nella fascia «oltre i limiti».
+      expect(a.withPace(0.75).cost.tier, 1);
+
+      // Passo lento: senza cordoli A 667 + 467 = 1134, B 1200.
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [a, b],
+        0.75,
+        mode: TravelMode.wheelchair,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 1);
+      expect(slow.first.warnings, same(kerbWarnings));
+      expect(slow.first.label, 'Oltre i limiti');
+      expect(slow.first.isRecommended, isFalse);
+      expect(slow.last.label, 'Alternativa 2');
+      expect(slow.last.isRecommended, isFalse);
+    });
+
+    test('«Meno traffico» resta dopo il cambio di velocità', () {
+      RouteOption make(double meters, List<RouteWarning> warnings) =>
+          RouteOption(
+              points: const [start, end],
+              distance: meters,
+              duration: meters,
+              steps: const [],
+              index: 0,
+            )
+            ..dataLevel = RouteDataLevel.complete
+            ..warnings = warnings;
+      // A: 600 s con 4 punti trafficati (180 s); B: 650 s tranquillo. Il
+      // nuovo calcolo ordina A prima di B senza traffico, poi il traffico
+      // mette davanti B («Meno traffico»).
+      final busy = make(600, const [
+        RouteWarning(RouteWarningKind.busyRoad, 0, count: 4),
+      ]);
+      final calm = make(650, const []);
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [calm, busy],
+        0.75,
+        mode: TravelMode.wheelchair,
+      );
+      // Passo lento: A 800 + 180 = 980, B 867.
+      expect(slow.map((r) => r.distance), [650, 600]);
+      expect(selected, 0);
+      expect(slow.first.cost.total, 867);
+      expect(slow.last.cost.total, 980);
+      expect(slow.first.label, 'Meno traffico');
+      expect(slow.first.isRecommended, isTrue);
+      expect(slow.last.label, 'Alternativa');
+      expect(slow.last.isRecommended, isFalse);
+    });
+
     test('a piedi l\'ordine resta quello di prima', () {
       final (a, b) = pair();
       final (slow, selected) = RoutingService.withPaceRanked(
