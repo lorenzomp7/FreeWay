@@ -237,6 +237,28 @@ void main() {
     );
   });
 
+  test('«Togli dalla mappa» si riprova anche se è già risolta', () {
+    expect(
+      ModerationService.needsDismissUpdate({'type': step, 'userId': 'a'}),
+      isTrue,
+    );
+    // Secondo tentativo: già risolta, si cancellano solo i documenti di
+    // moderazione rimasti.
+    expect(
+      ModerationService.needsDismissUpdate({
+        'type': step,
+        'resolvedAt': DateTime(2026, 12, 1),
+        'resolvedBy': 'admin1',
+      }),
+      isFalse,
+    );
+    expect(
+      ModerationService.needsDismissUpdate({'resolvedBy': 'admin1'}),
+      isFalse,
+    );
+    expect(ModerationService.needsDismissUpdate(null), isFalse);
+  });
+
   test('«Archivia» scrive solo i campi da azzerare', () {
     expect(ModerationService.clearedFields(photoReport()), isEmpty);
     expect(

@@ -377,16 +377,28 @@ class ModerationService {
 
   /// «Togli la segnalazione dalla mappa»: diventa risolta a nome
   /// dell'amministratore, come «L'ostacolo non c'è più»; poi le sue
-  /// segnalazioni di contenuti si archiviano.
+  /// segnalazioni di contenuti si archiviano. Se è già risolta (per esempio
+  /// a un nuovo tentativo dopo che la cancellazione dei documenti di
+  /// moderazione si era fermata a metà) si passa subito a quella.
   Future<void> dismissReport(String reportId, String adminUid) async {
-    await _reports.doc(reportId).update({
-      'resolvedAt': FieldValue.serverTimestamp(),
-      'resolvedBy': adminUid,
-      ..._noPhotoFlags,
-      'unreliableBy': <String>[],
-    });
+    final snapshot = await _reports.doc(reportId).get();
+    if (needsDismissUpdate(snapshot.data())) {
+      await _reports.doc(reportId).update({
+        'resolvedAt': FieldValue.serverTimestamp(),
+        'resolvedBy': adminUid,
+        ..._noPhotoFlags,
+        'unreliableBy': <String>[],
+      });
+    }
     await _deleteFlags(reportId);
   }
+
+  /// La segnalazione con i dati [data] va ancora risolta: esiste e non ha
+  /// né `resolvedAt` né `resolvedBy` (le regole rifiutano una seconda
+  /// risoluzione).
+  @visibleForTesting
+  static bool needsDismissUpdate(Map<String, dynamic>? data) =>
+      data != null && data['resolvedAt'] == null && data['resolvedBy'] == null;
 
   /// I campi che «Archivia le segnalazioni» azzera, solo quelli che in
   /// [report] non sono già vuoti (vuoto se non c'è niente da cambiare).
