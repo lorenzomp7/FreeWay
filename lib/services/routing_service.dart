@@ -13,6 +13,7 @@ import '../models/travel_mode.dart';
 import 'arrival_side.dart';
 import 'geo_utils.dart';
 import 'obstacle_avoidance.dart';
+import 'route_cost.dart';
 import 'route_warnings.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
@@ -92,7 +93,14 @@ class RoutingService {
     final routes = await _getRoutes(start, end, obstacles,
         walking: walking, via: via, preferences: preferences);
     // Velocità personale: i tempi del servizio sono quelli di un passo medio.
-    return [for (final r in routes) r.withPace(preferences.pace.factor)];
+    final paced = [for (final r in routes) r.withPace(preferences.pace.factor)];
+    // In sedia a rotelle si ordina per costo dopo la velocità, che cambia il
+    // tempo e quindi il costo. A piedi l'ordine (per durata) è già fatto.
+    if (!walking) {
+      sortByCost(paced);
+      labelWheelchairRoutes(paced);
+    }
+    return paced;
   }
 
   Future<List<RouteOption>> _getRoutes(
@@ -238,28 +246,15 @@ class RoutingService {
       return unique;
     }
 
-    // In sedia a rotelle conta prima avere dati verificati, poi restare nei
-    // limiti scelti (pendenze e cordoli nel verso di marcia), poi evitare
-    // gli ostacoli che non si superano, poi gradini, salite ripide e lavori,
-    // infine la lunghezza.
-    unique.sort((a, b) {
-      final byData = _dataRank(a).compareTo(_dataRank(b));
-      if (byData != 0) return byData;
-      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
-      if (byLimits != 0) return byLimits;
-      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
-      if (byObstacles != 0) return byObstacles;
-      final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
-      if (byWarnings != 0) return byWarnings;
-      return a.distance.compareTo(b.distance);
-    });
-
-    labelWheelchairRoutes(unique);
+    // In sedia a rotelle l'ordine e le etichette arrivano in getRoutes, con
+    // il costo unico calcolato dopo la velocità personale.
     return unique;
   }
 
   /// Etichette e «Consigliato» dei percorsi in sedia a rotelle, già in
-  /// ordine.
+  /// ordine di costo ([sortByCost]). Dal secondo: «Evita ostacoli» se ha
+  /// meno ostacoli che bloccano del primo, poi «Più corto», poi
+  /// «Alternativa N».
   static void labelWheelchairRoutes(List<RouteOption> routes) {
     if (routes.isEmpty) return;
     final shortest = routes.map((r) => r.distance).reduce(math.min);
@@ -269,8 +264,8 @@ class RoutingService {
       final unverified = route.dataLevel == RouteDataLevel.unverified;
       route.isRecommended = false;
       if (i == 0 && route.exceedsLimits && !unverified) {
-        // Il primo supera i limiti (dopo l'ordinamento di _getRoutes vuol
-        // dire che li superano tutti): si mostra comunque, senza consigliarlo.
+        // Il primo supera i limiti (con le fasce del costo vuol dire che li
+        // superano tutti): si mostra comunque, senza consigliarlo.
         route.label = 'Oltre i limiti';
       } else if (i == 0 &&
           route.blockingCount == 0 &&
@@ -280,6 +275,9 @@ class RoutingService {
       } else if (i == 0) {
         route.isRecommended = !unverified;
         route.label = unverified ? 'Da verificare' : 'Consigliato';
+      } else if (route.blockingCount < routes.first.blockingCount) {
+        // Costa di più del primo ma ha meno ostacoli che non si superano.
+        route.label = 'Evita ostacoli';
       } else if (route.distance <= shortest + 10) {
         route.label = 'Più corto';
       } else {
@@ -317,13 +315,6 @@ class RoutingService {
         'valhalla' => RouteDataLevel.partial,
         _ => RouteDataLevel.unverified,
       };
-
-  /// Chiave di ordinamento: prima i percorsi con dati verificati.
-  static int _dataRank(RouteOption route) =>
-      route.dataLevel == RouteDataLevel.unverified ? 1 : 0;
-
-  /// Chiave di ordinamento: prima i percorsi entro i limiti della persona.
-  static int _limitsRank(RouteOption route) => route.exceedsLimits ? 1 : 0;
 
   /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo
   /// che blocca ([blocking]).
@@ -1044,23 +1035,10 @@ class RoutingService {
     }
     if (result.isEmpty) throw Exception('Nessun percorso trovato');
 
-    // Prima i tratti a piedi con dati verificati (parcheggi diversi possono
-    // avere servizi diversi), poi entro i limiti scelti, poi senza ostacoli
-    // né gradini, poi il più breve da percorrere in sedia a rotelle, poi il
-    // più veloce in tutto.
-    result.sort((a, b) {
-      final byData = _dataRank(a).compareTo(_dataRank(b));
-      if (byData != 0) return byData;
-      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
-      if (byLimits != 0) return byLimits;
-      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
-      if (byObstacles != 0) return byObstacles;
-      final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
-      if (byWarnings != 0) return byWarnings;
-      final byWalk = a.walkDistance.compareTo(b.walkDistance);
-      if (byWalk != 0) return byWalk;
-      return a.duration.compareTo(b.duration);
-    });
+    // Stesso costo unico del tratto a piedi (parcheggi diversi possono avere
+    // servizi diversi: le fasce mettono prima i dati verificati e i limiti
+    // rispettati), con il tempo in auto nel costo.
+    sortByCost(result);
     labelCarRoutes(result);
     return result;
   }

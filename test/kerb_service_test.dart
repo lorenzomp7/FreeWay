@@ -7,6 +7,7 @@ import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/kerb_service.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
 import 'package:http/http.dart' as http;
@@ -377,7 +378,11 @@ void main() {
         RouteWarningKind.highKerb,
         RouteWarningKind.roughSurface,
       ]);
-      expect(route.accessibilityScore, 100 - 15 * 2);
+      // Il cordolo ha la sua posizione (pezzo a 10); salita oltre i limiti
+      // (40 m a 20) e fondo sconnesso (30 m a 60) no: media 84.
+      expect(route.accessibilityScore, 84);
+      expect(route.accessibility!.worst, 10);
+      expect(route.accessibility!.stretch!.reason, StretchReason.kerb);
       expect(unverified.warnings.single.kind, RouteWarningKind.highKerb);
       expect(unverified.accessibilityScore, isNull);
 

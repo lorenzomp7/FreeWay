@@ -6,6 +6,7 @@ import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/geo_utils.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -182,7 +183,10 @@ void main() {
 
         final route = routes.single;
         expect(route.obstacleCount, 1);
-        expect(route.accessibilityScore, 85);
+        // Un pezzo di circa 19 m su 467 m vale 0: media 96, peggiore 0.
+        expect(route.accessibilityScore, 96);
+        expect(route.accessibility!.worst, 0);
+        expect(route.obstaclesOnRoute.single.blocks, isTrue);
         expect(route.obstaclesOnRoute.single.obstacle.id, 'between');
         expect(route.obstaclesOnRoute.single.along, closeTo(235, 3));
       },
@@ -563,6 +567,23 @@ void main() {
       expect(routes.last.isRecommended, isFalse);
     });
 
+    test('dopo il primo, «Evita ostacoli» se ne ha meno che bloccano', () {
+      // Il primo ha un ostacolo che blocca ma dati verificati; il secondo
+      // nessuno ma dati non verificati: costa di più (fascia) e lo dice.
+      final blocked = option(500)..blockingCount = 1;
+      final unverified = option(400)..dataLevel = RouteDataLevel.unverified;
+      final routes = [blocked, unverified];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(blocked.label, 'Consigliato');
+      expect(blocked.isRecommended, isTrue);
+      expect(unverified.label, 'Evita ostacoli');
+      expect(unverified.isRecommended, isFalse);
+      // Senza meno ostacoli il più corto resta «Più corto».
+      final shorter = [option(500), option(400)];
+      RoutingService.labelWheelchairRoutes(shorter);
+      expect(shorter.last.label, 'Più corto');
+    });
+
     test('in auto il primo oltre i limiti non è consigliato', () {
       final routes = [
         option(900, warnings: const [
@@ -733,6 +754,100 @@ void main() {
     });
   });
 
+  group('costo unico', () {
+    /// Un percorso di OpenRouteService sullo stesso tracciato di circa
+    /// 467 m, con distanza, durata e dati sul terreno dati.
+    Map<String, dynamic> feature(
+      double distance,
+      double duration,
+      Map<String, dynamic> extras,
+    ) => {
+      'type': 'Feature',
+      'geometry': {
+        'type': 'LineString',
+        'coordinates': [
+          [10.2200, 45.5400],
+          [10.2230, 45.5400],
+          [10.2260, 45.5400],
+        ],
+      },
+      'properties': {
+        'summary': {'distance': distance, 'duration': duration},
+        'segments': [],
+        'extras': extras,
+      },
+    };
+    Map<String, dynamic> waytype(int code) => {
+      'waytype': {
+        'values': [
+          [0, 2, code],
+        ],
+      },
+    };
+    RoutingService serviceWith(List<Map<String, dynamic>> features) =>
+        RoutingService(
+          client: MockClient(
+            (request) async => http.Response(
+              jsonEncode({'type': 'FeatureCollection', 'features': features}),
+              200,
+            ),
+          ),
+          orsApiKey: 'test-key',
+        );
+
+    test('400 m con lavori battono 3 km senza difficoltà', () async {
+      // Prima: 3 km senza ostacoli vinceva per numero di avvisi gravi.
+      // Adesso: 400 s + 900 s di lavori + 600 s di tratto peggiore (20%)
+      // contro 3000 s.
+      final routes = await serviceWith([
+        feature(3000, 3000, waytype(7)),
+        feature(400, 400, waytype(10)),
+      ]).getRoutes(start, end, []);
+      expect(routes, hasLength(2));
+      expect(routes.first.distance, 400);
+      expect(routes.first.warnings.single.kind, RouteWarningKind.construction);
+      expect(routes.first.cost.total, 1900);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.first.isRecommended, isTrue);
+      expect(routes.last.distance, 3000);
+      expect(routes.last.cost.total, 3000);
+      expect(routes.last.label, 'Alternativa 2');
+    });
+
+    test('con la velocità lenta l\'ordine segue il costo dopo il passo',
+        () async {
+      // A: 500 s e 467 m di ghiaia (467 s); B: 900 s senza difficoltà.
+      final features = [
+        feature(500, 500, {
+          'surface': {
+            'values': [
+              [0, 2, 10],
+            ],
+          },
+        }),
+        feature(900, 900, waytype(7)),
+      ];
+      final normal = await serviceWith(features).getRoutes(start, end, []);
+      expect(normal.first.distance, 900);
+      expect(normal.first.cost.total, 900);
+      expect(normal.last.cost.total, 967);
+
+      // Con il passo lento i tempi crescono di un terzo, la ghiaia no:
+      // 667 + 467 = 1134 contro 1200.
+      final slow = await serviceWith(features).getRoutes(
+        start,
+        end,
+        [],
+        preferences: const RoutePreferences(pace: TravelPace.slow),
+      );
+      expect(slow.first.distance, 500);
+      expect(slow.first.cost.total, 1134);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.last.distance, 900);
+      expect(slow.last.cost.total, 1200);
+    });
+  });
+
   group('tappe intermedie', () {
     RouteStep step(String type, String street) => RouteStep(
           instruction: '$type||$street',
@@ -807,7 +922,9 @@ void main() {
       expect(route.blockingCount, 0);
       expect(route.obstaclesOnRoute.single.obstacle.id, 's');
       expect(route.label, 'Consigliato');
+      // Un ostacolo «informa» vale 90 su un pezzo di 8 m: media 100.
       expect(route.accessibilityScore, 100);
+      expect(route.accessibility!.worst, 90);
     });
 
     test('con uno «blocca» il percorso lo evita', () async {
@@ -820,7 +937,8 @@ void main() {
       expect(routes.first.blockingCount, 0);
       expect(routes.first.label, 'Evita ostacoli');
       expect(routes.last.blockingCount, 1);
-      expect(routes.last.accessibilityScore, 85);
+      expect(routes.last.accessibilityScore, 98);
+      expect(routes.last.accessibility!.worst, 0);
     });
 
     test('buche segnalate come «blocca» si evitano', () async {
@@ -858,7 +976,9 @@ void main() {
       expect(options['profile_params']['restrictions'], isA<Map>());
       expect(route.obstacleCount, 1);
       expect(route.blockingCount, 0);
-      expect(route.accessibilityScore, 100);
+      // Si passa, ma rallenta: 50 su un pezzo di 8 m.
+      expect(route.accessibilityScore, 99);
+      expect(route.accessibility!.worst, 50);
     });
 
     test('le buche si evitano solo se sono nell\'elenco', () async {
@@ -982,11 +1102,19 @@ void main() {
         index: 0,
       )
         ..obstacleCount = 3
-        ..blockingCount = 2;
+        ..blockingCount = 2
+        ..terrainSpans = const [
+          TerrainSpan(TerrainKind.slope, 0, 100, value: 3),
+        ];
       final slow = route.withPace(0.75);
       expect(slow.obstacleCount, 3);
       expect(slow.blockingCount, 2);
-      expect(slow.accessibilityScore, 65);
+      expect(slow.terrainSpans, same(route.terrainSpans));
+      // Due ostacoli senza posizione: 40 m a 0 su circa 467 m.
+      expect(slow.accessibilityScore, 91);
+      // Il tempo (e quindi il costo) cambia con la velocità.
+      expect(slow.duration, closeTo(533.3, 0.1));
+      expect(slow.cost.moveSeconds, greaterThan(route.cost.moveSeconds));
     });
   });
 

@@ -164,6 +164,40 @@ void main() {
       expect(routes.first, same(steep));
     });
 
+    test('in sedia a rotelle un percorso calmo con lavori non passa davanti',
+        () {
+      final busyFirst = route(duration: 600, warnings: [busy(3)])
+        ..dataLevel = RouteDataLevel.complete
+        ..isRecommended = true;
+      final works = route(
+        duration: 620,
+        warnings: const [RouteWarning(RouteWarningKind.construction, 30)],
+      )..dataLevel = RouteDataLevel.complete;
+      final routes = [busyFirst, works];
+      // 600 s + 135 s di traffico contro 620 s + 900 s di lavori + 600 s
+      // di tratto peggiore.
+      expect(rankByTraffic(routes, walking: false), isFalse);
+      expect(routes.first, same(busyFirst));
+      // A piedi conta solo il tempo: passa davanti.
+      expect(rankByTraffic(routes, walking: true), isTrue);
+      expect(routes.first, same(works));
+      expect(works.label, 'Meno traffico');
+    });
+
+    test('in sedia a rotelle passa davanti se ora costa meno', () {
+      final busyFirst = route(duration: 600, warnings: [busy(4)])
+        ..dataLevel = RouteDataLevel.complete
+        ..isRecommended = true;
+      final calm = route(duration: 650)..dataLevel = RouteDataLevel.complete;
+      final routes = [busyFirst, calm];
+      // 600 + 180 contro 650.
+      expect(rankByTraffic(routes, walking: false), isTrue);
+      expect(routes.first, same(calm));
+      expect(calm.isRecommended, isTrue);
+      expect(calm.label, 'Meno traffico');
+      expect(busyFirst.label, 'Alternativa');
+    });
+
     test('un percorso non verificato con meno traffico non è consigliato', () {
       final first = route(duration: 600, warnings: [busy(3)])
         ..dataLevel = RouteDataLevel.unverified;

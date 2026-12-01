@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/services/geocoding_service.dart';
 import 'package:freeway/services/instruction_translator.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/widgets/navigation_panel.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -60,7 +61,8 @@ void main() {
 
   test('RouteOption formatta distanza, durata e punteggio', () {
     final route = RouteOption(
-      points: const [LatLng(45.46, 9.19)],
+      // Circa 1530 m verso nord.
+      points: const [LatLng(45.46, 9.19), LatLng(45.47376, 9.19)],
       distance: 1530,
       duration: 3900,
       steps: const [],
@@ -70,7 +72,9 @@ void main() {
       ..blockingCount = 1;
     expect(route.distanceText, '1.5 km');
     expect(route.durationText, '1h 5min');
-    expect(route.accessibilityScore, 85);
+    // Un ostacolo che blocca senza posizione conta 20 m a 0: media 99.
+    expect(route.accessibilityScore, 99);
+    expect(route.accessibility!.worst, 0);
   });
 
   test('formatPlace usa via e città di Nominatim', () {

@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
 import 'geo_utils.dart';
+import 'route_cost.dart';
 
 /// Indirizzo del servizio intermedio del traffico (Cloudflare Worker in
 /// `tools/traffic-worker/`), passato in fase di build con
@@ -157,29 +158,35 @@ RouteWarning? busyRoadWarning(Iterable<TrafficSample?> samples) {
   );
 }
 
-/// Riordina i percorsi tenendo conto del traffico: uno con meno punti
-/// trafficati passa davanti se non è più lungo del 15% (in tempo) del primo.
+/// Riordina i percorsi tenendo conto del traffico. A piedi uno con meno
+/// punti trafficati passa davanti se non è più lungo del 15% (in tempo) del
+/// primo. In sedia a rotelle passa davanti, tra quelli con meno punti
+/// trafficati, quello che ora costa meno del primo ([compareByCost]: il
+/// traffico è nel costo, e le fasce tengono indietro i percorsi non
+/// verificati od oltre i limiti).
 /// Restituisce `true` se il primo percorso è cambiato.
 bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
   if (routes.length < 2) return false;
   final first = routes.first;
-  // Un percorso con dati non verificati non passa davanti a uno verificato.
-  int rank(RouteOption r) => r.dataLevel == RouteDataLevel.unverified ? 1 : 0;
   RouteOption? better;
-  for (final route in routes.skip(1)) {
-    if (route.busyRoadCount >= first.busyRoadCount) continue;
-    if (route.duration > first.duration * 1.15) continue;
-    if (!walking && rank(route) > rank(first)) continue;
-    // Né uno oltre i limiti scelti (pendenze) davanti a uno che li rispetta.
-    if (!walking && route.exceedsLimits && !first.exceedsLimits) continue;
-    // In sedia a rotelle gli ostacoli e le barriere contano di più.
-    if (!walking &&
-        (route.blockingCount > first.blockingCount ||
-            route.hardWarningCount > first.hardWarningCount)) {
-      continue;
+  if (walking) {
+    for (final route in routes.skip(1)) {
+      if (route.busyRoadCount >= first.busyRoadCount) continue;
+      if (route.duration > first.duration * 1.15) continue;
+      if (better == null || route.busyRoadCount < better.busyRoadCount) {
+        better = route;
+      }
     }
-    if (better == null || route.busyRoadCount < better.busyRoadCount) {
-      better = route;
+  } else {
+    var betterIndex = -1;
+    for (var i = 1; i < routes.length; i++) {
+      final route = routes[i];
+      if (route.busyRoadCount >= first.busyRoadCount) continue;
+      if (compareByCost(route, first, i, 0) >= 0) continue;
+      if (better == null || compareByCost(route, better, i, betterIndex) < 0) {
+        better = route;
+        betterIndex = i;
+      }
     }
   }
   if (better == null) return false;

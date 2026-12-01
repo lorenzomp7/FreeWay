@@ -288,8 +288,8 @@ class RouteOption {
   int obstacleCount = 0;
 
   /// Ostacoli sul percorso che l'utente non può superare (in sedia a
-  /// rotelle, quelli di «Ostacoli che non posso superare»): decidono
-  /// l'ordine dei percorsi e il punteggio di accessibilità.
+  /// rotelle, quelli di «Ostacoli che non posso superare»): pesano nel
+  /// costo con cui si ordinano i percorsi e nel punteggio di accessibilità.
   int blockingCount = 0;
 
   /// Gli ostacoli segnalati sul percorso, in ordine di distanza dalla
@@ -421,26 +421,7 @@ class RouteOption {
     return '$minutes min';
   }
 
-  /// Punteggio di accessibilità (0-100) in base agli ostacoli segnalati che
-  /// bloccano ([blockingCount]) e alle difficoltà gravi (gradini, salite
-  /// ripide, lavori) sul tragitto.
-  /// `null` se i dati non sono verificati ([RouteDataLevel.unverified]):
-  /// senza dati sul terreno l'assenza di avvisi non vuol dire nulla.
-  int? get accessibilityScore {
-    if (dataLevel == RouteDataLevel.unverified) return null;
-    final int base;
-    switch (blockingCount) {
-      case 0:
-        base = 100;
-      case 1:
-        base = 85;
-      case 2:
-        base = 65;
-      case 3:
-        base = 45;
-      default:
-        base = 30;
-    }
-    return (base - 15 * hardWarningCount).clamp(10, 100);
-  }
+  // Costo unico, accessibilità media, tratto peggiore e `accessibilityScore`
+  // sono nell'estensione `RouteScoring` di `services/route_cost.dart` (un
+  // getter qui avrebbe la precedenza sull'estensione).
 }

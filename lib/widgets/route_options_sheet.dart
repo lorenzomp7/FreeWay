@@ -7,6 +7,7 @@ import '../models/transit.dart';
 import '../services/along_route_service.dart';
 import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
+import '../services/route_cost.dart';
 import '../services/transit_service.dart' show TransitService;
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';

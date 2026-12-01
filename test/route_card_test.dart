@@ -220,7 +220,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('85%'), findsOneWidget);
+    // Un ostacolo che blocca senza posizione: media 96%.
+    expect(find.text('96%'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(
       find.text('Calcolato con OpenRouteService · dati completi'),

@@ -9,6 +9,7 @@ import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/disabled_parking_service.dart';
 import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/instruction_translator.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -409,7 +410,11 @@ void main() {
           'trip': valhallaTrip(withStairs, maneuvers: stairsManeuvers),
         }).getRoutes(start, end, const [])).single;
         expect(route.dataLevel, RouteDataLevel.partial);
-        expect(route.accessibilityScore, 85);
+        // 12 m di scale su circa 467 m: media 97, tratto peggiore 0 dove
+        // sono le scale.
+        expect(route.accessibilityScore, 97);
+        expect(route.accessibility!.worst, 0);
+        expect(route.accessibility!.stretch!.from, closeTo(116.8, 0.5));
         expect(route.warnings.single.kind, RouteWarningKind.steps);
       });
 
@@ -782,6 +787,65 @@ void main() {
       expect(routes.last.parking, parkingB);
       expect(routes.last.obstacleCount, 1);
       expect(routes.last.blockingCount, 1);
+    });
+
+    test('tra due parcheggi vince il costo, non il tratto a piedi più corto',
+        () async {
+      // Da A si cammina 50 m ma si guida 15 minuti; da B si cammina 200 m
+      // dopo un minuto e mezzo in auto. Prima vinceva A (meno metri a
+      // piedi), adesso B (meno tempo in tutto).
+      const parkingA = DisabledParking(
+        id: 'node/A',
+        position: LatLng(45.5402, 10.2255),
+      );
+      const parkingB = DisabledParking(
+        id: 'node/B',
+        position: LatLng(45.5395, 10.2250),
+      );
+      final client = MockClient((request) async {
+        if (request.url.host == 'router.project-osrm.org') {
+          final to = request.url.path.split(';').last.split(',');
+          final parkingPosition = LatLng(
+            double.parse(to[1]),
+            double.parse(to[0]),
+          );
+          final toA = parkingPosition.latitude == parkingA.position.latitude;
+          return http.Response(
+            jsonEncode(osrm([start, parkingPosition], toA ? 9000 : 900)),
+            200,
+          );
+        }
+        final json =
+            jsonDecode(request.url.queryParameters['json']!)
+                as Map<String, dynamic>;
+        final from = (json['locations'] as List).first as Map;
+        final fromA = (from['lat'] as num).toDouble() ==
+            parkingA.position.latitude;
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip([
+              fromA ? parkingA.position : parkingB.position,
+              end,
+            ], km: fromA ? 0.05 : 0.2),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      final routes = await service.getCarRoutes(
+        start,
+        end,
+        const [],
+        parkings: const [parkingA, parkingB],
+      );
+      expect(routes, hasLength(2));
+      expect(routes.first.parking, parkingB);
+      // 90 s in auto, 420 s a piedi, 12 s per i dati parziali.
+      expect(routes.first.cost.total, 522);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.last.parking, parkingA);
+      expect(routes.last.cost.total, 900 + 420 + 3);
+      expect(routes.last.label, 'Altro parcheggio');
     });
 
     test('senza parcheggi porta in auto fino alla destinazione', () async {

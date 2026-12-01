@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/route_warnings.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
@@ -152,7 +153,8 @@ void main() {
     );
   });
 
-  test('il punteggio scende con le difficoltà gravi', () {
+  test('il punteggio scende con le difficoltà, anche senza posizione', () {
+    // Circa 200 m: 10 m di gradini valgono 0, 30 m di fondo sconnesso 60.
     final route = RouteOption(
       points: points,
       distance: 200,
@@ -160,9 +162,11 @@ void main() {
       steps: const [],
       index: 0,
     )..warnings = const [RouteWarning(RouteWarningKind.steps, 10)];
-    expect(route.accessibilityScore, 85);
+    expect(route.accessibilityScore, 95);
+    expect(route.accessibility!.worst, 0);
     route.warnings = const [RouteWarning(RouteWarningKind.roughSurface, 30)];
-    expect(route.accessibilityScore, 100);
+    expect(route.accessibilityScore, 94);
+    expect(route.accessibility!.worst, 60);
   });
 
   group('parseTerrainSpans', () {
