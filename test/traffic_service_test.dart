@@ -143,6 +143,26 @@ void main() {
       expect(checked.isRecommended, isTrue);
     });
 
+    test('in sedia a rotelle non passa davanti uno oltre i tuoi limiti', () {
+      final first = route(
+        duration: 600,
+        warnings: [busy(3), const RouteWarning(RouteWarningKind.steps, 10)],
+      )..isRecommended = true;
+      final steep = route(
+        duration: 620,
+        warnings: [
+          const RouteWarning(RouteWarningKind.steepUp, 40, limit: '7%'),
+        ],
+      );
+      final routes = [first, steep];
+      expect(steep.exceedsLimits, isTrue);
+      expect(rankByTraffic(routes, walking: false), isFalse);
+      expect(routes.first, same(first));
+      // A piedi i limiti della carrozzina non contano.
+      expect(rankByTraffic(routes, walking: true), isTrue);
+      expect(routes.first, same(steep));
+    });
+
     test('un percorso non verificato con meno traffico non è consigliato', () {
       final first = route(duration: 600, warnings: [busy(3)])
         ..dataLevel = RouteDataLevel.unverified;

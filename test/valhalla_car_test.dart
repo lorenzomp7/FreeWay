@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/disabled_parking.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/disabled_parking_service.dart';
 import 'package:freeway/services/geo_utils.dart';
@@ -265,6 +266,34 @@ void main() {
       expect(hosts, ['valhalla1.openstreetmap.de']);
       expect(routes.single.provider, 'valhalla');
       expect(routes.single.label, 'Consigliato');
+    });
+
+    test('Valhalla riceve la pendenza più bassa tra salita e discesa',
+        () async {
+      final grades = <Object?>[];
+      final client = MockClient((request) async {
+        final json =
+            jsonDecode(request.url.queryParameters['json']!)
+                as Map<String, dynamic>;
+        grades.add(json['costing_options']['pedestrian']['max_grade']);
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip(const [start, LatLng(45.5405, 10.223), end]),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      await service.getRoutes(
+        start,
+        end,
+        const [],
+        preferences: const RoutePreferences(
+          maxUphill: MaxIncline.ten,
+          maxDownhill: MaxIncline.seven,
+        ),
+      );
+      expect(grades, [7]);
     });
 
     group('scale dalle manovre', () {

@@ -142,7 +142,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   minuti.
 - Avvisi sul percorso, come "This route has stairs" o "Steep hill" di Google
   Maps: con OpenRouteService l'app chiede pendenza, fondo stradale e tipo di
-  via e segnala gradini, salite e discese oltre il 7%, pendenze del 4–6% e
+  via e segnala gradini, salite e discese oltre il 7% (in sedia a rotelle:
+  oltre i limiti scelti, nel verso di marcia), pendenze del 4–6% e
   fondi sconnessi (ghiaia, ciottoli, sterrato…), con i metri. In sedia a
   rotelle i percorsi con gradini, salite ripide o lavori scendono in classifica
   e perdono punti di accessibilità. Valhalla segnala solo scale e scale
@@ -239,13 +240,26 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   quando torna la rete. L'app va aperta con la rete: il service worker
   resta dismesso apposta, per non servire versioni vecchie.
 - "Opzioni del percorso" (icona con i cursori nella scheda dei percorsi),
-  come "Route options" di Google Maps ma per la sedia a rotelle: pendenza
-  massima (3, 6, 10 o 15%), altezza massima di cordoli e scalini (3, 6 o
-  10 cm) ed "Evita ciottoli, ghiaia e sterrato", passati al profilo
-  carrozzina di OpenRouteService (`profile_params.restrictions`). Se nessun
-  percorso li rispetta l'app mostra il migliore senza limiti e lo dice. Nello
-  stesso pannello la velocità personale (lenta, normale, veloce) corregge
-  tutti i tempi. Le scelte restano sul dispositivo.
+  come "Route options" di Google Maps ma per la sedia a rotelle: salita e
+  discesa massime, separate (3, 6, 7, 10 o 15%), altezza massima di cordoli
+  e scalini (3, 6 o 10 cm), larghezza minima del passaggio (70, 80, 90 cm o
+  1,2 m, dove è nota) ed "Evita ciottoli, ghiaia e sterrato", passati sempre
+  al profilo carrozzina di OpenRouteService (`profile_params.restrictions`,
+  con `avoid_features: steps`). OpenRouteService ha una sola pendenza
+  massima, senza verso, e accetta solo 3, 6, 10 o 15%: l'app manda la più
+  bassa tra salita e discesa arrotondata per difetto (7% → 6%) e poi
+  controlla i tratti nel verso di marcia (dati `steepness`): un percorso con
+  una salita o una discesa oltre il limite scelto scende in classifica, non
+  è mai «Consigliato» e l'avviso dice «oltre il tuo limite»; se lo sono
+  tutti, il primo si chiama «Oltre i tuoi limiti». Valhalla riceve la
+  pendenza più bassa come `max_grade`. Se nessun percorso rispetta i limiti
+  l'app mostra il migliore senza (sempre senza scale) e lo dice. A piedi
+  c'è "Evita scale" (passeggino, deambulatore, bastone): `avoid_features:
+  steps` sul profilo `foot-walking`; se non c'è un percorso senza scale, o
+  si arriva a OSRM, l'app lo dice. Nello stesso pannello la velocità
+  personale (lenta, normale, veloce) corregge tutti i tempi. Le scelte
+  restano sul dispositivo (`freeway.route_preferences.v2`, in JSON; quelle
+  delle versioni precedenti si convertono alla prima apertura).
 - "Elenco indicazioni" nella scheda dei percorsi, come "Steps" di Google
   Maps: tutte le svolte con le distanze prima di partire, lette una per una
   dai lettori di schermo ("Passo 2 di 5: …").

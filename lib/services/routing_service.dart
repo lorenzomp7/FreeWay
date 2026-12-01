@@ -108,22 +108,44 @@ class RoutingService {
     // Tappe intermedie scelte dall'utente, come "Add stop" di Google Maps.
     final waypoints = [start, ...via, end];
     var candidates = <RouteOption>[];
+    // A piedi, con passeggino, deambulatore o bastone: niente scale.
+    final avoidStepsOnFoot = walking && preferences.avoidStepsOnFoot;
     if (usesWheelchairProfile) {
       try {
         if (walking) {
-          candidates = await _fetchOrsRoutes(waypoints,
-              alternatives: true, profile: 'foot-walking');
+          candidates = await _fetchOrsRoutes(
+            waypoints,
+            alternatives: true,
+            profile: 'foot-walking',
+            avoidFeatures: avoidStepsOnFoot ? const ['steps'] : const [],
+          );
+          // Nessun percorso senza scale: meglio uno con, detto chiaramente.
+          if (candidates.isEmpty && avoidStepsOnFoot) {
+            candidates = await _fetchOrsRoutes(
+              waypoints,
+              alternatives: true,
+              profile: 'foot-walking',
+            );
+            for (final route in candidates) {
+              route.ignoresPreferences = true;
+            }
+          }
         } else {
-          final restrictions = preferences.hasDefaultRestrictions
-              ? null
-              : preferences.orsRestrictions;
-          candidates =
-              await _orsCandidates(waypoints, obstacles, restrictions);
+          // I limiti si mandano sempre: i predefiniti dell'app non sono
+          // quelli di OpenRouteService.
+          final limits = preferences.slopeLimits;
+          candidates = await _orsCandidates(
+            waypoints,
+            obstacles,
+            preferences.orsRestrictions,
+            limits,
+          );
           // Nessun percorso rispetta tutte le opzioni (o il servizio non le
           // accetta): meglio un percorso senza, detto chiaramente, che
           // nessun percorso.
-          if (candidates.isEmpty && restrictions != null) {
-            candidates = await _orsCandidates(waypoints, obstacles, null);
+          if (candidates.isEmpty) {
+            candidates =
+                await _orsCandidates(waypoints, obstacles, null, limits);
             for (final route in candidates) {
               route.ignoresPreferences = true;
             }
@@ -138,9 +160,8 @@ class RoutingService {
         candidates = await _fetchValhallaRoutes(
           waypoints,
           obstacles,
-          maxGrade: preferences.hasDefaultRestrictions
-              ? null
-              : preferences.maxIncline.percent,
+          // Valhalla ha un solo limite: il più basso tra salita e discesa.
+          maxGrade: preferences.strictestIncline.percent,
         );
       } catch (_) {
         candidates = [];
@@ -150,6 +171,12 @@ class RoutingService {
       candidates = walking || via.isNotEmpty
           ? await _fetchRoutes(waypoints, alternatives: 3)
           : await _osrmCandidates(start, end, obstacles);
+      // OSRM non sa evitare le scale.
+      if (avoidStepsOnFoot) {
+        for (final route in candidates) {
+          route.ignoresPreferences = true;
+        }
+      }
     }
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
 
@@ -184,12 +211,14 @@ class RoutingService {
       return unique;
     }
 
-    // In sedia a rotelle conta prima avere dati verificati, poi evitare
-    // ostacoli segnalati, poi gradini, salite ripide e lavori, infine la
-    // lunghezza.
+    // In sedia a rotelle conta prima avere dati verificati, poi restare nei
+    // limiti scelti (pendenze nel verso di marcia), poi evitare ostacoli
+    // segnalati, poi gradini, salite ripide e lavori, infine la lunghezza.
     unique.sort((a, b) {
       final byData = _dataRank(a).compareTo(_dataRank(b));
       if (byData != 0) return byData;
+      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
+      if (byLimits != 0) return byLimits;
       final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
@@ -202,7 +231,11 @@ class RoutingService {
       final route = unique[i];
       // Un percorso senza dati verificati non è mai «Consigliato».
       final unverified = route.dataLevel == RouteDataLevel.unverified;
-      if (i == 0 &&
+      if (i == 0 && route.exceedsLimits && !unverified) {
+        // Tutti superano i limiti: si mostrano comunque, senza consigliarli.
+        route.isRecommended = false;
+        route.label = 'Oltre i tuoi limiti';
+      } else if (i == 0 &&
           route.obstacleCount == 0 &&
           unique.any((r) => r.obstacleCount > 0)) {
         route.isRecommended = !unverified;
@@ -237,6 +270,9 @@ class RoutingService {
   static int _dataRank(RouteOption route) =>
       route.dataLevel == RouteDataLevel.unverified ? 1 : 0;
 
+  /// Chiave di ordinamento: prima i percorsi entro i limiti della persona.
+  static int _limitsRank(RouteOption route) => route.exceedsLimits ? 1 : 0;
+
   /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo.
   Future<List<RouteOption>> _osrmCandidates(
     LatLng start,
@@ -260,11 +296,13 @@ class RoutingService {
   // --- OpenRouteService -----------------------------------------------------
 
   /// Due richieste in parallelo: una con le alternative e una che evita le
-  /// aree degli ostacoli (le alternative non sempre le rispettano).
+  /// aree degli ostacoli (le alternative non sempre le rispettano). Le scale
+  /// si evitano sempre, anche senza [restrictions].
   Future<List<RouteOption>> _orsCandidates(
     List<LatLng> waypoints,
     List<Obstacle> obstacles,
     Map<String, Object>? restrictions,
+    SlopeLimits limits,
   ) async {
     final nearbyIds = <String>{};
     final nearby = <Obstacle>[];
@@ -275,10 +313,21 @@ class RoutingService {
     }
     final avoid = nearby.take(maxAvoidedObstacles).toList();
     final requests = <Future<List<RouteOption>>>[
-      _fetchOrsRoutes(waypoints,
-          alternatives: true, restrictions: restrictions),
+      _fetchOrsRoutes(
+        waypoints,
+        alternatives: true,
+        restrictions: restrictions,
+        avoidFeatures: const ['steps'],
+        limits: limits,
+      ),
       if (avoid.isNotEmpty)
-        _fetchOrsRoutes(waypoints, avoid: avoid, restrictions: restrictions),
+        _fetchOrsRoutes(
+          waypoints,
+          avoid: avoid,
+          restrictions: restrictions,
+          avoidFeatures: const ['steps'],
+          limits: limits,
+        ),
     ];
     final results = await Future.wait(
       requests.map((r) => r.catchError((Object _) => <RouteOption>[])),
@@ -286,35 +335,24 @@ class RoutingService {
     return [for (final routes in results) ...routes];
   }
 
+  /// [limits]: pendenze massime nel verso di marcia per gli avvisi; `null`
+  /// a piedi.
   Future<List<RouteOption>> _fetchOrsRoutes(
     List<LatLng> waypoints, {
     bool alternatives = false,
     List<Obstacle> avoid = const [],
     String profile = 'wheelchair',
     Map<String, Object>? restrictions,
+    List<String> avoidFeatures = const [],
+    SlopeLimits? limits,
   }) async {
-    final body = <String, dynamic>{
-      'coordinates': [
-        for (final p in waypoints) [p.longitude, p.latitude],
-      ],
-      'instructions': true,
-      'units': 'm',
-      'extra_info': kOrsExtraInfo,
-      // OpenRouteService dà alternative solo tra due punti.
-      if (alternatives && waypoints.length == 2)
-        'alternative_routes': {
-          'target_count': 3,
-          'share_factor': 0.6,
-          'weight_factor': 1.6,
-        },
-      if (avoid.isNotEmpty || restrictions != null)
-        'options': {
-          if (avoid.isNotEmpty) 'avoid_polygons': avoidPolygons(avoid),
-          // Pendenza, cordoli e fondo scelti in "Opzioni del percorso".
-          if (restrictions != null)
-            'profile_params': {'restrictions': restrictions},
-        },
-    };
+    final body = orsRequestBody(
+      waypoints,
+      alternatives: alternatives,
+      avoid: avoid,
+      restrictions: restrictions,
+      avoidFeatures: avoidFeatures,
+    );
     final response = await _client.post(
       Uri.parse(
         'https://api.openrouteservice.org/v2/directions/$profile/geojson',
@@ -329,7 +367,45 @@ class RoutingService {
     if (response.statusCode != 200) return [];
     return parseOrsRoutes(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+      limits: limits,
     );
+  }
+
+  /// Corpo della richiesta a OpenRouteService. `options` c'è solo se serve:
+  /// zone da evitare (ostacoli), tipi di via da evitare ([avoidFeatures],
+  /// per esempio `steps`) o limiti del profilo carrozzina ([restrictions]).
+  @visibleForTesting
+  static Map<String, dynamic> orsRequestBody(
+    List<LatLng> waypoints, {
+    bool alternatives = false,
+    List<Obstacle> avoid = const [],
+    Map<String, Object>? restrictions,
+    List<String> avoidFeatures = const [],
+  }) {
+    return {
+      'coordinates': [
+        for (final p in waypoints) [p.longitude, p.latitude],
+      ],
+      'instructions': true,
+      'units': 'm',
+      'extra_info': kOrsExtraInfo,
+      // OpenRouteService dà alternative solo tra due punti.
+      if (alternatives && waypoints.length == 2)
+        'alternative_routes': {
+          'target_count': 3,
+          'share_factor': 0.6,
+          'weight_factor': 1.6,
+        },
+      if (avoid.isNotEmpty || avoidFeatures.isNotEmpty || restrictions != null)
+        'options': {
+          if (avoidFeatures.isNotEmpty) 'avoid_features': avoidFeatures,
+          if (avoid.isNotEmpty) 'avoid_polygons': avoidPolygons(avoid),
+          // Pendenze, cordoli, larghezza e fondo scelti in "Opzioni del
+          // percorso".
+          if (restrictions != null)
+            'profile_params': {'restrictions': restrictions},
+        },
+    };
   }
 
   /// Ostacoli nel rettangolo tra partenza e arrivo, allargato di circa 1 km,
@@ -391,9 +467,13 @@ class RoutingService {
   }
 
   /// Converte la risposta GeoJSON di OpenRouteService in [RouteOption],
-  /// con le manovre nello stesso formato di OSRM.
+  /// con le manovre nello stesso formato di OSRM. Con [limits] le pendenze
+  /// si confrontano con i limiti della persona nel verso di marcia.
   @visibleForTesting
-  static List<RouteOption> parseOrsRoutes(Map<String, dynamic> data) {
+  static List<RouteOption> parseOrsRoutes(
+    Map<String, dynamic> data, {
+    SlopeLimits? limits,
+  }) {
     final features = data['features'] as List? ?? const [];
     final result = <RouteOption>[];
     for (var i = 0; i < features.length; i++) {
@@ -448,7 +528,7 @@ class RoutingService {
       final extras = properties['extras'];
       if (extras is Map<String, dynamic>) {
         route
-          ..warnings = parseRouteWarnings(extras, points)
+          ..warnings = parseRouteWarnings(extras, points, limits: limits)
           ..hasTerrainData = true;
       }
       result.add(route);
@@ -836,11 +916,14 @@ class RoutingService {
     if (result.isEmpty) throw Exception('Nessun percorso trovato');
 
     // Prima i tratti a piedi con dati verificati (parcheggi diversi possono
-    // avere servizi diversi), poi senza ostacoli né gradini, poi il più
-    // breve da percorrere in sedia a rotelle, poi il più veloce in tutto.
+    // avere servizi diversi), poi entro i limiti scelti, poi senza ostacoli
+    // né gradini, poi il più breve da percorrere in sedia a rotelle, poi il
+    // più veloce in tutto.
     result.sort((a, b) {
       final byData = _dataRank(a).compareTo(_dataRank(b));
       if (byData != 0) return byData;
+      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
+      if (byLimits != 0) return byLimits;
       final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
@@ -851,10 +934,13 @@ class RoutingService {
     });
     for (var i = 0; i < result.length; i++) {
       final unverified = result[i].dataLevel == RouteDataLevel.unverified;
+      final overLimits = result[i].exceedsLimits;
       result[i]
-        ..isRecommended = i == 0 && !unverified
+        ..isRecommended = i == 0 && !unverified && !overLimits
         ..label = i == 0
-            ? (unverified ? 'Da verificare' : 'Consigliato')
+            ? (unverified
+                  ? 'Da verificare'
+                  : (overLimits ? 'Oltre i tuoi limiti' : 'Consigliato'))
             : 'Altro parcheggio';
     }
     return result;

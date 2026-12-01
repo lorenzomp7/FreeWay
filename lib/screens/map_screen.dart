@@ -1372,15 +1372,23 @@ class _MapScreenState extends State<MapScreen>
       context,
       _routePrefs,
       showWheelchairOptions: _travelMode == TravelMode.wheelchair,
+      showWalkingOptions: _travelMode == TravelMode.walking,
     );
     if (chosen == null || !mounted) return;
     final before = _routePrefs;
     setState(() => _routePrefs = chosen);
     unawaited(chosen.save());
     if (_routes.isEmpty) return;
-    if (!chosen.sameRestrictions(before) &&
-        _travelMode == TravelMode.wheelchair) {
-      // Pendenza, cordoli o fondo diversi: serve un nuovo percorso.
+    final newRoute = switch (_travelMode) {
+      // Anche in auto: il tratto dopo il parcheggio è in sedia a rotelle.
+      TravelMode.wheelchair || TravelMode.car =>
+        !chosen.sameWheelchairRestrictions(before),
+      TravelMode.walking => chosen.avoidStepsOnFoot != before.avoidStepsOnFoot,
+      TravelMode.transit => false,
+    };
+    if (newRoute) {
+      // Pendenze, cordoli, larghezza, fondo o scale diversi: serve un nuovo
+      // percorso.
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
       // Cambia solo la velocità: si correggono i tempi.
@@ -1406,9 +1414,15 @@ class _MapScreenState extends State<MapScreen>
   String? get _routePrefsSummary {
     final prefs = _routePrefs;
     if (_travelMode != TravelMode.wheelchair) {
-      return prefs.pace == TravelPace.normal
-          ? null
-          : 'Velocità ${prefs.pace.label.toLowerCase()}';
+      final parts = [
+        if (_travelMode == TravelMode.walking && prefs.avoidStepsOnFoot)
+          'evita scale',
+        if (prefs.pace != TravelPace.normal)
+          'velocità ${prefs.pace.label.toLowerCase()}',
+      ];
+      if (parts.isEmpty) return null;
+      final text = parts.join(' · ');
+      return '${text[0].toUpperCase()}${text.substring(1)}';
     }
     if (prefs.hasDefaultRestrictions && prefs.pace == TravelPace.normal) {
       return null;

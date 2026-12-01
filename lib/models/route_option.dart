@@ -50,6 +50,7 @@ class RouteWarning {
     this.meters, {
     this.detail = '',
     this.count = 0,
+    this.limit = '',
   });
 
   final RouteWarningKind kind;
@@ -59,7 +60,18 @@ class RouteWarning {
   final int count;
 
   /// Per il fondo stradale: i tipi trovati, per esempio "ghiaia, sterrato".
+  /// Per una pendenza entro i limiti: fino a quanto arriva ("fino al 10%").
   final String detail;
+
+  /// Il limite personale superato, per esempio "7%": vuoto senza un profilo
+  /// personale (a piedi) o se l'avviso non riguarda un limite.
+  final String limit;
+
+  /// Supera un limite scelto nelle "Opzioni del percorso": il percorso
+  /// scende in classifica e non è «Consigliato».
+  bool get overLimit =>
+      limit.isNotEmpty &&
+      (kind == RouteWarningKind.steepUp || kind == RouteWarningKind.steepDown);
 
   /// Difficoltà che può rendere il percorso impraticabile in sedia a rotelle.
   bool get isHard =>
@@ -97,11 +109,17 @@ class RouteWarning {
       case RouteWarningKind.steps:
         return 'Gradini o scale per $_length';
       case RouteWarningKind.steepUp:
-        return 'Salita ripida (oltre il 7%) per $_length';
+        return limit.isEmpty
+            ? 'Salita ripida (oltre il 7%) per $_length'
+            : 'Salita oltre il tuo limite ($limit) per $_length';
       case RouteWarningKind.steepDown:
-        return 'Discesa ripida (oltre il 7%) per $_length';
+        return limit.isEmpty
+            ? 'Discesa ripida (oltre il 7%) per $_length'
+            : 'Discesa oltre il tuo limite ($limit) per $_length';
       case RouteWarningKind.moderateSlope:
-        return 'Pendenza del 4–6% per $_length';
+        return detail.isEmpty
+            ? 'Pendenza del 4–6% per $_length'
+            : 'Pendenza $detail (entro i tuoi limiti) per $_length';
       case RouteWarningKind.roughSurface:
         return detail.isEmpty
             ? 'Fondo sconnesso per $_length'
@@ -273,6 +291,9 @@ class RouteOption {
   }
 
   int get hardWarningCount => warnings.where((w) => w.isHard).length;
+
+  /// Ha tratti oltre i limiti scelti dalla persona, nel verso di marcia.
+  bool get exceedsLimits => warnings.any((w) => w.overLimit);
 
   /// Punti su strade trafficate, dai dati del traffico in tempo reale.
   int get busyRoadCount => warnings

@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
@@ -31,19 +34,68 @@ const double _minSteepMeters = 5;
 const double _minModerateMeters = 30;
 const double _minRoughMeters = 10;
 
+/// Pendenze massime della persona, in %, nel verso di marcia.
+class SlopeLimits {
+  const SlopeLimits({this.uphill = 7, this.downhill = 7});
+
+  final int uphill;
+  final int downhill;
+
+  /// Le soglie senza un profilo personale: ripido dal 7%, in salita e in
+  /// discesa.
+  static const SlopeLimits standard = SlopeLimits();
+}
+
+/// Pendenza minima, in %, di una classe `steepness` di OpenRouteService:
+/// ±1 è l'1–4%, ±2 il 4–7%, ±3 il 7–10%, ±4 il 10–16%, ±5 dal 16%.
+@visibleForTesting
+int steepnessLowerBound(int cls) => switch (cls.abs()) {
+  0 => 0,
+  1 => 1,
+  2 => 4,
+  3 => 7,
+  4 => 10,
+  _ => 16,
+};
+
+/// `true` se la classe [cls] (positiva in salita, negativa in discesa)
+/// supera il limite di quel verso: anche il valore più basso della classe
+/// arriva al limite.
+@visibleForTesting
+bool exceedsSlope(int cls, SlopeLimits limits) {
+  if (cls > 0) return steepnessLowerBound(cls) >= limits.uphill;
+  if (cls < 0) return steepnessLowerBound(cls) >= limits.downhill;
+  return false;
+}
+
+/// Pendenza massima di un tratto entro i limiti, per l'avviso «Pendenza»:
+/// vuoto per il 4–7% (il testo predefinito).
+String _moderateDetail(int cls) => switch (cls) {
+  <= 2 => '',
+  3 => 'fino al 10%',
+  4 => 'fino al 16%',
+  _ => 'oltre il 16%',
+};
+
 /// Ricava gli avvisi dal campo `extras` di una risposta di OpenRouteService.
 ///
 /// Ogni valore è `[da, a, codice]`, con `da` e `a` indici dei punti di
-/// [points]. Le pendenze vanno da -5 a 5: ±2 è il 4–6%, ±3 o più dal 7%.
+/// [points]. Le pendenze vanno da -5 a 5 nel verso di marcia (positive in
+/// salita): una classe che supera i [limits] della persona diventa salita o
+/// discesa ripida, le altre dal 4% in su un avviso «Pendenza». Senza
+/// [limits] vale il 7% nei due versi e i testi non parlano di limiti.
 List<RouteWarning> parseRouteWarnings(
   Map<String, dynamic> extras,
-  List<LatLng> points,
-) {
+  List<LatLng> points, {
+  SlopeLimits? limits,
+}) {
+  final slope = limits ?? SlopeLimits.standard;
   var steps = 0.0;
   var construction = 0.0;
   var steepUp = 0.0;
   var steepDown = 0.0;
   var moderate = 0.0;
+  var maxModerateClass = 0;
   var rough = 0.0;
   final roughKinds = <String>[];
 
@@ -54,12 +106,14 @@ List<RouteWarning> parseRouteWarnings(
   }
   for (final (from, to, value) in _ranges(extras['steepness'])) {
     final meters = _length(points, from, to);
-    if (value >= 3) {
+    final exceeds = exceedsSlope(value, slope);
+    if (value > 0 && exceeds) {
       steepUp += meters;
-    } else if (value <= -3) {
+    } else if (value < 0 && exceeds) {
       steepDown += meters;
-    } else if (value.abs() == 2) {
+    } else if (value.abs() >= 2) {
       moderate += meters;
+      maxModerateClass = math.max(maxModerateClass, value.abs());
     }
   }
   for (final (from, to, value) in _ranges(extras['surface'])) {
@@ -72,9 +126,17 @@ List<RouteWarning> parseRouteWarnings(
   return [
     if (steps > 0) RouteWarning(RouteWarningKind.steps, steps),
     if (steepUp >= _minSteepMeters)
-      RouteWarning(RouteWarningKind.steepUp, steepUp),
+      RouteWarning(
+        RouteWarningKind.steepUp,
+        steepUp,
+        limit: limits == null ? '' : '${limits.uphill}%',
+      ),
     if (steepDown >= _minSteepMeters)
-      RouteWarning(RouteWarningKind.steepDown, steepDown),
+      RouteWarning(
+        RouteWarningKind.steepDown,
+        steepDown,
+        limit: limits == null ? '' : '${limits.downhill}%',
+      ),
     if (construction > 0)
       RouteWarning(RouteWarningKind.construction, construction),
     if (rough >= _minRoughMeters)
@@ -84,7 +146,11 @@ List<RouteWarning> parseRouteWarnings(
         detail: roughKinds.join(', '),
       ),
     if (moderate >= _minModerateMeters)
-      RouteWarning(RouteWarningKind.moderateSlope, moderate),
+      RouteWarning(
+        RouteWarningKind.moderateSlope,
+        moderate,
+        detail: _moderateDetail(maxModerateClass),
+      ),
   ];
 }
 

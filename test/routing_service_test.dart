@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/routing_service.dart';
@@ -447,6 +448,202 @@ void main() {
       );
       expect(RouteDataLevel.unverified.label, 'non verificati');
       expect(option('valhalla').providerName, 'Valhalla (FOSSGIS)');
+    });
+  });
+
+  group('corpo della richiesta a OpenRouteService', () {
+    test('in sedia a rotelle: scale, zone da evitare e limiti', () {
+      final body = RoutingService.orsRequestBody(
+        const [start, end],
+        alternatives: true,
+        avoid: [obstacle],
+        restrictions: const {'maximum_incline': 6},
+        avoidFeatures: const ['steps'],
+      );
+      expect(body['coordinates'], [
+        [start.longitude, start.latitude],
+        [end.longitude, end.latitude],
+      ]);
+      expect(body['instructions'], isTrue);
+      expect(body['alternative_routes'], isNotNull);
+      final options = body['options'] as Map;
+      expect(options['avoid_features'], ['steps']);
+      expect(options['avoid_polygons'], RoutingService.avoidPolygons([obstacle]));
+      expect(options['profile_params'], {
+        'restrictions': {'maximum_incline': 6},
+      });
+    });
+
+    test('a piedi: solo le scale, mai i limiti della carrozzina', () {
+      expect(
+        RoutingService.orsRequestBody(
+          const [start, end],
+          avoidFeatures: const ['steps'],
+        )['options'],
+        {
+          'avoid_features': ['steps'],
+        },
+      );
+      expect(
+        RoutingService.orsRequestBody(const [start, end]),
+        isNot(contains('options')),
+      );
+    });
+  });
+
+  group('limiti di pendenza e scale', () {
+    /// Profilo carrozzina manuale: salita fino al 7%, discesa fino al 10%.
+    const manual = RoutePreferences(
+      maxUphill: MaxIncline.seven,
+      maxDownhill: MaxIncline.ten,
+    );
+
+    /// Un percorso di circa 470 m con una sola classe di pendenza
+    /// (positiva in salita, negativa in discesa).
+    Map<String, dynamic> feature(double distance, int steepness) => {
+      'type': 'Feature',
+      'geometry': {
+        'type': 'LineString',
+        'coordinates': [
+          [10.2200, 45.5400],
+          [10.2230, 45.5400],
+          [10.2260, 45.5400],
+        ],
+      },
+      'properties': {
+        'summary': {'distance': distance, 'duration': distance},
+        'segments': [],
+        'extras': {
+          'steepness': {
+            'values': [
+              [0, 2, steepness],
+            ],
+          },
+        },
+      },
+    };
+
+    MockClient orsWith(List<Map<String, dynamic>> features) => MockClient(
+      (request) async => http.Response(
+        jsonEncode({'type': 'FeatureCollection', 'features': features}),
+        200,
+      ),
+    );
+
+    test('la discesa al 9% passa davanti a una salita al 9% più corta',
+        () async {
+      final service = RoutingService(
+        client: orsWith([feature(600, -3), feature(500, 3)]),
+        orsApiKey: 'test-key',
+      );
+      final routes = await service.getRoutes(
+        start,
+        end,
+        [],
+        preferences: manual,
+      );
+      expect(routes, hasLength(2));
+      expect(routes.first.distance, 600);
+      expect(routes.first.exceedsLimits, isFalse);
+      expect(routes.first.isRecommended, isTrue);
+      expect(routes.first.label, 'Consigliato');
+      expect(
+        routes.first.warnings.single.kind,
+        RouteWarningKind.moderateSlope,
+      );
+      expect(routes.last.distance, 500);
+      expect(routes.last.exceedsLimits, isTrue);
+      expect(routes.last.warnings.single.kind, RouteWarningKind.steepUp);
+      expect(
+        routes.last.warnings.single.label,
+        'Salita oltre il tuo limite (7%) per 470 m',
+      );
+    });
+
+    test('se tutti superano i limiti si mostrano, senza consigliarli',
+        () async {
+      final service = RoutingService(
+        client: orsWith([feature(500, 3)]),
+        orsApiKey: 'test-key',
+      );
+      final route = (await service.getRoutes(
+        start,
+        end,
+        [],
+        preferences: manual,
+      )).single;
+      expect(route.isRecommended, isFalse);
+      expect(route.label, 'Oltre i tuoi limiti');
+      expect(route.ignoresPreferences, isFalse);
+    });
+
+    test('a piedi «Evita scale» usa foot-walking senza i limiti', () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        return http.Response(jsonEncode(straight), 200);
+      });
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final routes = await service.getRoutes(
+        start,
+        end,
+        [],
+        mode: TravelMode.walking,
+        preferences: const RoutePreferences(avoidStepsOnFoot: true),
+      );
+      expect(requests.single.url.path, '/v2/directions/foot-walking/geojson');
+      final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
+      expect(body['options'], {
+        'avoid_features': ['steps'],
+      });
+      expect(routes.single.ignoresPreferences, isFalse);
+    });
+
+    test('a piedi, se non c\'è un percorso senza scale, lo dice', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final client = MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        if (body['options'] != null) {
+          return http.Response('{"error":{"code":2009}}', 404);
+        }
+        return http.Response(jsonEncode(straight), 200);
+      });
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final routes = await service.getRoutes(
+        start,
+        end,
+        [],
+        mode: TravelMode.walking,
+        preferences: const RoutePreferences(avoidStepsOnFoot: true),
+      );
+      expect(bodies, hasLength(2));
+      expect(bodies.last['options'], isNull);
+      expect(routes.single.ignoresPreferences, isTrue);
+    });
+
+    test('a piedi senza chiave OSRM non sa evitare le scale e lo dice',
+        () async {
+      final client = MockClient(
+        (request) async => http.Response(jsonEncode(osrmResponse), 200),
+      );
+      final service = RoutingService(client: client, orsApiKey: '');
+      final withSteps = await service.getRoutes(
+        start,
+        end,
+        [],
+        mode: TravelMode.walking,
+        preferences: const RoutePreferences(avoidStepsOnFoot: true),
+      );
+      expect(withSteps.single.provider, 'osrm');
+      expect(withSteps.single.ignoresPreferences, isTrue);
+      final plain = await service.getRoutes(
+        start,
+        end,
+        [],
+        mode: TravelMode.walking,
+      );
+      expect(plain.single.ignoresPreferences, isFalse);
     });
   });
 

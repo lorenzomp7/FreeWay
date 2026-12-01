@@ -7,12 +7,14 @@ import '../services/instruction_translator.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 
-/// "Opzioni del percorso": pendenza massima, cordoli, fondo e velocità.
-/// Restituisce le nuove scelte, o `null` se si chiude senza salvare.
+/// "Opzioni del percorso": salita e discesa massime, cordoli, larghezza,
+/// fondo, scale a piedi e velocità. Restituisce le nuove scelte, o `null` se
+/// si chiude senza salvare.
 Future<RoutePreferences?> showRoutePreferencesSheet(
   BuildContext context,
   RoutePreferences current, {
   bool showWheelchairOptions = true,
+  bool showWalkingOptions = false,
 }) {
   return showModalBottomSheet<RoutePreferences>(
     context: context,
@@ -22,6 +24,7 @@ Future<RoutePreferences?> showRoutePreferencesSheet(
     builder: (context) => RoutePreferencesSheet(
       initial: current,
       showWheelchairOptions: showWheelchairOptions,
+      showWalkingOptions: showWalkingOptions,
     ),
   );
 }
@@ -31,12 +34,17 @@ class RoutePreferencesSheet extends StatefulWidget {
     super.key,
     required this.initial,
     this.showWheelchairOptions = true,
+    this.showWalkingOptions = false,
   });
 
   final RoutePreferences initial;
 
-  /// Pendenza, cordoli e fondo valgono solo per il profilo carrozzina.
+  /// Pendenze, cordoli, larghezza e fondo valgono solo per il profilo
+  /// carrozzina.
   final bool showWheelchairOptions;
+
+  /// "Evita scale" vale solo a piedi.
+  final bool showWalkingOptions;
 
   @override
   State<RoutePreferencesSheet> createState() => _RoutePreferencesSheetState();
@@ -62,6 +70,28 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
         ],
       ),
     );
+    // Scelte in righe che vanno a capo: cinque valori non stanno in una
+    // riga su un telefono stretto.
+    Widget choices<T>({
+      required Key key,
+      required List<T> values,
+      required String Function(T value) label,
+      required T selected,
+      required ValueChanged<T> onSelected,
+    }) => Wrap(
+      key: key,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final value in values)
+          ChoiceChip(
+            label: Text(label(value)),
+            selected: value == selected,
+            showCheckmark: false,
+            onSelected: (_) => onSelected(value),
+          ),
+      ],
+    );
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -72,33 +102,52 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
             Text('Opzioni del percorso', style: textTheme.titleLarge),
             if (widget.showWheelchairOptions) ...[
               title(
-                'Pendenza massima',
-                'Le salite e discese più ripide si evitano.',
+                'Salita massima',
+                'Le salite più ripide si evitano o vengono segnalate.',
               ),
-              SegmentedButton<MaxIncline>(
-                segments: [
-                  for (final v in MaxIncline.values)
-                    ButtonSegment(value: v, label: Text(v.label)),
-                ],
-                selected: {_prefs.maxIncline},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => setState(
-                  () => _prefs = _prefs.copyWith(maxIncline: s.first),
-                ),
+              choices<MaxIncline>(
+                key: const Key('maxUphill'),
+                values: MaxIncline.values,
+                label: (v) => v.label,
+                selected: _prefs.maxUphill,
+                onSelected: (v) =>
+                    setState(() => _prefs = _prefs.copyWith(maxUphill: v)),
+              ),
+              title(
+                'Discesa massima',
+                'Le discese più ripide si evitano o vengono segnalate.',
+              ),
+              choices<MaxIncline>(
+                key: const Key('maxDownhill'),
+                values: MaxIncline.values,
+                label: (v) => v.label,
+                selected: _prefs.maxDownhill,
+                onSelected: (v) =>
+                    setState(() => _prefs = _prefs.copyWith(maxDownhill: v)),
               ),
               title(
                 'Cordoli e scalini',
                 'Altezza massima che riesci a superare.',
               ),
-              SegmentedButton<MaxKerb>(
-                segments: [
-                  for (final v in MaxKerb.values)
-                    ButtonSegment(value: v, label: Text(v.label)),
-                ],
-                selected: {_prefs.maxKerb},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) =>
-                    setState(() => _prefs = _prefs.copyWith(maxKerb: s.first)),
+              choices<MaxKerb>(
+                key: const Key('maxKerb'),
+                values: MaxKerb.values,
+                label: (v) => v.label,
+                selected: _prefs.maxKerb,
+                onSelected: (v) =>
+                    setState(() => _prefs = _prefs.copyWith(maxKerb: v)),
+              ),
+              title(
+                'Larghezza minima del passaggio',
+                'Si evitano i passaggi più stretti, dove la larghezza è nota.',
+              ),
+              choices<MinWidth>(
+                key: const Key('minWidth'),
+                values: MinWidth.values,
+                label: (v) => v.label,
+                selected: _prefs.minWidth,
+                onSelected: (v) =>
+                    setState(() => _prefs = _prefs.copyWith(minWidth: v)),
               ),
               const SizedBox(height: 8),
               SwitchListTile(
@@ -108,6 +157,22 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
                 value: _prefs.avoidRoughSurfaces,
                 onChanged: (v) => setState(
                   () => _prefs = _prefs.copyWith(avoidRoughSurfaces: v),
+                ),
+              ),
+            ],
+            if (widget.showWalkingOptions) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                key: const Key('avoidStepsOnFoot'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Evita scale'),
+                subtitle: const Text(
+                  'Utile con passeggino, deambulatore o bastone. Il percorso '
+                  'può allungarsi.',
+                ),
+                value: _prefs.avoidStepsOnFoot,
+                onChanged: (v) => setState(
+                  () => _prefs = _prefs.copyWith(avoidStepsOnFoot: v),
                 ),
               ),
             ],
