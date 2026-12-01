@@ -126,16 +126,28 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
                     setState(() => _prefs = _prefs.copyWith(maxDownhill: v)),
               ),
               title(
-                'Cordoli e scalini',
-                'Altezza massima che riesci a superare.',
+                'Cordolo da salire',
+                'Altezza massima che riesci a salire.',
               ),
               choices<MaxKerb>(
-                key: const Key('maxKerb'),
+                key: const Key('maxKerbUp'),
                 values: MaxKerb.values,
                 label: (v) => v.label,
-                selected: _prefs.maxKerb,
+                selected: _prefs.maxKerbUp,
                 onSelected: (v) =>
-                    setState(() => _prefs = _prefs.copyWith(maxKerb: v)),
+                    setState(() => _prefs = _prefs.copyWith(maxKerbUp: v)),
+              ),
+              title(
+                'Cordolo da scendere',
+                'Altezza massima che riesci a scendere.',
+              ),
+              choices<MaxKerb>(
+                key: const Key('maxKerbDown'),
+                values: MaxKerb.values,
+                label: (v) => v.label,
+                selected: _prefs.maxKerbDown,
+                onSelected: (v) =>
+                    setState(() => _prefs = _prefs.copyWith(maxKerbDown: v)),
               ),
               title(
                 'Larghezza minima del passaggio',

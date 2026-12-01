@@ -64,12 +64,17 @@ enum TravelPace {
 
 /// "Opzioni del percorso", come "Route options" di Google Maps ma pensate
 /// per la sedia a rotelle.
+///
+/// I valori predefiniti sono quelli del profilo «carrozzina manuale» di
+/// Route4U: salita fino al 7%, discesa fino al 10%, cordoli di 3 cm da
+/// salire e da scendere, passaggi larghi almeno 70 cm.
 class RoutePreferences {
   const RoutePreferences({
-    this.maxUphill = MaxIncline.six,
-    this.maxDownhill = MaxIncline.six,
-    this.maxKerb = MaxKerb.six,
-    this.minWidth = MinWidth.none,
+    this.maxUphill = MaxIncline.seven,
+    this.maxDownhill = MaxIncline.ten,
+    this.maxKerbUp = MaxKerb.three,
+    this.maxKerbDown = MaxKerb.three,
+    this.minWidth = MinWidth.cm70,
     this.avoidRoughSurfaces = false,
     this.pace = TravelPace.normal,
     this.avoidStepsOnFoot = false,
@@ -78,7 +83,10 @@ class RoutePreferences {
   /// Pendenza massima in salita e in discesa, nel verso di marcia.
   final MaxIncline maxUphill;
   final MaxIncline maxDownhill;
-  final MaxKerb maxKerb;
+
+  /// Cordolo più alto che si riesce a salire e a scendere.
+  final MaxKerb maxKerbUp;
+  final MaxKerb maxKerbDown;
 
   /// Larghezza minima dei passaggi (solo in sedia a rotelle).
   final MinWidth minWidth;
@@ -97,6 +105,11 @@ class RoutePreferences {
   /// hanno un solo limite, che vale nei due versi.
   MaxIncline get strictestIncline =>
       maxUphill.percent <= maxDownhill.percent ? maxUphill : maxDownhill;
+
+  /// Il cordolo più basso tra salita e discesa: OpenRouteService ha un solo
+  /// `maximum_sloped_kerb`, senza verso.
+  MaxKerb get strictestKerb =>
+      maxKerbUp.meters <= maxKerbDown.meters ? maxKerbUp : maxKerbDown;
 
   /// Limiti di pendenza nel verso di marcia, per gli avvisi sul percorso.
   SlopeLimits get slopeLimits =>
@@ -121,7 +134,8 @@ class RoutePreferences {
   bool sameWheelchairRestrictions(RoutePreferences other) =>
       maxUphill == other.maxUphill &&
       maxDownhill == other.maxDownhill &&
-      maxKerb == other.maxKerb &&
+      maxKerbUp == other.maxKerbUp &&
+      maxKerbDown == other.maxKerbDown &&
       minWidth == other.minWidth &&
       avoidRoughSurfaces == other.avoidRoughSurfaces;
 
@@ -133,7 +147,8 @@ class RoutePreferences {
   RoutePreferences copyWith({
     MaxIncline? maxUphill,
     MaxIncline? maxDownhill,
-    MaxKerb? maxKerb,
+    MaxKerb? maxKerbUp,
+    MaxKerb? maxKerbDown,
     MinWidth? minWidth,
     bool? avoidRoughSurfaces,
     TravelPace? pace,
@@ -141,7 +156,8 @@ class RoutePreferences {
   }) => RoutePreferences(
     maxUphill: maxUphill ?? this.maxUphill,
     maxDownhill: maxDownhill ?? this.maxDownhill,
-    maxKerb: maxKerb ?? this.maxKerb,
+    maxKerbUp: maxKerbUp ?? this.maxKerbUp,
+    maxKerbDown: maxKerbDown ?? this.maxKerbDown,
     minWidth: minWidth ?? this.minWidth,
     avoidRoughSurfaces: avoidRoughSurfaces ?? this.avoidRoughSurfaces,
     pace: pace ?? this.pace,
@@ -150,11 +166,12 @@ class RoutePreferences {
 
   /// Limiti del profilo carrozzina di OpenRouteService
   /// (`options.profile_params.restrictions`). La pendenza è la più bassa
-  /// tra salita e discesa: il verso di marcia lo controlla l'app con i dati
-  /// `steepness`.
+  /// tra salita e discesa (il verso di marcia lo controlla l'app con i dati
+  /// `steepness`), il cordolo il più basso (i cordoli nel verso di marcia li
+  /// segnala `KerbService`).
   Map<String, Object> get orsRestrictions => {
     'maximum_incline': orsIncline(strictestIncline.percent),
-    'maximum_sloped_kerb': maxKerb.meters,
+    'maximum_sloped_kerb': strictestKerb.meters,
     if (minWidth.meters case final double width) 'minimum_width': width,
     if (avoidRoughSurfaces) ...{
       'surface_type': 'paving_stones',
@@ -168,7 +185,10 @@ class RoutePreferences {
     if (maxUphill != defaults.maxUphill) 'salita max ${maxUphill.label}',
     if (maxDownhill != defaults.maxDownhill)
       'discesa max ${maxDownhill.label}',
-    if (maxKerb != defaults.maxKerb) 'cordoli max ${maxKerb.label}',
+    if (maxKerbUp != defaults.maxKerbUp)
+      'cordolo da salire max ${maxKerbUp.label}',
+    if (maxKerbDown != defaults.maxKerbDown)
+      'cordolo da scendere max ${maxKerbDown.label}',
     if (minWidth != defaults.minWidth)
       minWidth == MinWidth.none
           ? 'senza larghezza minima'
@@ -181,7 +201,8 @@ class RoutePreferences {
   Map<String, Object> toJson() => {
     'uphill': maxUphill.name,
     'downhill': maxDownhill.name,
-    'kerb': maxKerb.name,
+    'kerbUp': maxKerbUp.name,
+    'kerbDown': maxKerbDown.name,
     'minWidth': minWidth.name,
     'rough': avoidRoughSurfaces,
     'pace': pace.name,
@@ -197,7 +218,10 @@ class RoutePreferences {
           defaults.maxUphill,
       maxDownhill: _byName(MaxIncline.values, json['downhill']) ??
           defaults.maxDownhill,
-      maxKerb: _byName(MaxKerb.values, json['kerb']) ?? defaults.maxKerb,
+      maxKerbUp: _byName(MaxKerb.values, json['kerbUp']) ??
+          defaults.maxKerbUp,
+      maxKerbDown: _byName(MaxKerb.values, json['kerbDown']) ??
+          defaults.maxKerbDown,
       minWidth: _byName(MinWidth.values, json['minWidth']) ??
           defaults.minWidth,
       avoidRoughSurfaces: flag(json['rough'], defaults.avoidRoughSurfaces),
@@ -207,13 +231,19 @@ class RoutePreferences {
   }
 
   /// Le scelte salvate dalle versioni precedenti: pendenza, cordoli, fondo e
-  /// velocità. La pendenza vale in salita e in discesa.
+  /// velocità. I vecchi predefiniti (6%, 6 cm) diventano il profilo
+  /// carrozzina manuale; un valore scelto vale in salita e in discesa.
+  /// Larghezza minima e scale prendono i valori predefiniti.
   static RoutePreferences _fromLegacy(List<String> raw) {
     final incline = _byName(MaxIncline.values, raw[0]);
+    final kerb = _byName(MaxKerb.values, raw[1]);
+    final chosenIncline = incline == MaxIncline.six ? null : incline;
+    final chosenKerb = kerb == MaxKerb.six ? null : kerb;
     return defaults.copyWith(
-      maxUphill: incline,
-      maxDownhill: incline,
-      maxKerb: _byName(MaxKerb.values, raw[1]),
+      maxUphill: chosenIncline,
+      maxDownhill: chosenIncline,
+      maxKerbUp: chosenKerb,
+      maxKerbDown: chosenKerb,
       avoidRoughSurfaces: raw[2] == 'true',
       pace: _byName(TravelPace.values, raw[3]),
     );

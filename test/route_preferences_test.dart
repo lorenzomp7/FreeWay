@@ -61,7 +61,8 @@ Map<String, dynamic> orsResponse(double distance) => {
 const strict = RoutePreferences(
   maxUphill: MaxIncline.three,
   maxDownhill: MaxIncline.three,
-  maxKerb: MaxKerb.three,
+  maxKerbUp: MaxKerb.three,
+  maxKerbDown: MaxKerb.three,
   minWidth: MinWidth.cm90,
   avoidRoughSurfaces: true,
 );
@@ -126,8 +127,18 @@ void main() {
     expect(routes.single.ignoresPreferences, isFalse);
   });
 
-  test('in sedia a rotelle i limiti si mandano sempre, scale escluse',
-      () async {
+  test('i predefiniti sono quelli della carrozzina manuale', () async {
+    const defaults = RoutePreferences.defaults;
+    expect(defaults.maxUphill, MaxIncline.seven);
+    expect(defaults.maxDownhill, MaxIncline.ten);
+    expect(defaults.maxKerbUp, MaxKerb.three);
+    expect(defaults.maxKerbDown, MaxKerb.three);
+    expect(defaults.minWidth, MinWidth.cm70);
+    expect(defaults.avoidRoughSurfaces, isFalse);
+    expect(defaults.avoidStepsOnFoot, isFalse);
+    expect(defaults.summary, isEmpty);
+
+    // In sedia a rotelle i limiti si mandano sempre, scale escluse.
     final bodies = <Map<String, dynamic>>[];
     final service = RoutingService(
       orsApiKey: 'test-key',
@@ -140,9 +151,30 @@ void main() {
     expect(bodies.single['options'], {
       'avoid_features': ['steps'],
       'profile_params': {
-        'restrictions': RoutePreferences.defaults.orsRestrictions,
+        'restrictions': {
+          'maximum_incline': 6,
+          'maximum_sloped_kerb': 0.03,
+          'minimum_width': 0.7,
+        },
       },
     });
+  });
+
+  test('il riepilogo elenca solo le scelte diverse dal profilo', () {
+    expect(
+      const RoutePreferences(
+        maxDownhill: MaxIncline.six,
+        maxKerbUp: MaxKerb.six,
+        minWidth: MinWidth.none,
+        pace: TravelPace.slow,
+      ).summary,
+      'discesa max 6% · cordolo da salire max 6 cm · senza larghezza minima '
+      '· velocità lenta',
+    );
+    expect(
+      const RoutePreferences(maxKerbDown: MaxKerb.ten).summary,
+      'cordolo da scendere max 10 cm',
+    );
   });
 
   group('orsRestrictions', () {
@@ -179,6 +211,22 @@ void main() {
         ).orsRestrictions['minimum_width'],
         1.2,
       );
+    });
+
+    test('OpenRouteService riceve il cordolo più basso', () {
+      expect(
+        const RoutePreferences(
+          maxKerbUp: MaxKerb.three,
+          maxKerbDown: MaxKerb.six,
+        ).orsRestrictions['maximum_sloped_kerb'],
+        0.03,
+      );
+      const prefs = RoutePreferences(
+        maxKerbUp: MaxKerb.ten,
+        maxKerbDown: MaxKerb.six,
+      );
+      expect(prefs.strictestKerb, MaxKerb.six);
+      expect(prefs.orsRestrictions['maximum_sloped_kerb'], 0.06);
     });
 
     test('i limiti nel verso di marcia restano separati', () {
@@ -253,7 +301,8 @@ void main() {
       final loaded = await RoutePreferences.load();
       expect(loaded.maxUphill, MaxIncline.three);
       expect(loaded.maxDownhill, MaxIncline.ten);
-      expect(loaded.maxKerb, MaxKerb.three);
+      expect(loaded.maxKerbUp, MaxKerb.three);
+      expect(loaded.maxKerbDown, MaxKerb.three);
       expect(loaded.minWidth, MinWidth.cm90);
       expect(loaded.avoidRoughSurfaces, isTrue);
       expect(loaded.pace, TravelPace.fast);
@@ -271,7 +320,9 @@ void main() {
       final loaded = await RoutePreferences.load();
       expect(loaded.maxUphill, MaxIncline.three);
       expect(loaded.maxDownhill, MaxIncline.three);
-      expect(loaded.maxKerb, MaxKerb.ten);
+      expect(loaded.maxKerbUp, MaxKerb.ten);
+      expect(loaded.maxKerbDown, MaxKerb.ten);
+      expect(loaded.minWidth, MinWidth.cm70);
       expect(loaded.avoidRoughSurfaces, isTrue);
       expect(loaded.pace, TravelPace.fast);
       expect(loaded.avoidStepsOnFoot, isFalse);
@@ -284,6 +335,20 @@ void main() {
         (await RoutePreferences.load()).sameRestrictions(loaded),
         isTrue,
       );
+    });
+
+    test('i vecchi predefiniti diventano il profilo carrozzina manuale',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        RoutePreferences.legacyStorageKey: ['six', 'six', 'false', 'normal'],
+      });
+      final loaded = await RoutePreferences.load();
+      expect(loaded.sameRestrictions(RoutePreferences.defaults), isTrue);
+      expect(loaded.maxUphill, MaxIncline.seven);
+      expect(loaded.maxDownhill, MaxIncline.ten);
+      expect(loaded.maxKerbUp, MaxKerb.three);
+      expect(loaded.maxKerbDown, MaxKerb.three);
+      expect(loaded.pace, TravelPace.normal);
     });
 
     test('un salvataggio rovinato dà le opzioni predefinite', () async {
@@ -315,7 +380,8 @@ void main() {
       RoutePreferences.defaults,
       () async {
         await tester.tap(choice('maxUphill', '3%'));
-        await tester.tap(choice('maxDownhill', '10%'));
+        await tester.tap(choice('maxDownhill', '15%'));
+        await tester.tap(choice('maxKerbDown', '6 cm'));
         await tester.tap(choice('minWidth', '80 cm'));
         await tester.tap(find.text('Evita ciottoli, ghiaia e sterrato'));
         await tester.tap(find.text('Lenta'));
@@ -323,11 +389,12 @@ void main() {
       },
     );
     expect(chosen?.maxUphill, MaxIncline.three);
-    expect(chosen?.maxDownhill, MaxIncline.ten);
+    expect(chosen?.maxDownhill, MaxIncline.fifteen);
+    expect(chosen?.maxKerbUp, MaxKerb.three);
+    expect(chosen?.maxKerbDown, MaxKerb.six);
     expect(chosen?.minWidth, MinWidth.cm80);
     expect(chosen?.avoidRoughSurfaces, isTrue);
     expect(chosen?.pace, TravelPace.slow);
-    expect(chosen?.maxKerb, RoutePreferences.defaults.maxKerb);
     expect(find.text('Evita scale'), findsNothing);
   });
 
@@ -372,7 +439,13 @@ void main() {
       expect(tester.takeException(), isNull);
       if (wheelchair) {
         // Cinque valori per riga vanno a capo: nessuno esce dallo schermo.
-        for (final key in ['maxUphill', 'maxDownhill', 'minWidth']) {
+        for (final key in [
+          'maxUphill',
+          'maxDownhill',
+          'maxKerbUp',
+          'maxKerbDown',
+          'minWidth',
+        ]) {
           final box = tester.getRect(find.byKey(Key(key)));
           expect(box.left, greaterThanOrEqualTo(0));
           expect(box.right, lessThanOrEqualTo(360));

@@ -294,6 +294,10 @@ void main() {
         ),
       );
       expect(grades, [7]);
+
+      // Con il profilo carrozzina manuale (7% in salita, 10% in discesa).
+      await service.getRoutes(start, end, const []);
+      expect(grades, [7, 7]);
     });
 
     group('scale dalle manovre', () {

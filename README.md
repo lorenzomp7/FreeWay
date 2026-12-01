@@ -241,13 +241,17 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   resta dismesso apposta, per non servire versioni vecchie.
 - "Opzioni del percorso" (icona con i cursori nella scheda dei percorsi),
   come "Route options" di Google Maps ma per la sedia a rotelle: salita e
-  discesa massime, separate (3, 6, 7, 10 o 15%), altezza massima di cordoli
-  e scalini (3, 6 o 10 cm), larghezza minima del passaggio (70, 80, 90 cm o
-  1,2 m, dove è nota) ed "Evita ciottoli, ghiaia e sterrato", passati sempre
-  al profilo carrozzina di OpenRouteService (`profile_params.restrictions`,
-  con `avoid_features: steps`). OpenRouteService ha una sola pendenza
-  massima, senza verso, e accetta solo 3, 6, 10 o 15%: l'app manda la più
-  bassa tra salita e discesa arrotondata per difetto (7% → 6%) e poi
+  discesa massime, separate (3, 6, 7, 10 o 15%), cordolo da salire e da
+  scendere, separati (3, 6 o 10 cm), larghezza minima del passaggio (70, 80,
+  90 cm o 1,2 m, dove è nota) ed "Evita ciottoli, ghiaia e sterrato",
+  passati sempre al profilo carrozzina di OpenRouteService
+  (`profile_params.restrictions`, con `avoid_features: steps`). I valori
+  iniziali sono quelli del profilo «carrozzina manuale» di Route4U: salita
+  7%, discesa 10%, cordoli 3 cm, larghezza 70 cm; chi aveva i vecchi
+  predefiniti (6%, 6 cm) passa a questi, quindi i cordoli diventano più
+  severi. OpenRouteService ha una sola pendenza massima e un solo cordolo
+  massimo, senza verso, e accetta solo 3, 6, 10 o 15%: l'app manda il cordolo
+  più basso e la pendenza più bassa arrotondata per difetto (7% → 6%) e poi
   controlla i tratti nel verso di marcia (dati `steepness`): un percorso con
   una salita o una discesa oltre il limite scelto scende in classifica, non
   è mai «Consigliato» e l'avviso dice «oltre il tuo limite»; se lo sono
