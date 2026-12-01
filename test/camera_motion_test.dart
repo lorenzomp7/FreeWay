@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/camera_motion.dart';
+import 'package:freeway/services/geo_utils.dart';
 import 'package:latlong2/latlong.dart';
 
 void main() {
@@ -119,6 +120,94 @@ void main() {
     expect(isRotated(360), isFalse);
     expect(isRotated(12), isTrue);
     expect(isRotated(-90), isTrue);
+  });
+
+  group('panCenter', () {
+    test('verso nord sposta di un quinto dell\'altezza dello schermo', () {
+      // Equatore, zoom 10, schermo 400 x 800: 160 px verso nord.
+      final to = panCenter(const LatLng(0, 0), 10, PanDirection.north, 400, 800);
+      expect(to.latitude, closeTo(0.2197, 1e-3));
+      expect(to.longitude, closeTo(0, 1e-9));
+    });
+
+    test('verso est sposta di un quinto della larghezza', () {
+      final to = panCenter(const LatLng(0, 10), 10, PanDirection.east, 400, 800);
+      expect(to.longitude, closeTo(10.1099, 1e-3));
+      expect(to.latitude, closeTo(0, 1e-9));
+    });
+
+    test('a Brescia, zoom 16 su un telefono, nord sono circa 282 m', () {
+      final to = panCenter(loggia, 16, PanDirection.north, 390, 844);
+      final meters = haversineDistance(loggia, to);
+      expect(meters, closeTo(282, 3));
+      expect(to.longitude, closeTo(loggia.longitude, 1e-9));
+      expect(to.latitude, greaterThan(loggia.latitude));
+    });
+
+    test('nord e poi sud, est e poi ovest tornano al punto di partenza', () {
+      final north = panCenter(loggia, 16, PanDirection.north, 390, 844);
+      final back = panCenter(north, 16, PanDirection.south, 390, 844);
+      expect(back.latitude, closeTo(loggia.latitude, 1e-9));
+      expect(back.longitude, closeTo(loggia.longitude, 1e-9));
+      final east = panCenter(loggia, 16, PanDirection.east, 390, 844);
+      final west = panCenter(east, 16, PanDirection.west, 390, 844);
+      expect(west.latitude, closeTo(loggia.latitude, 1e-9));
+      expect(west.longitude, closeTo(loggia.longitude, 1e-9));
+    });
+
+    test('attraverso l\'antimeridiano la longitudine si avvolge', () {
+      final to = panCenter(
+        const LatLng(0, 179.99),
+        3,
+        PanDirection.east,
+        400,
+        800,
+      );
+      expect(to.longitude, greaterThanOrEqualTo(-180));
+      expect(to.longitude, lessThan(180));
+      expect(to.longitude, closeTo(-165.9475, 1e-3));
+    });
+
+    test('al bordo nord della mappa non va oltre', () {
+      final near = panCenter(
+        const LatLng(85.05, 0),
+        10,
+        PanDirection.north,
+        400,
+        800,
+      );
+      expect(near.latitude.isNaN, isFalse);
+      expect(near.latitude, lessThanOrEqualTo(85.0512));
+      // Già al bordo: il centro non cambia più.
+      const edge = LatLng(85.05112878, 0);
+      final still = panCenter(edge, 10, PanDirection.north, 400, 800);
+      expect(still.latitude, closeTo(edge.latitude, 1e-6));
+    });
+
+    test('senza misure dello schermo il centro resta dov\'è', () {
+      final to = panCenter(loggia, 16, PanDirection.west, 0, 0);
+      expect(to, loggia);
+    });
+
+    test('le direzioni hanno il nome italiano', () {
+      expect(PanDirection.values.map((d) => d.label), [
+        'nord',
+        'sud',
+        'est',
+        'ovest',
+      ]);
+    });
+  });
+
+  test('zoomInAllowed e zoomOutAllowed: pulsanti spenti ai limiti', () {
+    expect(zoomInAllowed(18, 19), isTrue);
+    expect(zoomInAllowed(18.995, 19), isFalse);
+    expect(zoomInAllowed(19, 19), isFalse);
+    expect(zoomOutAllowed(4, 3), isTrue);
+    expect(zoomOutAllowed(3.005, 3), isFalse);
+    expect(zoomOutAllowed(3, 3), isFalse);
+    // A metà strada entrambi attivi.
+    expect(zoomInAllowed(13, 19) && zoomOutAllowed(13, 3), isTrue);
   });
 
   group('zoomAfterScale', () {

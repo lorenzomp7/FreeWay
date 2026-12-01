@@ -165,6 +165,88 @@ void main() {
     },
   );
 
+  group('streetName', () {
+    http.Response nominatim(Map<String, dynamic> address) =>
+        http.Response(jsonEncode({'address': address}), 200);
+
+    test('chiede la via a Nominatim a zoom 17', () async {
+      Uri? asked;
+      final service = GeocodingService(
+        client: MockClient((request) async {
+          asked = request.url;
+          return nominatim({
+            'road': 'Via Musei',
+            'city': 'Brescia',
+            'suburb': 'Centro storico',
+          });
+        }),
+      );
+      addTearDown(service.dispose);
+
+      expect(
+        await service.streetName(const LatLng(45.5396, 10.2187)),
+        'Via Musei',
+      );
+      expect(asked!.host, 'nominatim.openstreetmap.org');
+      expect(asked!.path, '/reverse');
+      expect(asked!.queryParameters['zoom'], '17');
+      expect(asked!.queryParameters['lat'], '45.5396');
+      expect(asked!.queryParameters['lon'], '10.2187');
+    });
+
+    test('senza via usa la zona pedonale o il quartiere', () async {
+      final pedestrian = GeocodingService(
+        client: MockClient(
+          (_) async => nominatim({'pedestrian': 'Piazza della Loggia'}),
+        ),
+      );
+      addTearDown(pedestrian.dispose);
+      expect(
+        await pedestrian.streetName(const LatLng(45.5396, 10.2187)),
+        'Piazza della Loggia',
+      );
+
+      final suburb = GeocodingService(
+        client: MockClient(
+          (_) async => nominatim({'suburb': 'Centro storico', 'city': 'Brescia'}),
+        ),
+      );
+      addTearDown(suburb.dispose);
+      expect(
+        await suburb.streetName(const LatLng(45.5396, 10.2187)),
+        'Centro storico',
+      );
+    });
+
+    test('con un errore null, senza via una stringa vuota', () async {
+      final error = GeocodingService(
+        client: MockClient((_) async => http.Response('', 500)),
+      );
+      addTearDown(error.dispose);
+      expect(await error.streetName(const LatLng(45.5396, 10.2187)), isNull);
+
+      final failing = GeocodingService(
+        client: MockClient((_) async => throw http.ClientException('rete')),
+      );
+      addTearDown(failing.dispose);
+      expect(await failing.streetName(const LatLng(45.5396, 10.2187)), isNull);
+
+      final empty = GeocodingService(
+        client: MockClient((_) async => nominatim({'city': 'Brescia'})),
+      );
+      addTearDown(empty.dispose);
+      expect(await empty.streetName(const LatLng(45.5396, 10.2187)), '');
+
+      final nothing = GeocodingService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode({'error': 'Unable'}), 200),
+        ),
+      );
+      addTearDown(nothing.dispose);
+      expect(await nothing.streetName(const LatLng(0, -30)), '');
+    });
+  });
+
   test('placeKind e formatDistance', () {
     expect(placeKind('place', 'city'), 'city');
     expect(placeKind('highway', 'residential'), 'street');
