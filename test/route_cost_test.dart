@@ -125,6 +125,36 @@ void main() {
       expect(allowed.cost.obstacleSeconds, 60);
     });
 
+    test('a piedi bloccano solo i «blocca», anche se si contano tutti', () {
+      // A piedi blockingCount conta tutti gli ostacoli sul percorso.
+      final pothole = straight(
+        470,
+        400,
+        level: null,
+        obstacles: [hit('p', potholes, 235)],
+        blocking: 1,
+      ).cost;
+      expect(pothole.obstacleSeconds, 60);
+      expect(pothole.worstSeconds, 0);
+      final both = straight(
+        470,
+        400,
+        level: null,
+        obstacles: [hit('g', step, 100, blocks: true), hit('p', potholes, 235)],
+        blocking: 2,
+      ).cost;
+      expect(both.obstacleSeconds, 2400 + 60);
+      // Uno contato in più senza posizione blocca.
+      final extra = straight(
+        470,
+        400,
+        level: null,
+        obstacles: [hit('p', potholes, 235)],
+        blocking: 2,
+      ).cost;
+      expect(extra.obstacleSeconds, 2400 + 60);
+    });
+
     test('avvisi, traffico e dati parziali', () {
       final cost = straight(
         1000,
@@ -426,6 +456,36 @@ void main() {
       expect(gravel.accessibility!.average, 94);
       expect(gravel.accessibility!.worst, 60);
       expect(gravel.accessibility!.stretch, isNull);
+    });
+
+    test('salita ripida senza tratto: 20 oltre i limiti, se no 65', () {
+      // Senza limiti personali (a piedi) «ripida» è oltre il 7%: classe 3.
+      final standard = straight(
+        200,
+        160,
+        level: null,
+        warnings: const [RouteWarning(RouteWarningKind.steepUp, 40)],
+      );
+      // 100 − 40 × 35 / 200 = 93.
+      expect(standard.accessibility!.average, 93);
+      expect(standard.accessibility!.worst, 65);
+      expect(standard.accessibility!.reason, StretchReason.slope);
+      expect(standard.cost.worstSeconds, 0);
+      expect(standard.cost.warningSeconds, 400);
+
+      final over = straight(
+        200,
+        160,
+        warnings: const [
+          RouteWarning(RouteWarningKind.steepUp, 40, limit: '7%'),
+        ],
+      );
+      // 100 − 40 × 80 / 200 = 84, sotto il 30%: 600 s in più.
+      expect(over.accessibility!.average, 84);
+      expect(over.accessibility!.worst, 20);
+      expect(over.accessibility!.reason, StretchReason.slopeOverLimit);
+      expect(over.cost.worstSeconds, 600);
+      expect(over.cost.tier, 1);
     });
 
     test('non verificato: nessun punteggio; a piedi sì', () {

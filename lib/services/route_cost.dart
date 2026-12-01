@@ -419,11 +419,17 @@ RouteAccessibility? accessibilityOf(RouteOption route) {
         }
       case RouteWarningKind.steepUp:
       case RouteWarningKind.steepDown:
+        // Oltre i limiti della persona vale 20; senza limiti personali (a
+        // piedi) «ripida» vuol dire oltre il 7%: come la classe 3 (65).
         if (!kinds.contains(TerrainKind.slope)) {
           unpositioned(
             warning.meters,
-            RouteCostTuning.overLimitSlopeScore,
-            StretchReason.slopeOverLimit,
+            warning.overLimit
+                ? RouteCostTuning.overLimitSlopeScore
+                : RouteCostTuning.slopeScore[3],
+            warning.overLimit
+                ? StretchReason.slopeOverLimit
+                : StretchReason.slope,
           );
         }
       case RouteWarningKind.roughSurface:
@@ -525,9 +531,17 @@ RouteCost costOf(RouteOption route) {
       (route.dataLevel == RouteDataLevel.unverified ? 2 : 0) +
       (route.exceedsLimits ? 1 : 0);
 
-  var obstacles = route.blockingCount * RouteCostTuning.blockingObstacleSeconds;
+  // 2400 s per ogni ostacolo che blocca: quelli posizionati con
+  // [ObstacleOnRoute.blocks] più quelli contati senza posizione. A piedi
+  // blockingCount conta tutti gli ostacoli, ma bloccano solo i «blocca».
+  var obstacles =
+      math.max(0, route.blockingCount - route.obstaclesOnRoute.length) *
+      RouteCostTuning.blockingObstacleSeconds;
   for (final hit in route.obstaclesOnRoute) {
-    if (hit.blocks) continue;
+    if (hit.blocks) {
+      obstacles += RouteCostTuning.blockingObstacleSeconds;
+      continue;
+    }
     // Anche un «blocca» che l'utente ha tolto dall'elenco rallenta.
     obstacles += hit.obstacle.impact == ObstacleImpact.informs
         ? RouteCostTuning.informsObstacleSeconds

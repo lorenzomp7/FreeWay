@@ -286,6 +286,40 @@ class RoutingService {
     }
   }
 
+  /// Gli stessi percorsi con un'altra velocità personale ([ratio] tra la
+  /// nuova e la vecchia, vedi [RouteOption.withPace]) e l'indice del
+  /// percorso che era scelto ([selected]) nel nuovo ordine.
+  ///
+  /// Il tempo cambia e le penalità no, quindi in sedia a rotelle (e in auto
+  /// con il parcheggio) l'ordine per costo e le etichette si ricalcolano. A
+  /// piedi e con i mezzi l'ordine resta com'è.
+  static (List<RouteOption>, int) withPaceRanked(
+    List<RouteOption> routes,
+    double ratio, {
+    required TravelMode mode,
+    int selected = 0,
+  }) {
+    final paced = [for (final r in routes) r.withPace(ratio)];
+    if (paced.isEmpty) return (paced, 0);
+    final chosen = paced[selected.clamp(0, paced.length - 1)];
+    switch (mode) {
+      case TravelMode.wheelchair:
+        sortByCost(paced);
+        labelWheelchairRoutes(paced);
+      case TravelMode.car:
+        // Senza parcheggi («In auto», «Alternativa») non c'è un costo da
+        // confrontare: si lasciano come sono.
+        if (paced.every((r) => r.parking != null)) {
+          sortByCost(paced);
+          labelCarRoutes(paced);
+        }
+      case TravelMode.walking:
+      case TravelMode.transit:
+        break;
+    }
+    return (paced, paced.indexOf(chosen));
+  }
+
   /// Etichette e «Consigliato» dei percorsi in auto con il parcheggio, già
   /// in ordine.
   static void labelCarRoutes(List<RouteOption> routes) {

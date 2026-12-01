@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/models/disabled_parking.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
@@ -848,6 +849,95 @@ void main() {
     });
   });
 
+  group('cambio di velocità', () {
+    const parking = DisabledParking(
+      id: 'node/1',
+      position: LatLng(45.5402, 10.2255),
+    );
+
+    /// A: 500 m in 500 s con 467 m di ghiaia (467 s); B: 900 m in 900 s
+    /// senza difficoltà. Al passo normale B costa 900 e A 967.
+    (RouteOption, RouteOption) pair() {
+      RouteOption make(double meters, List<RouteWarning> warnings) =>
+          RouteOption(
+              points: const [start, end],
+              distance: meters,
+              duration: meters,
+              steps: const [],
+              index: 0,
+            )
+            ..dataLevel = RouteDataLevel.complete
+            ..warnings = warnings;
+      return (
+        make(500, const [RouteWarning(RouteWarningKind.roughSurface, 467)]),
+        make(900, const []),
+      );
+    }
+
+    test('in sedia a rotelle riordina e tiene scelto lo stesso percorso', () {
+      final (a, b) = pair();
+      final routes = [b, a];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(b.cost.total, 900);
+      expect(a.cost.total, 967);
+
+      // Passo lento: 667 + 467 = 1134 contro 1200.
+      final (slow, selected) = RoutingService.withPaceRanked(
+        routes,
+        0.75,
+        mode: TravelMode.wheelchair,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 0);
+      expect(slow[selected].distance, 500);
+      expect(slow.first.cost.total, 1134);
+      expect(slow.last.cost.total, 1200);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.first.isRecommended, isTrue);
+      expect(slow.last.isRecommended, isFalse);
+    });
+
+    test('a piedi l\'ordine resta quello di prima', () {
+      final (a, b) = pair();
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [b, a],
+        0.75,
+        mode: TravelMode.walking,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [900, 500]);
+      expect(selected, 1);
+      expect(slow.first.duration, 1200);
+    });
+
+    test('in auto riordina solo con i parcheggi', () {
+      final (a, b) = pair();
+      a.parking = parking;
+      b.parking = parking;
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [b, a],
+        0.75,
+        mode: TravelMode.car,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 1);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.last.label, 'Altro parcheggio');
+
+      // Senza parcheggi («In auto») niente costo da confrontare.
+      final (c, d) = pair();
+      d.label = 'In auto';
+      c.label = 'Alternativa';
+      final (plain, _) = RoutingService.withPaceRanked(
+        [d, c],
+        0.75,
+        mode: TravelMode.car,
+      );
+      expect(plain.map((r) => r.label), ['In auto', 'Alternativa']);
+    });
+  });
+
   group('tappe intermedie', () {
     RouteStep step(String type, String street) => RouteStep(
           instruction: '$type||$street',
@@ -1110,8 +1200,11 @@ void main() {
       expect(slow.obstacleCount, 3);
       expect(slow.blockingCount, 2);
       expect(slow.terrainSpans, same(route.terrainSpans));
-      // Due ostacoli senza posizione: 40 m a 0 su circa 467 m.
-      expect(slow.accessibilityScore, 91);
+      // Su circa 467 m (24 pezzi da 19,47 m) la salita al 7-10% sui primi
+      // 100 m tocca 6 pezzi (116,8 m) a 65: media 91,25. I due ostacoli
+      // senza posizione tolgono 40 m a 0 (40 × 100 / 467,3 = 8,56): 82,69.
+      expect(slow.accessibilityScore, 83);
+      expect(slow.accessibility!.worst, 0);
       // Il tempo (e quindi il costo) cambia con la velocità.
       expect(slow.duration, closeTo(533.3, 0.1));
       expect(slow.cost.moveSeconds, greaterThan(route.cost.moveSeconds));

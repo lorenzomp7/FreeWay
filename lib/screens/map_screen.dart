@@ -1275,11 +1275,23 @@ class _MapScreenState extends State<MapScreen>
       if (!identical(shown, routes) && !_sameRoutes(shown, routes)) return;
       setState(() {
         if (identical(shown, routes)) return;
-        for (var i = 0; i < routes.length; i++) {
-          shown[i]
-            ..warnings = routes[i].warnings
-            ..label = routes[i].label
-            ..isRecommended = routes[i].isRecommended;
+        // Dopo un cambio di velocità l'ordine può essere cambiato: gli avvisi
+        // passano al percorso con gli stessi punti; le etichette solo se
+        // l'ordine è lo stesso.
+        final sameOrder = [
+          for (var i = 0; i < routes.length; i++)
+            identical(shown[i].points, routes[i].points),
+        ].every((same) => same);
+        for (final copy in shown) {
+          final original = routes.firstWhere(
+            (r) => identical(r.points, copy.points),
+          );
+          copy.warnings = original.warnings;
+          if (sameOrder) {
+            copy
+              ..label = original.label
+              ..isRecommended = original.isRecommended;
+          }
         }
       });
     } catch (_) {
@@ -1289,12 +1301,16 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Gli stessi percorsi, anche se copiati (per esempio con un'altra
-  /// velocità): stessi punti e stesso servizio, nello stesso ordine.
+  /// velocità) e riordinati per costo: per ognuno di [a] uno di [b] con gli
+  /// stessi punti e lo stesso servizio.
   static bool _sameRoutes(List<RouteOption> a, List<RouteOption> b) {
     if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!identical(a[i].points, b[i].points) ||
-          a[i].provider != b[i].provider) {
+    for (final route in a) {
+      if (!b.any(
+        (other) =>
+            identical(other.points, route.points) &&
+            other.provider == route.provider,
+      )) {
         return false;
       }
     }
@@ -1534,10 +1550,18 @@ class _MapScreenState extends State<MapScreen>
       // diversi: serve un nuovo percorso.
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
-      // Cambia solo la velocità: si correggono i tempi.
+      // Cambia solo la velocità: si correggono i tempi e, in sedia a rotelle
+      // e in auto, l'ordine per costo; resta scelto lo stesso percorso.
       final ratio = chosen.pace.factor / before.pace.factor;
+      final (paced, selected) = RoutingService.withPaceRanked(
+        _routes,
+        ratio,
+        mode: _travelMode,
+        selected: _selectedRouteIndex,
+      );
       setState(() {
-        _routes = [for (final r in _routes) r.withPace(ratio)];
+        _routes = paced;
+        _selectedRouteIndex = selected < 0 ? 0 : selected;
         _routePoints = _routes[_selectedRouteIndex].points;
       });
     }
@@ -1749,7 +1773,9 @@ class _MapScreenState extends State<MapScreen>
     final route = _routes[_selectedRouteIndex.clamp(0, _routes.length - 1)];
     if (route.usesTransit) return 0;
     var height = 0.0;
-    if (costExplanation(route, _routes) != null) height += 22;
+    if (route.dataLevel != null && costExplanation(route, _routes) != null) {
+      height += 22;
+    }
     if ((route.accessibility?.worst ?? 100) < 100) height += 40;
     return height;
   }

@@ -468,6 +468,26 @@ void main() {
       );
       expect(find.textContaining('min per evitare'), findsNothing);
       expect(tester.takeException(), isNull);
+
+      // A piedi (dati non classificati) l'ordine è per tempo: niente riga.
+      avoiding.dataLevel = null;
+      shortest.dataLevel = null;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteOptionsSheet(
+              routes: [avoiding, shortest],
+              selectedIndex: 0,
+              onSelect: (_) {},
+              onStart: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('min per evitare'), findsNothing);
+      expect(find.byIcon(Icons.alt_route_rounded), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }

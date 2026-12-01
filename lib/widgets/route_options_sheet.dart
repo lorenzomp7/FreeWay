@@ -113,7 +113,9 @@ class RouteOptionsSheet extends StatelessWidget {
     final scored = selected != null && !selected.usesTransit ? selected : null;
     final accessibility = scored?.accessibility;
     final showWorst = accessibility != null && accessibility.worst < 100;
-    final explanation = scored == null
+    // A piedi (livello dei dati non classificato) i percorsi sono in ordine
+    // di tempo: non c'è un costo da spiegare.
+    final explanation = scored == null || scored.dataLevel == null
         ? null
         : costExplanation(scored, routes);
     return Container(

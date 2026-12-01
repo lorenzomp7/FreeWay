@@ -378,8 +378,11 @@ void main() {
         RouteWarningKind.highKerb,
         RouteWarningKind.roughSurface,
       ]);
-      // Il cordolo ha la sua posizione (pezzo a 10); salita oltre i limiti
-      // (40 m a 20) e fondo sconnesso (30 m a 60) no: media 84.
+      // Il cordolo k1 ha la sua posizione: è sul vertice d'inizio
+      // dell'attraversamento e cade nel pezzo k1-k2 (circa 8 m), che vale
+      // 10. Salita oltre i limiti (40 m a 20) e fondo sconnesso (30 m a 60)
+      // non hanno posizione e abbassano la media per i loro metri:
+      // 100 − (7,8 × 90 + 40 × 80 + 30 × 40) / 311,5 = 83,6 → 84.
       expect(route.accessibilityScore, 84);
       expect(route.accessibility!.worst, 10);
       expect(route.accessibility!.stretch!.reason, StretchReason.kerb);
