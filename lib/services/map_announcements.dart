@@ -80,6 +80,25 @@ String routesReadyAnnouncement({
   return '$count percorsi, il primo $distance, $obstacles';
 }
 
+/// Distanza dalla partenza per la scheda e il lettore di schermo: a 10 m
+/// sotto il chilometro («490 m»), poi in chilometri con un decimale
+/// («1,2 km»).
+String metersFromStartText(double along) {
+  final meters = math.max(0.0, along);
+  if (meters < 995) return '${(meters / 10).round() * 10} m';
+  return '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+}
+
+/// Dopo il tocco su «Tratto peggiore»: «Tratto peggiore: 0%, gradini o
+/// scale, a 490 m dalla partenza».
+String worstStretchAnnouncement({
+  required int worst,
+  required String reason,
+  required double along,
+}) =>
+    'Tratto peggiore: $worst%, $reason, a ${metersFromStartText(along)} '
+    'dalla partenza';
+
 /// Luogo cercato e aperto nella sua scheda: «Luogo: Piazza Loggia».
 String placeAnnouncement(String name) => 'Luogo: $name';
 

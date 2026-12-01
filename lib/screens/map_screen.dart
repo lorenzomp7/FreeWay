@@ -49,6 +49,7 @@ import '../services/position_filter.dart';
 import '../services/opening_hours.dart';
 import '../services/place_accessibility_service.dart';
 import '../services/recent_places_service.dart';
+import '../services/route_cost.dart';
 import '../services/saved_places_service.dart';
 import '../services/routing_service.dart';
 import '../services/transit_service.dart';
@@ -1686,7 +1687,34 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  /// Altezza stimata della scheda dei percorsi.
+  /// Centra la mappa sul tratto peggiore del percorso scelto (N°64), con
+  /// lo stesso spazio per la scheda di [_fitRoute], e lo annuncia al
+  /// lettore di schermo.
+  void _showWorstStretch() {
+    if (_routes.isEmpty) return;
+    final route = _routes[_selectedRouteIndex.clamp(0, _routes.length - 1)];
+    final accessibility = route.accessibility;
+    final stretch = accessibility?.stretch;
+    if (accessibility == null || stretch == null) return;
+    final height = MediaQuery.sizeOf(context).height;
+    final bottom = math.min(_routeSheetHeight + 110, height * 0.62);
+    final top = math.min(200.0, height * 0.25);
+    _animateFit(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints([...stretch.points, stretch.center]),
+        padding: EdgeInsets.fromLTRB(48, top, 48, bottom),
+        maxZoom: 18,
+      ),
+    );
+    _mapAnnouncer.announceNow(
+      worstStretchAnnouncement(
+        worst: accessibility.worst,
+        reason: stretch.reason.label,
+        along: stretch.along,
+      ),
+    );
+  }
+
   /// "Potrebbe essere chiuso quando arrivi", con gli orari della
   /// destinazione presi da OpenStreetMap.
   String? get _arrivalWarning {
@@ -1698,6 +1726,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
+  /// Altezza stimata della scheda dei percorsi.
   double get _routeSheetHeight =>
       404 +
       (_arrivalWarning == null ? 0 : 22) +
@@ -1708,9 +1737,22 @@ class _MapScreenState extends State<MapScreen>
           ? 22
           : 0) +
       _selectedRouteWarningsHeight +
+      _routeScoreExtrasHeight +
       (_stops.isEmpty ? 0 : 44) +
       (_weatherWarning == null ? 0 : 36) +
       _transitInfoHeight;
+
+  /// La riga «+4 min per evitare…» e il chip del tratto peggiore (che può
+  /// andare a capo nella riga dei pulsanti), se ci sono.
+  double get _routeScoreExtrasHeight {
+    if (_routes.isEmpty) return 0;
+    final route = _routes[_selectedRouteIndex.clamp(0, _routes.length - 1)];
+    if (route.usesTransit) return 0;
+    var height = 0.0;
+    if (costExplanation(route, _routes) != null) height += 22;
+    if ((route.accessibility?.worst ?? 100) < 100) height += 40;
+    return height;
+  }
 
   /// Con i mezzi pubblici, l'elenco dei mezzi, l'avviso e il link alle fonti
   /// sotto le schede.
@@ -4048,6 +4090,7 @@ class _MapScreenState extends State<MapScreen>
             onOpenPreferences: _openRoutePreferences,
             preferencesSummary: _routePrefsSummary,
             onShowSteps: _showRouteSteps,
+            onShowWorstStretch: _showWorstStretch,
             offlineProgress: _offlineProgress,
             isSavedOffline: identical(_offlineSavedFor, _routePoints),
             arrivalWarning: _arrivalWarning,
