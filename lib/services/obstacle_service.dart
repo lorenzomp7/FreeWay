@@ -285,6 +285,54 @@ class ObstacleService {
     }
   }
 
+  /// Le segnalazioni di [obstacle] (una o un gruppo) su cui scrivere un voto
+  /// di [uid] di tipo [kind] dato da [band]: non le proprie e non quelle su
+  /// cui ha già votato (sul posto basta l'elenco sul posto: un voto da
+  /// remoto si sposta). «Grazie» va a una segnalazione per autore;
+  /// [VoteKind.resolve] le prende tutte, anche le proprie.
+  @visibleForTesting
+  static List<String> voteTargets(
+    Obstacle obstacle,
+    String uid,
+    VoteKind kind, {
+    VoteBand band = VoteBand.onSite,
+  }) {
+    final remote = band == VoteBand.remote;
+    final List<Obstacle> docs = switch (kind) {
+      VoteKind.confirm => obstacle.votableBy(
+        uid,
+        (d) =>
+            d.confirmedBy.contains(uid) ||
+            (remote && d.confirmedRemoteBy.contains(uid)),
+      ),
+      VoteKind.notThere => obstacle.votableBy(
+        uid,
+        (d) =>
+            d.notThereBy.contains(uid) ||
+            (remote && d.notThereRemoteBy.contains(uid)),
+      ),
+      VoteKind.pass => obstacle.votableBy(
+        uid,
+        (d) => d.hasPassVoteBy(uid, remote: remote),
+      ),
+      VoteKind.thank => () {
+        final authors = <String>{};
+        return [
+          for (final d in obstacle.votableBy(
+            uid,
+            (x) => x.userId == null || x.thankedBy.contains(uid),
+          ))
+            if (authors.add(d.userId!)) d,
+        ];
+      }(),
+      VoteKind.resolve => [
+        for (final d in obstacle.documents)
+          if (!d.isResolved) d,
+      ],
+    };
+    return [for (final d in docs) d.id];
+  }
+
   /// I campi da aggiornare in [doc] per un voto di [userId] ([fields] da
   /// [voteFields]): l'uid si toglie da un elenco `demote` solo se c'è, così
   /// la scrittura non crea campi vuoti.
@@ -300,6 +348,9 @@ class ObstacleService {
         field: FieldValue.arrayRemove([userId]),
   };
 
+  /// Scrive in un solo batch il voto di [userId] su tutte le segnalazioni
+  /// di [obstacle] che lo accettano ([voteTargets]). Se nel frattempo una è
+  /// stata cancellata (`not-found`), riprova una volta con quelle rimaste.
   Future<void> _vote(
     Obstacle obstacle,
     String userId,
@@ -308,9 +359,34 @@ class ObstacleService {
     PassVote? pass,
   }) async {
     final fields = voteFields(kind, band, pass: pass);
-    await _collection
-        .doc(obstacle.id)
-        .update(_voteUpdate(obstacle, userId, fields));
+    final byId = {for (final d in obstacle.documents) d.id: d};
+    final targets = voteTargets(obstacle, userId, kind, band: band);
+    if (targets.isEmpty) return;
+    Future<void> write(List<String> ids) {
+      final batch = _firestore.batch();
+      for (final id in ids) {
+        batch.update(_collection.doc(id), _voteUpdate(byId[id]!, userId, fields));
+      }
+      return batch.commit();
+    }
+
+    try {
+      await write(targets);
+    } on FirebaseException catch (error) {
+      if (error.code != 'not-found' || targets.length == 1) rethrow;
+      final present = await _existing(targets);
+      if (present.isEmpty) return;
+      await write(present);
+    }
+  }
+
+  /// Gli id di [ids] che esistono ancora su Firestore.
+  Future<List<String>> _existing(List<String> ids) async {
+    final present = <String>[];
+    for (final id in ids) {
+      if ((await _collection.doc(id).get()).exists) present.add(id);
+    }
+    return present;
   }
 
   /// Registra che [userId] ha visto l'ostacolo ancora al suo posto; da
@@ -342,26 +418,31 @@ class ObstacleService {
     required VoteBand band,
   }) => _vote(obstacle, userId, VoteKind.pass, band, pass: vote);
 
-  /// "L'ostacolo non c'è più": la segnalazione diventa risolta e sparisce
-  /// dalla mappa, ma resta salvata e chi l'ha fatta tiene i punti. Aggiorna
-  /// anche `limiti/{uid}` (le regole lo chiedono sulle segnalazioni altrui).
-  /// Se le regole pubblicate non conoscono ancora le segnalazioni risolte, la
-  /// segnalazione si rimuove come prima.
+  /// "L'ostacolo non c'è più": le segnalazioni (tutte quelle del gruppo)
+  /// diventano risolte e spariscono dalla mappa, ma restano salvate e chi le
+  /// ha fatte tiene i punti. Aggiorna anche `limiti/{uid}` (le regole lo
+  /// chiedono sulle segnalazioni altrui). Se le regole pubblicate non
+  /// conoscono ancora le segnalazioni risolte, una segnalazione singola si
+  /// rimuove come prima.
   Future<void> resolve(Obstacle obstacle, String userId) async {
-    final batch = _firestore.batch()
-      ..update(_collection.doc(obstacle.id), {
+    final targets = voteTargets(obstacle, userId, VoteKind.resolve);
+    if (targets.isEmpty) return;
+    final batch = _firestore.batch();
+    for (final id in targets) {
+      batch.update(_collection.doc(id), {
         'resolvedAt': FieldValue.serverTimestamp(),
         'resolvedBy': userId,
-      })
-      ..set(
-        _limits(userId),
-        {'lastRemovalAt': FieldValue.serverTimestamp()},
-        SetOptions(merge: true),
-      );
+      });
+    }
+    batch.set(
+      _limits(userId),
+      {'lastRemovalAt': FieldValue.serverTimestamp()},
+      SetOptions(merge: true),
+    );
     try {
       await batch.commit();
     } on FirebaseException catch (error) {
-      if (error.code != 'permission-denied') rethrow;
+      if (error.code != 'permission-denied' || obstacle.isGroup) rethrow;
       await remove(obstacle.id, userId, hasPhoto: obstacle.hasPhoto);
     }
   }

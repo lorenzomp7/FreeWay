@@ -36,6 +36,8 @@ import '../services/map_tiles.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
 import '../services/obstacle_avoidance.dart';
+import '../services/obstacle_groups.dart';
+import '../services/obstacle_reliability.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
 import '../services/camera_motion.dart';
@@ -326,7 +328,12 @@ class _MapScreenState extends State<MapScreen>
   /// Senza servizio dati non si può segnalare: niente suggerimento.
   bool _showReportHint = Backend.available;
 
+  /// Gli ostacoli mostrati, con le segnalazioni doppie raggruppate (vedi
+  /// `obstacle_groups.dart`): li usano mappa, percorsi, avvisi e domande.
   List<Obstacle> _obstacles = [];
+
+  /// Le segnalazioni mostrate ora, una per documento (per i doppioni).
+  List<Obstacle> _visibleDocs = [];
 
   /// Tutte le segnalazioni lette, anche quelle nascoste: servono a "Le tue
   /// segnalazioni" per dire perché una non si vede più.
@@ -443,9 +450,12 @@ class _MapScreenState extends State<MapScreen>
       // sulla mappa né nel calcolo dei percorsi.
       // Spariscono anche gli ostacoli che almeno due persone hanno detto
       // non esserci più.
-      final active = obstacles.where((o) => !o.isHidden()).toList();
+      final visible = obstacles.where((o) => !o.isHidden()).toList();
+      // Più segnalazioni dello stesso problema diventano un solo ostacolo.
+      final active = groupObstacles(visible);
       if (!mounted) return;
       setState(() {
+        _visibleDocs = visible;
         _obstacles = active;
         _allObstacles = obstacles;
         _obstaclesLoaded = true;
@@ -1749,7 +1759,7 @@ class _MapScreenState extends State<MapScreen>
       _closeDeviationPromptInState();
       _knownObstacleIds
         ..clear()
-        ..addAll(_alertableObstacles(_obstacles).map((o) => o.id));
+        ..addAll(_documentIds(_alertableObstacles(_obstacles)));
       _clearRouteAlert();
     });
     // In navigazione parla la guida vocale: niente annunci della mappa.
@@ -2388,9 +2398,11 @@ class _MapScreenState extends State<MapScreen>
     final userId = Backend.userId;
     if (userId == null) return;
 
-    final duplicate = findDuplicate(_obstacles, point, type);
+    final duplicate = findDuplicate(_visibleDocs, point, type);
     if (duplicate != null) {
-      final canConfirm = duplicate.canBeConfirmedBy(userId);
+      // «Conferma quella» conferma tutto il gruppo di cui fa parte.
+      final group = groupContaining(_obstacles, duplicate.id) ?? duplicate;
+      final canConfirm = group.canBeConfirmedBy(userId);
       final choice = await showDuplicateDialog(
         context,
         duplicate,
@@ -2399,7 +2411,7 @@ class _MapScreenState extends State<MapScreen>
       );
       if (choice == null || !mounted) return;
       if (choice == DuplicateChoice.confirmExisting) {
-        await _confirmObstacle(duplicate, userId);
+        await _confirmObstacle(group, userId);
         return;
       }
     }
@@ -2728,8 +2740,9 @@ class _MapScreenState extends State<MapScreen>
     );
     if (picked == null || !mounted) return;
     _animateCamera(picked.position, 18);
-    if (_obstacles.any((o) => o.id == picked.id)) {
-      await _openObstacle(picked);
+    final group = groupContaining(_obstacles, picked.id);
+    if (group != null) {
+      await _openObstacle(group);
     } else {
       _showSnack(
         'Questa segnalazione non è più sulla mappa: '
@@ -2785,7 +2798,12 @@ class _MapScreenState extends State<MapScreen>
   /// La propria segnalazione era sbagliata: si cancella davvero e non conta
   /// più nei punti (diverso da "L'ostacolo non c'è più", che la risolve).
   Future<void> _deleteOwnReport(Obstacle obstacle, String userId) async {
-    if (!obstacle.isReportedBy(userId)) return;
+    // In un gruppo si cancellano solo le proprie segnalazioni.
+    final own = [
+      for (final d in obstacle.documents)
+        if (d.isReportedBy(userId)) d,
+    ];
+    if (own.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: AppMotion.routeStyle(context),
@@ -2810,14 +2828,12 @@ class _MapScreenState extends State<MapScreen>
     );
     if (confirmed != true || !mounted) return;
     try {
-      await _obstacleService?.remove(
-        obstacle.id,
-        userId,
-        hasPhoto: obstacle.hasPhoto,
-      );
+      for (final d in own) {
+        await _obstacleService?.remove(d.id, userId, hasPhoto: d.hasPhoto);
+      }
       if (!mounted) return;
       _showSnack(
-        'Segnalazione eliminata.',
+        own.length == 1 ? 'Segnalazione eliminata.' : 'Segnalazioni eliminate.',
         iconColor: AppColors.of(context).success,
         icon: Icons.check_circle_rounded,
       );
@@ -3171,6 +3187,10 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
+  /// Gli id delle segnalazioni dietro agli ostacoli [obstacles].
+  static Iterable<String> _documentIds(Iterable<Obstacle> obstacles) =>
+      obstacles.expand((o) => o.documents.map((d) => d.id));
+
   /// Gli ostacoli per cui avvisare in navigazione: in sedia a rotelle (anche
   /// dopo il parcheggio, in auto) solo quelli che l'utente non può superare.
   List<Obstacle> _alertableObstacles(Iterable<Obstacle> obstacles) =>
@@ -3185,8 +3205,10 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     final userId = Backend.userId;
+    // Un gruppo è nuovo solo se nessuna delle sue segnalazioni era nota: una
+    // segnalazione in più su un ostacolo già visto non è una sorpresa.
     final fresh = active
-        .where((o) => !_knownObstacleIds.contains(o.id))
+        .where((o) => !o.documents.any((d) => _knownObstacleIds.contains(d.id)))
         // Le proprie segnalazioni non sono una sorpresa.
         .where((o) => !o.isReportedBy(userId))
         .toList();
@@ -3194,7 +3216,7 @@ class _MapScreenState extends State<MapScreen>
     // Si ricordano solo quelli per cui si avvisa: un ostacolo che oggi si
     // supera e poi diventa bloccante (per esempio con i voti «No») viene
     // ancora segnalato, una volta sola.
-    _knownObstacleIds.addAll(relevant.map((o) => o.id));
+    _knownObstacleIds.addAll(_documentIds(relevant));
     if (relevant.isEmpty || _routeAlertObstacle != null) return;
 
     final position = _navigationUpdate?.position ?? _userLocation;
@@ -4377,7 +4399,8 @@ class _MapScreenState extends State<MapScreen>
                   child: ObstacleMarker(
                     color: obstacle.color,
                     icon: obstacle.icon,
-                    label: 'Ostacolo: ${obstacle.type}',
+                    count: obstacle.reporterCount,
+                    label: obstacleMarkerLabel(obstacle, DateTime.now()),
                     onTap: () => _openObstacle(obstacle),
                   ),
                 ),

@@ -122,7 +122,8 @@ class ObstacleVerifyCard extends StatelessWidget {
             icon: const Icon(Icons.remove_done_rounded, size: 18),
             label: Text(lift ? 'Funziona di nuovo' : "Non c'è più"),
           ),
-        TextButton(onPressed: onSkip, child: const Text('Non so')),
+        // «Non sono sicuro» non si salva e non conta.
+        TextButton(onPressed: onSkip, child: const Text('Non sono sicuro')),
       ],
     );
   }

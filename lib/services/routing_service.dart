@@ -111,9 +111,14 @@ class RoutingService {
     // Solo gli ostacoli che l'utente non può superare spostano il percorso:
     // gli altri (una buca, la segnaletica) restano nel conteggio.
     final blockingTypes = preferences.blockingTypes;
+    // Un gruppo di segnalazioni (vedi `obstacle_groups.dart`) conta una
+    // volta, ma si evitano i punti di tutte le sue segnalazioni.
     final blocking = walking
         ? const <Obstacle>[]
-        : blockingFor(obstacles, blockingTypes);
+        : [
+            for (final o in blockingFor(obstacles, blockingTypes))
+              ...o.documents,
+          ];
     // Tappe intermedie scelte dall'utente, come "Add stop" di Google Maps.
     final waypoints = [start, ...via, end];
     var candidates = <RouteOption>[];

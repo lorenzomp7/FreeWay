@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/obstacle.dart';
+import '../services/obstacle_reliability.dart';
 import '../services/obstacle_service.dart';
 import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
@@ -687,6 +688,24 @@ class ObstacleDetailsSheet extends StatelessWidget {
                         const SizedBox(height: 12),
                       ],
                       Text(obstacle.type, style: textTheme.titleMedium),
+                      if (obstacle.reporterCount >= 2)
+                        _infoRow(
+                          context,
+                          Icons.groups_outlined,
+                          'Segnalato da ${obstacle.reporterCount} persone',
+                        ),
+                      if (obstacle.otherTypes.isNotEmpty)
+                        _infoRow(
+                          context,
+                          Icons.layers_outlined,
+                          'Anche: ${obstacle.otherTypes.join('; ')}',
+                        ),
+                      _infoRow(
+                        context,
+                        Icons.fact_check_outlined,
+                        'Affidabilità: '
+                        '${reliabilityOf(obstacle, DateTime.now()).level.label}',
+                      ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -749,7 +768,7 @@ class ObstacleDetailsSheet extends StatelessWidget {
                               child: Text(
                                 thanksText(
                                   obstacle.thankedBy.length,
-                                  mine: obstacle.isReportedBy(currentUserId),
+                                  mine: obstacle.hasReportBy(currentUserId),
                                 ),
                                 style: textTheme.bodySmall,
                               ),
@@ -888,7 +907,7 @@ class ObstacleDetailsSheet extends StatelessWidget {
                     foregroundColor: colors.success,
                   ),
                 ),
-                if (obstacle.isReportedBy(currentUserId)) ...[
+                if (obstacle.hasReportBy(currentUserId)) ...[
                   const SizedBox(height: 4),
                   TextButton.icon(
                     onPressed: () =>

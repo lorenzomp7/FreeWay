@@ -110,7 +110,7 @@ void main() {
       expect(find.text("C'è ancora?"), findsOneWidget);
       await tester.tap(find.text("C'è ancora"));
       await tester.tap(find.text("Non c'è più"));
-      await tester.tap(find.text('Non so'));
+      await tester.tap(find.text('Non sono sicuro'));
       expect(answers, ['si', 'no', 'boh']);
     });
 

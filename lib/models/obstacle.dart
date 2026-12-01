@@ -191,7 +191,100 @@ class Obstacle {
     this.passYesRemoteBy = const [],
     this.passHardRemoteBy = const [],
     this.passNoRemoteBy = const [],
+    this.members = const [],
+    this.unreliableBy = const [],
   }) : _storedCategory = category;
+
+  /// Più segnalazioni dello stesso problema raggruppate in lettura (vedi
+  /// `obstacle_groups.dart`), dalla più vecchia alla più recente. Il gruppo
+  /// prende id, posizione e autore dalla più vecchia (l'«ancora») e tipo,
+  /// icona e colore dalla più grave; gli elenchi dei voti sono l'unione
+  /// senza doppioni, le ore le più recenti.
+  factory Obstacle.merged(List<Obstacle> members) {
+    assert(members.isNotEmpty);
+    final docs = [for (final m in members) ...m.documents]..sort(compareByAge);
+    if (docs.length == 1) return docs.single;
+    final anchor = docs.first;
+    int rank(ObstacleImpact impact) => switch (impact) {
+      ObstacleImpact.blocks => 0,
+      ObstacleImpact.slows => 1,
+      ObstacleImpact.informs => 2,
+    };
+    final typeCount = <String, int>{};
+    for (final d in docs) {
+      typeCount[d.type] = (typeCount[d.type] ?? 0) + 1;
+    }
+    // La più grave; a parità quella col tipo segnalato più volte; poi la
+    // più vecchia.
+    var principal = anchor;
+    for (final d in docs.skip(1)) {
+      final byImpact = rank(d.impact).compareTo(rank(principal.impact));
+      if (byImpact < 0 ||
+          (byImpact == 0 && typeCount[d.type]! > typeCount[principal.type]!)) {
+        principal = d;
+      }
+    }
+    List<String> union(List<String> Function(Obstacle d) field) => [
+      ...{for (final d in docs) ...field(d)},
+    ];
+    DateTime? latest(DateTime? Function(Obstacle d) field) {
+      DateTime? best;
+      for (final d in docs) {
+        final value = field(d);
+        if (value != null && (best == null || value.isAfter(best))) {
+          best = value;
+        }
+      }
+      return best;
+    }
+
+    ObstacleImpact? reported;
+    for (final d in docs) {
+      final impact = d.reportedImpact;
+      if (impact != null && (reported == null || rank(impact) < rank(reported))) {
+        reported = impact;
+      }
+    }
+    return Obstacle(
+      id: anchor.id,
+      position: anchor.position,
+      type: principal.type,
+      category: principal.category,
+      reportedAt: anchor.reportedAt,
+      userId: anchor.userId,
+      confirmedBy: union((d) => d.confirmedBy),
+      lastConfirmedAt: latest((d) => d.lastConfirmedAt),
+      notThereBy: union((d) => d.notThereBy),
+      lastNotThereAt: latest((d) => d.lastNotThereAt),
+      hasPhoto: docs.any((d) => d.hasPhoto),
+      passYesBy: union((d) => d.passYesBy),
+      passHardBy: union((d) => d.passHardBy),
+      passNoBy: union((d) => d.passNoBy),
+      thankedBy: union((d) => d.thankedBy),
+      reportedImpact: reported,
+      reportedRemotely: docs.every((d) => d.reportedRemotely),
+      confirmedRemoteBy: union((d) => d.confirmedRemoteBy),
+      notThereRemoteBy: union((d) => d.notThereRemoteBy),
+      passYesRemoteBy: union((d) => d.passYesRemoteBy),
+      passHardRemoteBy: union((d) => d.passHardRemoteBy),
+      passNoRemoteBy: union((d) => d.passNoRemoteBy),
+      unreliableBy: union((d) => d.unreliableBy),
+      members: List.unmodifiable(docs),
+    );
+  }
+
+  /// Ordine dalla segnalazione più vecchia: ora (le segnalazioni senza ora
+  /// per prime), poi id.
+  static int compareByAge(Obstacle a, Obstacle b) {
+    final at = a.reportedAt, bt = b.reportedAt;
+    if (at != bt) {
+      if (at == null) return -1;
+      if (bt == null) return 1;
+      final byTime = at.compareTo(bt);
+      if (byTime != 0) return byTime;
+    }
+    return a.id.compareTo(b.id);
+  }
 
   final String id;
   final LatLng position;
@@ -244,7 +337,38 @@ class Obstacle {
   final List<String> passHardRemoteBy;
   final List<String> passNoRemoteBy;
 
+  /// Chi ha segnalato che la segnalazione è falsa o non affidabile (punto
+  /// 33): abbassa l'affidabilità mostrata, non nasconde nulla.
+  final List<String> unreliableBy;
+
   final String? _storedCategory;
+
+  /// Le segnalazioni raggruppate in questo ostacolo; vuoto per una
+  /// segnalazione singola.
+  final List<Obstacle> members;
+
+  /// Più segnalazioni raggruppate.
+  bool get isGroup => members.length > 1;
+
+  /// I documenti di Firestore dietro a questo ostacolo: i membri del gruppo
+  /// o la segnalazione stessa.
+  List<Obstacle> get documents => members.isEmpty ? [this] : members;
+
+  /// Chi ha segnalato, senza doppioni (`doc:<id>` per le segnalazioni senza
+  /// autore): lo stesso utente con due invii conta una volta.
+  Set<String> get reporterIds => {
+    for (final d in documents) d.userId ?? 'doc:${d.id}',
+  };
+
+  int get reporterCount => reporterIds.length;
+
+  /// Gli altri tipi segnalati nel gruppo, oltre a [type].
+  List<String> get otherTypes => [
+    ...{
+      for (final d in documents)
+        if (d.type != type) d.type,
+    },
+  ];
 
   factory Obstacle.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
     return Obstacle.fromMap(doc.id, doc.data());
@@ -288,6 +412,7 @@ class Obstacle {
       passYesRemoteBy: _uids(data[PassVote.yes.remoteField]),
       passHardRemoteBy: _uids(data[PassVote.hard.remoteField]),
       passNoRemoteBy: _uids(data[PassVote.no.remoteField]),
+      unreliableBy: _uids(data['unreliableBy']),
     );
   }
 
@@ -318,13 +443,22 @@ class Obstacle {
   int get remotePassVoteCount =>
       passYesRemoteBy.length + passHardRemoteBy.length + passNoRemoteBy.length;
 
+  /// Le segnalazioni di questo ostacolo su cui [uid] può ancora votare: non
+  /// le proprie e non quelle per cui [done] dice che ha già votato.
+  List<Obstacle> votableBy(String uid, bool Function(Obstacle d) done) => [
+    for (final d in documents)
+      if (d.userId != uid && !done(d)) d,
+  ];
+
   /// [uid] può ringraziare chi ha segnalato: una volta, e solo se la
   /// segnalazione è di qualcun altro e se ne conosce l'autore.
   bool canBeThankedBy(String? uid) =>
       uid != null &&
-      userId != null &&
       !isReportedBy(uid) &&
-      !thankedBy.contains(uid);
+      votableBy(
+        uid,
+        (d) => d.userId == null || d.thankedBy.contains(uid),
+      ).isNotEmpty;
 
   int get passVoteCount =>
       passYesBy.length + passHardBy.length + passNoBy.length;
@@ -336,10 +470,15 @@ class Obstacle {
   bool canVotePassBy(String? uid, {bool remote = false}) =>
       uid != null &&
       !isReportedBy(uid) &&
-      !passYesBy.contains(uid) &&
-      !passHardBy.contains(uid) &&
-      !passNoBy.contains(uid) &&
-      !(remote &&
+      votableBy(uid, (d) => d.hasPassVoteBy(uid, remote: remote)).isNotEmpty;
+
+  /// [uid] ha già risposto a «Si passa?» su questa segnalazione: sul posto
+  /// o, con [remote], anche da lontano.
+  bool hasPassVoteBy(String uid, {bool remote = false}) =>
+      passYesBy.contains(uid) ||
+      passHardBy.contains(uid) ||
+      passNoBy.contains(uid) ||
+      (remote &&
           (passYesRemoteBy.contains(uid) ||
               passHardRemoteBy.contains(uid) ||
               passNoRemoteBy.contains(uid)));
@@ -422,8 +561,18 @@ class Obstacle {
   }
 
   /// Quando un ostacolo temporaneo smette di essere mostrato, se nessuno
-  /// conferma che c'è ancora. `null` per gli ostacoli permanenti.
+  /// conferma che c'è ancora. `null` per gli ostacoli permanenti. Per un
+  /// gruppo la scadenza più lontana dei membri (`null` se uno è permanente).
   DateTime? get expiresAt {
+    if (members.isNotEmpty) {
+      DateTime? farthest;
+      for (final d in members) {
+        final expiry = d.expiresAt;
+        if (expiry == null) return null;
+        if (farthest == null || expiry.isAfter(farthest)) farthest = expiry;
+      }
+      return farthest;
+    }
     final seen = lastSeenAt;
     final duration = lifetime;
     if (duration == null || seen == null) return null;
@@ -456,19 +605,36 @@ class Obstacle {
   bool canVoteNotThereBy(String? uid, {bool remote = false}) =>
       uid != null &&
       !isReportedBy(uid) &&
-      !notThereBy.contains(uid) &&
-      !(remote && notThereRemoteBy.contains(uid));
+      votableBy(
+        uid,
+        (d) =>
+            d.notThereBy.contains(uid) ||
+            (remote && d.notThereRemoteBy.contains(uid)),
+      ).isNotEmpty;
 
-  /// La segnalazione è stata fatta da [uid].
-  bool isReportedBy(String? uid) => uid != null && userId == uid;
+  /// La segnalazione è stata fatta da [uid]; per un gruppo, tutte le
+  /// segnalazioni del gruppo.
+  bool isReportedBy(String? uid) =>
+      uid != null &&
+      (members.isEmpty
+          ? userId == uid
+          : members.every((d) => d.userId == uid));
+
+  /// Almeno una segnalazione di questo ostacolo è di [uid].
+  bool hasReportBy(String? uid) =>
+      uid != null && documents.any((d) => d.userId == uid);
 
   /// [uid] può confermare che l'ostacolo c'è ancora (con [remote], da
   /// lontano).
   bool canBeConfirmedBy(String? uid, {bool remote = false}) =>
       uid != null &&
       !isReportedBy(uid) &&
-      !confirmedBy.contains(uid) &&
-      !(remote && confirmedRemoteBy.contains(uid));
+      votableBy(
+        uid,
+        (d) =>
+            d.confirmedBy.contains(uid) ||
+            (remote && d.confirmedRemoteBy.contains(uid)),
+      ).isNotEmpty;
 
   bool _has(String text) => type.contains(text);
 

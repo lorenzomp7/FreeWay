@@ -1046,6 +1046,7 @@ class ObstacleMarker extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.label = 'Ostacolo',
+    this.count = 1,
   });
 
   final Color color;
@@ -1054,6 +1055,10 @@ class ObstacleMarker extends StatelessWidget {
 
   /// Descrizione letta dai lettori di schermo.
   final String label;
+
+  /// Quante persone hanno segnalato l'ostacolo: da 2 in su un pallino col
+  /// numero sull'icona.
+  final int count;
 
   @override
   Widget build(BuildContext context) {
@@ -1082,7 +1087,40 @@ class ObstacleMarker extends StatelessWidget {
                 ),
               ],
             ),
-            child: Icon(icon, color: Colors.white, size: 16),
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Icon(icon, color: Colors.white, size: 16),
+                if (count >= 2)
+                  Positioned(
+                    top: -9,
+                    right: -9,
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: color, width: 1.5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        count > 9 ? '9+' : '$count',
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1090,7 +1128,8 @@ class ObstacleMarker extends StatelessWidget {
   }
 }
 
-/// Raggruppamento di più ostacoli vicini.
+/// Raggruppamento di più ostacoli vicini (ogni gruppo di segnalazioni conta
+/// come un ostacolo).
 class ClusterBadge extends StatelessWidget {
   const ClusterBadge({super.key, required this.count});
 
