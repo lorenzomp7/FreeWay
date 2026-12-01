@@ -227,7 +227,12 @@ if os.environ.get("GITHUB_ACTIONS"):
 
   # 6. Zoom al minimo con il percorso sulla mappa: a zoom 3 flutter_map
   #    ripete percorso e cerchio di incertezza su più copie del mondo.
+  # Allo zoom minimo «Riduci» è disattivato (aria-disabled): ci si ferma
+  # prima di aspettare invano un clic che non fa nulla.
   for _ in $(seq 1 17); do
+    if "${ab[@]}" eval "(() => [...document.querySelectorAll('[aria-label=\"Riduci\"]')].some(e => e.getAttribute('aria-disabled') === 'true'))()" 2>/dev/null | grep -q true; then
+      break
+    fi
     "${ab[@]}" find role button click --name "Riduci" >/dev/null 2>&1 || break
     "${ab[@]}" wait 600 >/dev/null
   done

@@ -114,7 +114,7 @@ void main() {
     );
     expect(
       tester.getSemantics(find.bySemanticsLabel('Ingrandisci')),
-      containsSemantics(
+      isSemantics(
         label: 'Ingrandisci',
         isButton: true,
         hasEnabledState: true,
@@ -129,7 +129,7 @@ void main() {
     // «Riduci» resta attivo.
     expect(
       tester.getSemantics(find.bySemanticsLabel('Riduci')),
-      containsSemantics(
+      isSemantics(
         label: 'Riduci',
         isButton: true,
         hasEnabledState: true,
@@ -146,7 +146,7 @@ void main() {
     );
     expect(
       tester.getSemantics(find.bySemanticsLabel('Riduci')),
-      containsSemantics(
+      isSemantics(
         label: 'Riduci',
         isButton: true,
         hasEnabledState: true,
@@ -156,5 +156,157 @@ void main() {
     );
     await tester.tap(find.byTooltip('Riduci (zoom minimo)'));
     expect(zoomedOut, 0);
+  });
+
+  testWidgets('le frecce in una riga sono quattro, da 48 dp ciascuna', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final pans = <PanDirection>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(child: MapPanPad(onPan: pans.add, compact: true)),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(MapPanPad)), const Size(192, 48));
+    for (final direction in PanDirection.values) {
+      final finder = find.byTooltip('Sposta a ${direction.label}');
+      final size = tester.getSize(finder);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+      await tester.tap(finder);
+    }
+    expect(pans, PanDirection.values);
+    // Da sinistra a destra: ovest, nord, sud, est.
+    final west = tester.getRect(find.byTooltip('Sposta a ovest'));
+    final east = tester.getRect(find.byTooltip('Sposta a est'));
+    expect(west.left, lessThan(east.left));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    handle.dispose();
+  });
+
+  testWidgets('MapControls mette la riga compatta accanto allo zoom', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomRight,
+            child: MapControls(
+              onZoomIn: () {},
+              onZoomOut: () {},
+              onLocate: () {},
+              isLocating: false,
+              showPanArrows: true,
+              compactPanArrows: true,
+              onPan: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final pad = tester.getRect(find.byType(MapPanPad));
+    final zoomIn = tester.getRect(find.byTooltip('Ingrandisci'));
+    expect(pad.height, 48);
+    expect(pad.right, lessThanOrEqualTo(zoomIn.left));
+  });
+
+  group('placePanPad', () {
+    // Senza bussola, con posizione, parcheggi, segnalazione e microfono:
+    // colonna di 67 + 4 x 42 = 235 dp; la croce ne aggiunge 77.
+    test('360 x 640 con la scheda del luogo aperta: frecce nascoste', () {
+      final placement = placePanPad(
+        screen: const Size(360, 640),
+        topReserved: 200,
+        controlsBottom: 196 + 22.0 * 3,
+        compass: false,
+        buttons: 4,
+      );
+      expect(placement.layout, PanPadLayout.hidden);
+      expect(placement.cardRightInset, 64);
+    });
+
+    test('360 x 640 senza schede: c\'è posto per la croce', () {
+      final placement = placePanPad(
+        screen: const Size(360, 640),
+        topReserved: 200,
+        controlsBottom: 80,
+        compass: false,
+        buttons: 4,
+      );
+      expect(placement.layout, PanPadLayout.cross);
+    });
+
+    test('poco spazio in altezza: le frecce vanno in una riga', () {
+      expect(
+        placePanPad(
+          screen: const Size(360, 640),
+          topReserved: 260,
+          controlsBottom: 80,
+          compass: false,
+          buttons: 4,
+        ).layout,
+        PanPadLayout.row,
+      );
+      // La bussola alza la colonna di 52 dp: 287 + 77 > 360.
+      expect(
+        placePanPad(
+          screen: const Size(360, 640),
+          topReserved: 200,
+          controlsBottom: 80,
+          compass: true,
+          buttons: 4,
+        ).layout,
+        PanPadLayout.row,
+      );
+    });
+
+    test('schermo stretto: la riga non ci sta e le frecce si nascondono', () {
+      expect(
+        placePanPad(
+          screen: const Size(240, 640),
+          topReserved: 260,
+          controlsBottom: 80,
+          compass: false,
+          buttons: 4,
+        ).layout,
+        PanPadLayout.hidden,
+      );
+      // Alto abbastanza, la croce (186 + 24 dp) ci sta anche qui.
+      expect(
+        placePanPad(
+          screen: const Size(240, 900),
+          topReserved: 200,
+          controlsBottom: 80,
+          compass: false,
+          buttons: 4,
+        ).layout,
+        PanPadLayout.cross,
+      );
+    });
+
+    test('una scheda che sale fino alle frecce si stringe a sinistra', () {
+      PanPadPlacement place(double cardTop, {double topReserved = 200}) =>
+          placePanPad(
+            screen: const Size(400, 900),
+            topReserved: topReserved,
+            controlsBottom: 32,
+            compass: false,
+            buttons: 4,
+            bottomCardTop: cardTop,
+          );
+      // Il fondo della riga delle frecce è a 900 - 32 - 168 = 700 dp.
+      expect(place(600).layout, PanPadLayout.cross);
+      expect(place(600).cardRightInset, 12 + 186 + 8);
+      expect(place(720).cardRightInset, 64);
+      // Con la riga compatta serve più spazio a destra.
+      final row = place(600, topReserved: 560);
+      expect(row.layout, PanPadLayout.row);
+      expect(row.cardRightInset, 12 + 234 + 8);
+    });
   });
 }

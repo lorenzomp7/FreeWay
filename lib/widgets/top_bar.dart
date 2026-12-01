@@ -69,34 +69,15 @@ class TopBar extends StatelessWidget {
                 PopupMenuItem<Object>(
                   value: page,
                   height: 46,
-                  child: Row(
-                    children: [
-                      Icon(page.icon, color: AppPalette.primary, size: 18),
-                      const SizedBox(width: 12),
-                      Text(
-                        page.title,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ],
-                  ),
+                  child: _MenuRow(icon: page.icon, text: page.title),
                 ),
               if (onOpenMapAccessibility != null)
                 PopupMenuItem<Object>(
                   value: mapAccessibilityValue,
                   height: 46,
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.accessibility_new_rounded,
-                        color: AppPalette.primary,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Accessibilità della mappa',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ],
+                  child: const _MenuRow(
+                    icon: Icons.accessibility_new_rounded,
+                    text: 'Accessibilità della mappa',
                   ),
                 ),
               if (onLogout != null) const PopupMenuDivider(),
@@ -104,19 +85,9 @@ class TopBar extends StatelessWidget {
                 PopupMenuItem<Object>(
                   value: 'account',
                   height: 46,
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.manage_accounts_outlined,
-                        color: AppPalette.primary,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        'I tuoi dati',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ],
+                  child: const _MenuRow(
+                    icon: Icons.manage_accounts_outlined,
+                    text: 'I tuoi dati',
                   ),
                 ),
             ],
@@ -163,6 +134,33 @@ class TopBar extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Voce del menu: icona e testo. Il testo va a capo (al massimo due righe)
+/// invece di uscire dal menu con caratteri grandi o schermi stretti.
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: AppPalette.primary, size: 18),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+        ),
+      ],
     );
   }
 }

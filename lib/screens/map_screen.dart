@@ -109,6 +109,15 @@ class _MapScreenState extends State<MapScreen>
   bool _arrowsPref = false;
   bool _screenReaderPref = false;
 
+  /// Misure della barra in alto e delle schede in basso a sinistra, prese
+  /// dopo il disegno: dicono quanto spazio resta per le frecce.
+  final GlobalKey _stackKey = GlobalKey();
+  final GlobalKey _topPanelKey = GlobalKey();
+  final GlobalKey _promptCardKey = GlobalKey();
+  final GlobalKey _tripCardKey = GlobalKey();
+  double? _topPanelBottom;
+  double? _bottomCardTop;
+
   /// Annunci al lettore di schermo quando la mappa si ferma.
   late final MapAnnouncer _mapAnnouncer = MapAnnouncer(
     announce: _announce,
@@ -3192,8 +3201,8 @@ class _MapScreenState extends State<MapScreen>
         event is MapEventRotate &&
         event.source != MapEventSource.mapController;
     final level = event.camera.zoom.round();
-    final canZoomIn = event.camera.zoom < _maxZoom - 0.01;
-    final canZoomOut = event.camera.zoom > _minZoom + 0.01;
+    final canZoomIn = zoomInAllowed(event.camera.zoom, _maxZoom);
+    final canZoomOut = zoomOutAllowed(event.camera.zoom, _minZoom);
     final changed =
         (rotation - _mapRotation).abs() >= 1 ||
         isRotated(rotation) != isRotated(_mapRotation) ||
@@ -3391,6 +3400,39 @@ class _MapScreenState extends State<MapScreen>
     return false;
   }
 
+  /// Dopo il disegno: dove finisce la barra in alto e dove comincia una
+  /// scheda in basso a sinistra (coordinate dello schermo). Ridisegna solo se
+  /// cambiano di più di un pixel.
+  void _measureOverlays() {
+    if (!mounted) return;
+    final stack = _stackKey.currentContext?.findRenderObject();
+    if (stack is! RenderBox || !stack.hasSize) return;
+    double? edge(GlobalKey key, {required bool bottom}) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+      final top = box.localToGlobal(Offset.zero, ancestor: stack).dy;
+      return bottom ? top + box.size.height : top;
+    }
+
+    final topPanel = edge(_topPanelKey, bottom: true);
+    final prompt = edge(_promptCardKey, bottom: false);
+    final trip = edge(_tripCardKey, bottom: false);
+    final card = prompt == null
+        ? trip
+        : trip == null
+        ? prompt
+        : math.min(prompt, trip);
+    bool differs(double? a, double? b) =>
+        (a == null) != (b == null) ||
+        (a != null && b != null && (a - b).abs() > 1);
+    if (differs(topPanel, _topPanelBottom) || differs(card, _bottomCardTop)) {
+      setState(() {
+        _topPanelBottom = topPanel;
+        _bottomCardTop = card;
+      });
+    }
+  }
+
   /// «Accessibilità della mappa» dal menu in alto.
   void _openMapAccessibility() {
     showMapAccessibilitySheet(
@@ -3450,6 +3492,45 @@ class _MapScreenState extends State<MapScreen>
                       ? 1
                       : AccessibilityFacts.rowCount(_placeAccessibility))
         : (_showReportHint ? 80 : 32);
+
+    // Controlli a destra della mappa, e quanto spazio resta per le frecce.
+    final showCompass =
+        choosing == null &&
+        (_isNavigating ||
+            _deviceHeading != null ||
+            _headingUp ||
+            isRotated(_mapRotation));
+    final VoidCallback? onReport =
+        _isNavigating || choosing != null || !Backend.available
+        ? null
+        : _reportHere;
+    final VoidCallback? onToggleParking = choosing != null
+        ? null
+        : _toggleParkingLayer;
+    // A voce si segnala anche durante la navigazione, senza mani.
+    final VoidCallback? onVoiceReport =
+        _speechInput.isSupported && choosing == null && Backend.userId != null
+        ? _reportByVoice
+        : null;
+    final panPlacement = a11y.showPanArrows
+        ? placePanPad(
+            screen: MediaQuery.sizeOf(context),
+            topReserved:
+                (_topPanelBottom ?? MediaQuery.paddingOf(context).top + 200) +
+                8,
+            controlsBottom: controlsBottom,
+            compass: showCompass,
+            buttons:
+                1 +
+                (onToggleParking == null ? 0 : 1) +
+                (onReport == null ? 0 : 1) +
+                (onVoiceReport == null ? 0 : 1),
+            bottomCardTop: _bottomCardTop,
+          )
+        : const PanPadPlacement(PanPadLayout.hidden, 64);
+    if (a11y.showPanArrows) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureOverlays());
+    }
 
     final children = <Widget>[
       _buildMap(context),
@@ -3535,6 +3616,8 @@ class _MapScreenState extends State<MapScreen>
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: Column(
+              key: _topPanelKey,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
@@ -3678,13 +3761,14 @@ class _MapScreenState extends State<MapScreen>
         children.add(
           Positioned(
             left: 12,
-            right: 64,
+            right: panPlacement.cardRightInset,
             bottom: 24,
             child: SafeArea(
               top: false,
               child: Align(
                 alignment: Alignment.bottomLeft,
                 child: ConstrainedBox(
+                  key: _promptCardKey,
                   constraints: const BoxConstraints(maxWidth: 480),
                   child: prompt,
                 ),
@@ -3704,12 +3788,7 @@ class _MapScreenState extends State<MapScreen>
         child: MapControls(
           // Il pulsante della bussola compare quando serve: in navigazione,
           // con la bussola che risponde o con la mappa già ruotata.
-          compass:
-              choosing == null &&
-                  (_isNavigating ||
-                      _deviceHeading != null ||
-                      _headingUp ||
-                      isRotated(_mapRotation))
+          compass: showCompass
               ? CompassButton(
                   mapRotation: _mapRotation,
                   headingUp: _headingUp,
@@ -3723,25 +3802,19 @@ class _MapScreenState extends State<MapScreen>
           canZoomIn: _canZoomIn,
           canZoomOut: _canZoomOut,
           // Frecce anche mentre si sceglie un punto sulla mappa: portano il
-          // segnaposto al centro senza trascinare.
-          showPanArrows: a11y.showPanArrows,
+          // segnaposto al centro senza trascinare. Sugli schermi bassi in
+          // una riga, o nascoste se non c'è posto.
+          showPanArrows: panPlacement.layout != PanPadLayout.hidden,
+          compactPanArrows: panPlacement.layout == PanPadLayout.row,
           onPan: _pan,
           mapRotation: _mapRotation,
           onLocate: () => _locateUser(showErrors: true),
           isLocating: _isLocatingUser,
-          onReport: _isNavigating || choosing != null || !Backend.available
-              ? null
-              : _reportHere,
-          onToggleParking: choosing != null ? null : _toggleParkingLayer,
+          onReport: onReport,
+          onToggleParking: onToggleParking,
           showsParking: _showParkingLayer,
           isLoadingParking: _isLoadingParkings,
-          // A voce si segnala anche durante la navigazione, senza mani.
-          onVoiceReport:
-              _speechInput.isSupported &&
-                  choosing == null &&
-                  Backend.userId != null
-              ? _reportByVoice
-              : null,
+          onVoiceReport: onVoiceReport,
           isListening: _isListening,
         ),
       ),
@@ -3758,13 +3831,14 @@ class _MapScreenState extends State<MapScreen>
       children.add(
         Positioned(
           left: 12,
-          right: 64,
+          right: panPlacement.cardRightInset,
           bottom: 24,
           child: SafeArea(
             top: false,
             child: Align(
               alignment: Alignment.bottomLeft,
               child: ConstrainedBox(
+                key: _tripCardKey,
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: ResumeTripCard(
                   destination: pendingTrip.label,
@@ -3884,7 +3958,7 @@ class _MapScreenState extends State<MapScreen>
     return Scaffold(
       backgroundColor: colors.background,
       resizeToAvoidBottomInset: false,
-      body: Stack(children: children),
+      body: Stack(key: _stackKey, children: children),
     );
   }
 
@@ -3912,6 +3986,7 @@ class _MapScreenState extends State<MapScreen>
           child: Align(
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
+              key: _topPanelKey,
               constraints: const BoxConstraints(maxWidth: kSearchPanelMaxWidth),
               child: ChooseOnMapBar(
                 isStart: isStart,

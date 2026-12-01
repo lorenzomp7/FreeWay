@@ -73,7 +73,8 @@ class _MapAccessibilitySheetState extends State<MapAccessibilitySheet> {
               title: const Text('Frecce sulla mappa'),
               subtitle: const Text(
                 'Sposta la mappa a nord, sud, est e ovest senza trascinarla. '
-                'Con il lettore di schermo compaiono da sole.',
+                'Su Android e iPhone compaiono da sole con il lettore di '
+                'schermo.',
               ),
               onChanged: (value) {
                 setState(() => _arrows = value);

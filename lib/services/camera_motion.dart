@@ -158,6 +158,13 @@ bool isRotated(double rotation) {
   return r > 0.5 && r < 359.5;
 }
 
+/// Vero se il pulsante + può ancora ingrandire: falso allo zoom massimo
+/// (con un centesimo di tolleranza per gli arrotondamenti dell'animazione).
+bool zoomInAllowed(double zoom, double maxZoom) => zoom < maxZoom - 0.01;
+
+/// Vero se il pulsante − può ancora ridurre: falso allo zoom minimo.
+bool zoomOutAllowed(double zoom, double minZoom) => zoom > minZoom + 0.01;
+
 /// Zoom dopo un pizzico sul touchpad o Ctrl + rotellina: il browser manda un
 /// fattore di scala (2 = il doppio) e un livello di zoom in più lo raddoppia.
 double zoomAfterScale(

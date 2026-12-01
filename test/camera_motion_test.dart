@@ -199,6 +199,17 @@ void main() {
     });
   });
 
+  test('zoomInAllowed e zoomOutAllowed: pulsanti spenti ai limiti', () {
+    expect(zoomInAllowed(18, 19), isTrue);
+    expect(zoomInAllowed(18.995, 19), isFalse);
+    expect(zoomInAllowed(19, 19), isFalse);
+    expect(zoomOutAllowed(4, 3), isTrue);
+    expect(zoomOutAllowed(3.005, 3), isFalse);
+    expect(zoomOutAllowed(3, 3), isFalse);
+    // A metà strada entrambi attivi.
+    expect(zoomInAllowed(13, 19) && zoomOutAllowed(13, 3), isTrue);
+  });
+
   group('zoomAfterScale', () {
     test('scala 2 = un livello in più, 0,5 = uno in meno', () {
       expect(zoomAfterScale(14, 2, 3, 19), closeTo(15, 1e-9));
