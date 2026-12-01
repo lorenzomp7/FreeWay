@@ -183,6 +183,8 @@ await check('conferma sul posto dopo una da remoto senza toglierla rifiutata', a
 await check('conferma sul posto dopo una da remoto, spostandola', assertSucceeds(vote(remo, 'remo', 'v1', 'confirmedBy', 'lastConfirmedAt', { confirmedRemoteBy: arrayRemove('remo') })));
 await check('conferma da remoto dopo una sul posto rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
 await check('altro utente conferma da remoto', assertSucceeds(vote(remo2, 'remo2', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
+await seed('v4', base('z', { confirmedRemoteBy: ['x', 'y'] }));
+await check('conferma sul posto «vecchio formato» con voti da remoto di altri', assertSucceeds(vote(remo3, 'remo3', 'v4', 'confirmedBy', 'lastConfirmedAt')));
 await check('conferma sul posto che toglie la remota di un altro rifiutata', assertFails(vote(remo3, 'remo3', 'v1', 'confirmedBy', 'lastConfirmedAt', { confirmedRemoteBy: arrayRemove('remo2') })));
 await check('«non c\'è più» da remoto', assertSucceeds(vote(remo2, 'remo2', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt')));
 await check('secondo «non c\'è più» da remoto rifiutato', assertFails(vote(remo2, 'remo2', 'v1', 'notThereRemoteBy', 'lastRemoteVoteAt')));
@@ -295,54 +297,65 @@ const seedPhoto = async (id, owner) => {
 };
 // Legge una segnalazione senza regole (per controllare il risultato).
 const raw = async id => { let data; await env.withSecurityRulesDisabled(async c => { data = (await getDoc(doc(c.firestore(), 'segnalazioni/' + id))).data(); }); return data; };
+const expectField = async (id, field, value) => { const data = await raw(id); if (data[field] !== value) throw new Error(`${field} = ${data[field]}, atteso ${value}`); };
 const ph = ctx('ph', 'password');
 const r1 = ctx('r1', 'password');
 const r2 = ctx('r2', 'password');
+const r3 = ctx('r3', 'password');
 const g3 = ctx('g3', 'anonymous');
 const g4 = ctx('g4', 'anonymous');
 const g5 = ctx('g5', 'anonymous');
 const adminDb = ctx('admin1', 'password');
-for (const id of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']) await seedPhoto(id, 'ph');
+for (const id of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8']) await seedPhoto(id, 'ph');
 await seed('nf1', base('ph'));
 await seed('u1', base('ph'));
 
-await check('ospite «persona» nasconde subito la foto', assertSucceeds(flag(g3, 'g3', 'f1', 'persona', photoFlag('g3', false, true), { guest: true })));
+// Motivi gravi: nascondono subito solo da un account registrato (D1).
+await check('ospite «persona» non nasconde da solo', assertFails(flag(g3, 'g3', 'f1', 'persona', photoFlag('g3', false, true), { guest: true })));
+await check('ospite «persona» conta come una segnalazione', assertSucceeds(flag(g3, 'g3', 'f1', 'persona', photoFlag('g3', false, false), { guest: true })));
 await ageFlag('g3');
-await check('stesso utente non segnala due volte', assertFails(flag(g3, 'g3', 'f1', 'offensiva', photoFlag('g3', false, true), { guest: true })));
-await check('«persona» che non nasconde la foto rifiutata', assertFails(flag(r1, 'r1', 'f2', 'persona', photoFlag('r1', true, false))));
-await check('prima «non aggiornata» che nasconde la foto rifiutata', assertFails(flag(r1, 'r1', 'f2', 'non_aggiornata', photoFlag('r1', true, true))));
-await check('prima «non aggiornata» non nasconde', assertSucceeds(flag(r1, 'r1', 'f2', 'non_aggiornata', photoFlag('r1', true, false))));
-await check('seconda da registrato che non nasconde rifiutata', assertFails(flag(r2, 'r2', 'f2', 'non_pertinente', photoFlag('r2', true, false))));
-await check('seconda da registrato nasconde la foto', assertSucceeds(flag(r2, 'r2', 'f2', 'non_pertinente', photoFlag('r2', true, true))));
+await check('stesso utente non segnala due volte', assertFails(flag(g3, 'g3', 'f1', 'offensiva', photoFlag('g3', false, false), { guest: true })));
+await check('registrato «persona» che non nasconde rifiutato', assertFails(flag(r1, 'r1', 'f2', 'persona', photoFlag('r1', true, false))));
+await check('registrato «persona» nasconde subito', assertSucceeds(flag(r1, 'r1', 'f2', 'persona', photoFlag('r1', true, true))));
+await check('seconda da registrato dopo un ospite che non nasconde rifiutata', assertFails(flag(r3, 'r3', 'f1', 'non_aggiornata', photoFlag('r3', true, false))));
+await check('seconda da registrato dopo un ospite nasconde', assertSucceeds(flag(r3, 'r3', 'f1', 'non_aggiornata', photoFlag('r3', true, true))));
+await check('foto già nascosta non si segnala', assertFails(flag(r2, 'r2', 'f2', 'non_aggiornata', photoFlag('r2', true, true))));
+
+// Motivi normali: due persone, almeno una registrata.
+await check('prima «non aggiornata» che nasconde rifiutata', assertFails(flag(r2, 'r2', 'f3', 'non_aggiornata', photoFlag('r2', true, true))));
+await check('prima «non aggiornata» non nasconde', assertSucceeds(flag(r2, 'r2', 'f3', 'non_aggiornata', photoFlag('r2', true, false))));
+await check('seconda che non nasconde rifiutata', assertFails(flag(g4, 'g4', 'f3', 'non_pertinente', photoFlag('g4', true, false), { guest: true })));
+await check('seconda (ospite dopo un registrato) nasconde', assertSucceeds(flag(g4, 'g4', 'f3', 'non_pertinente', photoFlag('g4', true, true), { guest: true })));
 await ageFlag('g3');
-await check('prima segnalazione di un ospite', assertSucceeds(flag(g3, 'g3', 'f3', 'non_aggiornata', photoFlag('g3', false, false), { guest: true })));
-await check('due ospiti non nascondono la foto (D1)', assertFails(flag(g4, 'g4', 'f3', 'non_pertinente', photoFlag('g4', false, true), { guest: true })));
-await check('ospite che si dice registrato rifiutato', assertFails(flag(g5, 'g5', 'f3', 'non_pertinente', photoFlag('g5', true, true), { guest: true })));
-await check('secondo ospite: la foto resta visibile', assertSucceeds(flag(g4, 'g4', 'f3', 'non_pertinente', photoFlag('g4', false, false), { guest: true })));
+await check('prima segnalazione di un ospite', assertSucceeds(flag(g3, 'g3', 'f4', 'non_aggiornata', photoFlag('g3', false, false), { guest: true })));
+await check('due ospiti non nascondono la foto (D1)', assertFails(flag(g5, 'g5', 'f4', 'non_pertinente', photoFlag('g5', false, true), { guest: true })));
+await check('ospite che si dice registrato rifiutato', assertFails(flag(g5, 'g5', 'f4', 'non_pertinente', photoFlag('g5', true, false), { guest: true })));
+await check('secondo ospite: la foto resta visibile', assertSucceeds(flag(g5, 'g5', 'f4', 'non_pertinente', photoFlag('g5', false, false), { guest: true })));
 await ageFlag('r1');
-await check('poi un registrato la nasconde', assertSucceeds(flag(r1, 'r1', 'f3', 'non_aggiornata', photoFlag('r1', true, true))));
-await ageFlag('r1');
-await check('prima da registrato su f4', assertSucceeds(flag(r1, 'r1', 'f4', 'non_aggiornata', photoFlag('r1', true, false))));
+await check('poi un registrato la nasconde', assertSucceeds(flag(r1, 'r1', 'f4', 'non_aggiornata', photoFlag('r1', true, true))));
+await check('autrice non segnala la propria foto', assertFails(flag(ph, 'ph', 'f5', 'persona', photoFlag('ph', true, true))));
+
+// Documenti di moderazione non validi (r2 su f5, altrimenti accettato).
+await ageFlag('r2');
+await check('motivo inventato rifiutato', assertFails(flag(r2, 'r2', 'f5', 'brutta', photoFlag('r2', true, false))));
+await check('id di moderazione altrui rifiutato', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { flagId: 'f5_r9' })));
+await check('moderazione a nome di altri rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { extraFlag: { userId: 'r1' } })));
+await check('moderazione con ora del client rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { extraFlag: { timestamp: Timestamp.fromMillis(0) } })));
+await check('moderazione con campo extra rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { extraFlag: { nota: 'x' } })));
+await check('registrato che si dice ospite rifiutato', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { guest: true })));
 await ageFlag('g4');
-await check('ospite dopo un registrato nasconde la foto', assertSucceeds(flag(g4, 'g4', 'f4', 'non_pertinente', photoFlag('g4', true, true), { guest: true })));
-await check('autrice non segnala la propria foto', assertFails(flag(ph, 'ph', 'f4', 'persona', photoFlag('ph', true, true))));
-await ageFlag('r2');
-await check('motivo inventato rifiutato', assertFails(flag(r2, 'r2', 'f4', 'brutta', photoFlag('r2', true, true))));
-await check('id di moderazione altrui rifiutato', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true), { flagId: 'f4_r9' })));
-await check('moderazione a nome di altri rifiutata', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true), { extraFlag: { userId: 'r1' } })));
-await check('moderazione con ora del client rifiutata', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true), { extraFlag: { timestamp: Timestamp.fromMillis(0) } })));
-await check('moderazione con campo extra rifiutata', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true), { extraFlag: { nota: 'x' } })));
-await check('registrato che si dice ospite rifiutato', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true), { guest: true })));
-await check('ospite che si dice registrato (guest false) rifiutato', assertFails(flag(g5, 'g5', 'f4', 'non_aggiornata', photoFlag('g5', true, true))));
-await check('photoFlaggedBy senza moderazione rifiutato', assertFails(updateDoc(doc(r2, 'segnalazioni/f4'), photoFlag('r2', true, true))));
-await check('moderazione senza photoFlaggedBy rifiutata', assertFails(flag(r2, 'r2', 'f4', 'non_aggiornata', null)));
+await check('ospite che si dice registrato (guest false) rifiutato', assertFails(flag(g4, 'g4', 'f5', 'non_aggiornata', photoFlag('g4', false, false))));
+await check('photoFlaggedBy senza moderazione rifiutato', assertFails(updateDoc(doc(r2, 'segnalazioni/f5'), photoFlag('r2', true, false))));
+await check('moderazione senza photoFlaggedBy rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', null)));
 await check('motivo della foto su segnalazione senza foto rifiutato', assertFails(flag(r2, 'r2', 'nf1', 'persona', photoFlag('r2', true, true))));
-await check('segnalazione della foto da registrato', assertSucceeds(flag(r2, 'r2', 'f4', 'non_aggiornata', photoFlag('r2', true, true))));
-await check('seconda segnalazione di contenuti subito dopo rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false))));
+await check('segnalazione della foto da registrato', assertSucceeds(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false))));
+await check('seconda segnalazione di contenuti subito dopo rifiutata', assertFails(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))));
 await ageFlag('r2', 20);
-await check('dopo 20 s ancora rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false))));
+await check('dopo 20 s ancora rifiutata', assertFails(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))));
 await ageFlag('r2');
-await check('dopo 31 s accettata', assertSucceeds(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false))));
+await check('dopo 31 s accettata', assertSucceeds(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))));
+
+// «Falsa o non affidabile».
 await ageFlag('r1');
 await check('«falsa» con documento di moderazione', assertSucceeds(flag(r1, 'r1', 'u1', 'falsa', { unreliableBy: arrayUnion('r1') })));
 await check('«falsa» senza moderazione rifiutata', assertFails(updateDoc(doc(r2, 'segnalazioni/u1'), { unreliableBy: arrayUnion('r2') })));
@@ -351,41 +364,59 @@ await check('«falsa» che tocca photoHidden rifiutata', assertFails(flag(r2, 'r
 await check('«falsa» senza unreliableBy rifiutata', assertFails(flag(r2, 'r2', 'u1', 'falsa', null)));
 await check('«falsa» sulla propria rifiutata', assertFails(flag(ph, 'ph', 'u1', 'falsa', { unreliableBy: arrayUnion('ph') })));
 
+// Ritiro (GDPR) e nuova segnalazione senza un documento di moderazione nuovo.
+await check('ritiro da unreliableBy', assertSucceeds(updateDoc(doc(r1, 'segnalazioni/u1'), { unreliableBy: arrayRemove('r1') })));
+await ageFlag('r1');
+await check('ritiro e nuova «falsa» senza documento di moderazione rifiutata', assertFails(updateDoc(doc(r1, 'segnalazioni/u1'), { unreliableBy: arrayUnion('r1') })));
+await check('ritiro e nuova «falsa» sopra il vecchio documento rifiutata', assertFails(flag(r1, 'r1', 'u1', 'falsa', { unreliableBy: arrayUnion('r1') })));
+await check('registrato che si ritira senza azzerare photoFlagRegistered rifiutato', assertFails(updateDoc(doc(r2, 'segnalazioni/f6'), { photoFlaggedBy: arrayRemove('r2') })));
+await check('registrato si ritira dalla foto e azzera photoFlagRegistered', assertSucceeds(updateDoc(doc(r2, 'segnalazioni/f6'), { photoFlaggedBy: arrayRemove('r2'), photoFlagRegistered: false })));
+await check('photoFlagRegistered azzerato', expectField('f6', 'photoFlagRegistered', false));
+await ageFlag('r2');
+await check('ritiro e nuova segnalazione della foto senza documento di moderazione rifiutata', assertFails(updateDoc(doc(r2, 'segnalazioni/f6'), photoFlag('r2', true, false))));
+await check('ritiro e nuova segnalazione della foto sopra il vecchio documento rifiutata', assertFails(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))));
+await ageFlag('g4');
+await check('dopo il ritiro un ospite da solo non nasconde', assertSucceeds(flag(g4, 'g4', 'f6', 'non_aggiornata', photoFlag('g4', false, false), { guest: true })));
+await check('ospite che si ritira e tocca photoFlagRegistered rifiutato', assertFails(updateDoc(doc(g3, 'segnalazioni/f4'), { photoFlaggedBy: arrayRemove('g3'), photoFlagRegistered: false })));
+await check('ospite si ritira dalla foto', assertSucceeds(updateDoc(doc(g3, 'segnalazioni/f4'), { photoFlaggedBy: arrayRemove('g3') })));
+await check('il ritiro non toglie photoHidden', expectField('f4', 'photoHidden', true));
+
 // Foto nascosta: la vedono solo l'autrice e l'amministratore.
 await admin();
-await check('foto nascosta: gli altri non la leggono', assertFails(getDoc(doc(r2, 'foto/f1'))));
-await check('foto nascosta: l\'autrice la legge', assertSucceeds(getDoc(doc(ph, 'foto/f1'))));
-await check('foto nascosta: l\'amministratore la legge', assertSucceeds(getDoc(doc(adminDb, 'foto/f1'))));
-await check('foto visibile: gli altri la leggono', assertSucceeds(getDoc(doc(r2, 'foto/f6'))));
+await check('foto nascosta: gli altri non la leggono', assertFails(getDoc(doc(r2, 'foto/f2'))));
+await check('foto nascosta: l\'autrice la legge', assertSucceeds(getDoc(doc(ph, 'foto/f2'))));
+await check('foto nascosta: l\'amministratore la legge', assertSucceeds(getDoc(doc(adminDb, 'foto/f2'))));
+await check('foto visibile: gli altri la leggono', assertSucceeds(getDoc(doc(r2, 'foto/f7'))));
 await check('neanche l\'amministratore elenca le foto', assertFails(getDocs(collection(adminDb, 'foto'))));
 
 // Documenti di moderazione.
 await check('chi ha segnalato legge la propria', assertSucceeds(getDoc(doc(g3, 'moderazione/f1_g3'))));
 await check('gli altri non la leggono', assertFails(getDoc(doc(r2, 'moderazione/f1_g3'))));
 await check('chi ha segnalato elenca le proprie', assertSucceeds(getDocs(query(collection(g3, 'moderazione'), where('userId', '==', 'g3')))));
-await check('l\'amministratore elenca quelle di una segnalazione', assertSucceeds(getDocs(query(collection(adminDb, 'moderazione'), where('reportId', '==', 'f2')))));
+await check('l\'amministratore elenca quelle di una segnalazione', assertSucceeds(getDocs(query(collection(adminDb, 'moderazione'), where('reportId', '==', 'f3')))));
 await check('un ospite non elenca la moderazione', assertFails(getDocs(collection(g3, 'moderazione'))));
 await check('moderazione non modificabile', assertFails(updateDoc(doc(g3, 'moderazione/f1_g3'), { reason: 'offensiva' })));
-await check('gli altri non la cancellano', assertFails(deleteDoc(doc(r2, 'moderazione/f3_g4'))));
-await check('l\'amministratore la cancella', assertSucceeds(deleteDoc(doc(adminDb, 'moderazione/f3_g3'))));
+await check('gli altri non la cancellano', assertFails(deleteDoc(doc(r2, 'moderazione/f1_r3'))));
+await check('l\'amministratore la cancella', assertSucceeds(deleteDoc(doc(adminDb, 'moderazione/f4_g5'))));
 await check('chi ha segnalato la cancella', assertSucceeds(deleteDoc(doc(g4, 'moderazione/f3_g4'))));
 
 // Controllo dell'amministratore.
-const keep = db => { const b = writeBatch(db); b.delete(doc(db, 'moderazione/f2_r1')); b.delete(doc(db, 'moderazione/f2_r2')); b.update(doc(db, 'segnalazioni/f2'), { photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'ok', photoReviewedAt: serverTimestamp() }); return b.commit(); };
-await check('un utente non rimette visibile la foto', assertFails(keep(r2)));
-await check('un utente non toglie photoHidden', assertFails(updateDoc(doc(r2, 'segnalazioni/f1'), { photoHidden: false })));
-await check('un utente non cambia photoReview', assertFails(updateDoc(doc(r2, 'segnalazioni/f3'), { photoReview: 'ok', photoReviewedAt: serverTimestamp() })));
-await check('revisione con esito inventato rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f1'), { photoReview: 'forse', photoReviewedAt: serverTimestamp() })));
-await check('revisione con ora del client rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f1'), { photoReview: 'ok', photoReviewedAt: Timestamp.fromMillis(0) })));
-await check('l\'amministratore rimette visibile la foto', assertSucceeds(keep(adminDb)));
-await check('l\'amministratore elimina la foto', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'foto/f3')); b.update(doc(adminDb, 'segnalazioni/f3'), { hasPhoto: false, photoHidden: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp() }); return b.commit(); })()));
-await check('chi non è amministratore non elimina la foto altrui', assertFails(writeBatch(r2).delete(doc(r2, 'foto/f4')).commit()));
-await check('l\'amministratore toglie la segnalazione dalla mappa', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f4'), { resolvedAt: serverTimestamp(), resolvedBy: 'admin1' })));
+const reviewOk = () => ({ photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'ok', photoReviewedAt: serverTimestamp() });
+await check('un utente non rimette visibile la foto', assertFails(updateDoc(doc(r2, 'segnalazioni/f3'), reviewOk())));
+await check('un utente non toglie photoHidden', assertFails(updateDoc(doc(r2, 'segnalazioni/f2'), { photoHidden: false })));
+await check('un utente non cambia photoReview', assertFails(updateDoc(doc(r2, 'segnalazioni/f4'), { photoReview: 'ok', photoReviewedAt: serverTimestamp() })));
+await check('un utente non toglie hasPhoto', assertFails(updateDoc(doc(r2, 'segnalazioni/f7'), { hasPhoto: false })));
+await check('revisione con esito inventato rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f2'), { photoReview: 'forse', photoReviewedAt: serverTimestamp() })));
+await check('revisione con ora del client rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f2'), { photoReview: 'ok', photoReviewedAt: Timestamp.fromMillis(0) })));
+await check('l\'amministratore rimette visibile la foto', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'moderazione/f3_r2')); b.update(doc(adminDb, 'segnalazioni/f3'), reviewOk()); return b.commit(); })()));
+await check('l\'amministratore elimina la foto e archivia le segnalazioni', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'foto/f2')); b.delete(doc(adminDb, 'moderazione/f2_r1')); b.update(doc(adminDb, 'segnalazioni/f2'), { hasPhoto: false, photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp() }); return b.commit(); })()));
+await check('chi non è amministratore non elimina la foto altrui', assertFails(writeBatch(r2).delete(doc(r2, 'foto/f7')).commit()));
+await check('l\'amministratore toglie la segnalazione dalla mappa', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f4'), { resolvedAt: serverTimestamp(), resolvedBy: 'admin1', photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
 await check('l\'amministratore archivia «non affidabile»', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/u1'), { unreliableBy: [] })));
 await check('l\'amministratore non cambia il tipo', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f5'), { type: 'Altro' })));
-await ageFlag('r1');
-await check('dopo il controllo «persona» da sola non nasconde (D2)', assertFails(flag(r1, 'r1', 'f2', 'persona', photoFlag('r1', true, true))));
-await check('dopo il controllo «persona» si registra senza nascondere', assertSucceeds(flag(r1, 'r1', 'f2', 'persona', photoFlag('r1', true, false))));
+await ageFlag('r2');
+await check('dopo il controllo «persona» da sola non nasconde (D2)', assertFails(flag(r2, 'r2', 'f3', 'persona', photoFlag('r2', true, true))));
+await check('dopo il controllo «persona» si registra senza nascondere', assertSucceeds(flag(r2, 'r2', 'f3', 'persona', photoFlag('r2', true, false))));
 
 // Amministratori: creati solo dalla console.
 await check('nessuno si fa amministratore', assertFails(setDoc(doc(r2, 'amministratori/r2'), {})));
@@ -399,11 +430,11 @@ await check('nessuno elenca gli amministratori', assertFails(getDocs(collection(
 await seed('w1', base('ph', { hasPhoto: true, photoFlaggedBy: ['wd2', 'x'], photoHidden: true, unreliableBy: ['wd2'] }));
 const wd2 = ctx('wd2', 'anonymous');
 await check('ritiro da photoFlaggedBy', assertSucceeds(updateDoc(doc(wd2, 'segnalazioni/w1'), { photoFlaggedBy: arrayRemove('wd2') })));
-await check('il ritiro non toglie photoHidden', (async () => { const data = await raw('w1'); if (data.photoHidden !== true) throw new Error('photoHidden tolto'); })());
-await check('ritiro da unreliableBy', assertSucceeds(updateDoc(doc(wd2, 'segnalazioni/w1'), { unreliableBy: arrayRemove('wd2') })));
+await check('il ritiro lascia nascosta la foto', expectField('w1', 'photoHidden', true));
+await check('ritiro da unreliableBy di un ospite', assertSucceeds(updateDoc(doc(wd2, 'segnalazioni/w1'), { unreliableBy: arrayRemove('wd2') })));
 await check('ritiro che toglie photoHidden rifiutato', assertFails(updateDoc(doc(wd2, 'segnalazioni/w1'), { photoHidden: false })));
 await ageFlag('r2');
-await check('limiti cancellati subito dopo una segnalazione di contenuti rifiutati', (async () => { await assertSucceeds(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))); await assertFails(deleteDoc(doc(r2, 'limiti/r2'))); })());
+await check('limiti cancellati subito dopo una segnalazione di contenuti rifiutati', (async () => { await assertSucceeds(flag(r2, 'r2', 'f8', 'non_aggiornata', photoFlag('r2', true, false))); await assertFails(deleteDoc(doc(r2, 'limiti/r2'))); })());
 await check('limiti cancellati dopo 31 s', (async () => { await ageFlag('r2'); await assertSucceeds(deleteDoc(doc(r2, 'limiti/r2'))); })());
 
 await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));

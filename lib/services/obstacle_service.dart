@@ -289,7 +289,8 @@ class ObstacleService {
   /// di [uid] di tipo [kind] dato da [band]: non le proprie e non quelle su
   /// cui ha già votato (sul posto basta l'elenco sul posto: un voto da
   /// remoto si sposta). «Grazie» va a una segnalazione per autore;
-  /// [VoteKind.resolve] le prende tutte, anche le proprie.
+  /// [VoteKind.resolve] prende tutte quelle del tipo principale, anche le
+  /// proprie.
   @visibleForTesting
   static List<String> voteTargets(
     Obstacle obstacle,
@@ -325,9 +326,11 @@ class ObstacleService {
             if (authors.add(d.userId!)) d,
         ];
       }(),
+      // «Non c'è più» risolve solo le segnalazioni del tipo principale: in
+      // un gruppo di tipi diversi le altre restano sulla mappa.
       VoteKind.resolve => [
         for (final d in obstacle.documents)
-          if (!d.isResolved) d,
+          if (!d.isResolved && d.type == obstacle.type) d,
       ],
     };
     return [for (final d in docs) d.id];
@@ -418,8 +421,8 @@ class ObstacleService {
     required VoteBand band,
   }) => _vote(obstacle, userId, VoteKind.pass, band, pass: vote);
 
-  /// "L'ostacolo non c'è più": le segnalazioni (tutte quelle del gruppo)
-  /// diventano risolte e spariscono dalla mappa, ma restano salvate e chi le
+  /// "L'ostacolo non c'è più": le segnalazioni del tipo principale (in un
+  /// gruppo, vedi [voteTargets]) diventano risolte e spariscono dalla mappa, ma restano salvate e chi le
   /// ha fatte tiene i punti. Aggiorna anche `limiti/{uid}` (le regole lo
   /// chiedono sulle segnalazioni altrui). Se le regole pubblicate non
   /// conoscono ancora le segnalazioni risolte, una segnalazione singola si

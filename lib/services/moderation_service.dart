@@ -12,10 +12,12 @@ import '../models/obstacle.dart';
 // controllano che le tre scritture siano coerenti.
 //
 // - «Persona o targa riconoscibile» e «Contenuto offensivo» nascondono la
-//   foto alla prima segnalazione, finché l'amministratore non l'ha già
-//   controllata e tenuta (photoReview 'ok'): da lì ne servono due.
+//   foto alla prima segnalazione se chi segnala ha un account registrato,
+//   finché l'amministratore non l'ha già controllata e tenuta (photoReview
+//   'ok'): da lì ne servono due. Da un ospite contano come una delle due.
 // - «Non pertinente» e «Non aggiornata» la nascondono con due persone
-//   diverse, di cui almeno una con un account registrato.
+//   diverse, di cui almeno una con un account registrato (D1).
+// - Una foto già nascosta non si segnala più.
 // - «Falsa o non affidabile» abbassa l'affidabilità mostrata (peso 0,5) e
 //   non nasconde nulla.
 //
@@ -76,6 +78,16 @@ enum FlagOutcome {
   lessReliable,
 }
 
+/// La segnalazione è cambiata mentre si inviava la segnalazione di
+/// contenuti (per esempio un'altra persona ha nascosto la foto), anche
+/// dopo aver riletto il documento e riprovato.
+class FlagConflictException implements Exception {
+  const FlagConflictException();
+
+  @override
+  String toString() => 'La segnalazione è cambiata nel frattempo';
+}
+
 /// Una segnalazione da controllare nella vista dell'amministratore.
 typedef ModerationFlag = ({
   String userId,
@@ -124,17 +136,17 @@ class ModerationService {
   };
 
   /// Se la segnalazione della foto di [doc] per [reason] la nasconde subito:
-  /// la foto è già nascosta; oppure un motivo grave non ancora controllato
-  /// (D2); oppure è la seconda persona e almeno una ha un account (D1).
+  /// un motivo grave da un account registrato non ancora controllato (D1,
+  /// D2), oppure la seconda persona con almeno un account tra le due (D1).
+  /// Il motivo grave di un ospite conta come una segnalazione normale.
   @visibleForTesting
   static bool hidesPhotoNow(
     Obstacle doc,
     FlagReason reason, {
     required bool guest,
   }) {
-    if (doc.photoHidden) return true;
     if (!reason.photo) return false;
-    if (reason.immediate && doc.photoReview != 'ok') return true;
+    if (reason.immediate && !guest && doc.photoReview != 'ok') return true;
     final flaggers = doc.photoFlaggedBy.length + 1;
     final registered = doc.photoFlagRegistered || !guest;
     return flaggers >= 2 && registered;
@@ -144,7 +156,50 @@ class ModerationService {
   /// della foto va alla segnalazione con la foto ([Obstacle.photoDocument]);
   /// «falsa» a ognuna delle segnalazioni altrui del gruppo, con un documento
   /// di moderazione ciascuna. Tutto in una scrittura.
+  ///
+  /// Se le regole rifiutano la scrittura (di solito perché nel frattempo la
+  /// segnalazione è cambiata), rilegge i documenti e riprova una volta; se
+  /// non si può più segnalare o la scrittura viene rifiutata di nuovo,
+  /// lancia [FlagConflictException].
   Future<FlagOutcome> flag(
+    Obstacle obstacle,
+    String uid,
+    FlagReason reason, {
+    required bool guest,
+  }) async {
+    try {
+      return await _flagOnce(obstacle, uid, reason, guest: guest);
+    } on FirebaseException catch (error) {
+      if (error.code != 'permission-denied') rethrow;
+    }
+    final fresh = await _reread(obstacle);
+    if (fresh == null ||
+        !(reason.photo
+            ? fresh.canFlagPhotoBy(uid)
+            : fresh.canFlagReportBy(uid))) {
+      throw const FlagConflictException();
+    }
+    try {
+      return await _flagOnce(fresh, uid, reason, guest: guest);
+    } on FirebaseException catch (error) {
+      if (error.code != 'permission-denied') rethrow;
+      throw const FlagConflictException();
+    }
+  }
+
+  /// Le segnalazioni di [obstacle] come sono ora su Firestore (`null` se
+  /// non ne resta nessuna).
+  Future<Obstacle?> _reread(Obstacle obstacle) async {
+    final docs = <Obstacle>[];
+    for (final d in obstacle.documents) {
+      final snapshot = await _reports.doc(d.id).get();
+      final data = snapshot.data();
+      if (data != null) docs.add(Obstacle.fromMap(d.id, data));
+    }
+    return docs.isEmpty ? null : Obstacle.merged(docs);
+  }
+
+  Future<FlagOutcome> _flagOnce(
     Obstacle obstacle,
     String uid,
     FlagReason reason, {
@@ -230,51 +285,17 @@ class ModerationService {
     'photoReviewedAt': FieldValue.serverTimestamp(),
   };
 
-  /// «Mostra di nuovo la foto» su [doc]: la foto torna visibile e le
-  /// segnalazioni della foto ripartono da zero (si cancellano anche i loro
-  /// documenti di moderazione, così chi l'aveva segnalata può farlo di
-  /// nuovo); da qui ne servono due anche per i motivi gravi (D2).
-  Future<void> keepPhoto(Obstacle doc) {
-    final batch = _firestore.batch();
-    for (final uid in doc.photoFlaggedBy) {
-      batch.delete(_flags.doc(flagId(doc.id, uid)));
-    }
-    batch.update(_reports.doc(doc.id), {
-      'photoHidden': false,
-      'photoFlaggedBy': <String>[],
-      'photoFlagRegistered': false,
-      ..._review('ok'),
-    });
-    return batch.commit();
-  }
-
-  /// «Elimina la foto»: la foto si cancella, la segnalazione resta.
-  Future<void> deletePhoto(String reportId) {
-    final batch = _firestore.batch()
-      ..delete(_firestore.collection('foto').doc(reportId))
-      ..update(_reports.doc(reportId), {
-        'hasPhoto': false,
-        'photoHidden': false,
-        ..._review('rimossa'),
-      });
-    return batch.commit();
-  }
-
-  /// «Togli la segnalazione dalla mappa»: diventa risolta a nome
-  /// dell'amministratore, come «L'ostacolo non c'è più».
-  Future<void> dismissReport(String reportId, String adminUid) =>
-      _reports.doc(reportId).update({
-        'resolvedAt': FieldValue.serverTimestamp(),
-        'resolvedBy': adminUid,
-      });
-
-  /// «Archivia le segnalazioni»: cancella i documenti di moderazione di
-  /// [reportId] e azzera gli elenchi di chi ha segnalato; se la foto è
-  /// nascosta resta nascosta.
-  Future<void> clearFlags(String reportId) async {
+  /// Cancella, a gruppi di 10 (per ognuno le regole leggono se si è
+  /// amministratori), i documenti di moderazione di [reportId]; con
+  /// [photoOnly] solo quelli dei motivi della foto.
+  Future<void> _deleteFlags(String reportId, {bool photoOnly = false}) async {
     final snapshot = await _flags.where('reportId', isEqualTo: reportId).get();
-    // A gruppi di 10: per ognuno le regole leggono se si è amministratori.
-    final docs = snapshot.docs;
+    final docs = [
+      for (final d in snapshot.docs)
+        if (!photoOnly ||
+            (FlagReason.fromId(d.data()['reason'])?.photo ?? true))
+          d,
+    ];
     for (var i = 0; i < docs.length; i += 10) {
       final chunk = _firestore.batch();
       for (final d in docs.skip(i).take(10)) {
@@ -282,13 +303,64 @@ class ModerationService {
       }
       await chunk.commit();
     }
-    final batch = _firestore.batch();
-    batch.update(_reports.doc(reportId), {
-      'photoFlaggedBy': <String>[],
-      'photoFlagRegistered': false,
+  }
+
+  /// Gli elenchi di chi ha segnalato la foto, azzerati.
+  static const Map<String, Object?> _noPhotoFlags = {
+    'photoFlaggedBy': <String>[],
+    'photoFlagRegistered': false,
+  };
+
+  /// «Mostra di nuovo la foto»: la foto torna visibile e le segnalazioni
+  /// della foto ripartono da zero (si cancellano anche i loro documenti di
+  /// moderazione, così chi l'aveva segnalata può farlo di nuovo); da qui ne
+  /// servono due anche per i motivi gravi (D2).
+  Future<void> keepPhoto(String reportId) async {
+    await _deleteFlags(reportId, photoOnly: true);
+    await _reports.doc(reportId).update({
+      'photoHidden': false,
+      ..._noPhotoFlags,
+      ..._review('ok'),
+    });
+  }
+
+  /// «Elimina la foto»: la foto si cancella, la segnalazione resta; le
+  /// segnalazioni della foto si archiviano, così esce da «Da controllare».
+  Future<void> deletePhoto(String reportId) async {
+    await _deleteFlags(reportId, photoOnly: true);
+    final batch = _firestore.batch()
+      ..delete(_firestore.collection('foto').doc(reportId))
+      ..update(_reports.doc(reportId), {
+        'hasPhoto': false,
+        'photoHidden': false,
+        ..._noPhotoFlags,
+        ..._review('rimossa'),
+      });
+    await batch.commit();
+  }
+
+  /// «Togli la segnalazione dalla mappa»: diventa risolta a nome
+  /// dell'amministratore, come «L'ostacolo non c'è più», e le sue
+  /// segnalazioni di contenuti si archiviano.
+  Future<void> dismissReport(String reportId, String adminUid) async {
+    await _deleteFlags(reportId);
+    await _reports.doc(reportId).update({
+      'resolvedAt': FieldValue.serverTimestamp(),
+      'resolvedBy': adminUid,
+      ..._noPhotoFlags,
       'unreliableBy': <String>[],
     });
-    await batch.commit();
+  }
+
+  /// «Archivia le segnalazioni»: cancella i documenti di moderazione di
+  /// [reportId] e azzera gli elenchi di chi ha segnalato; se la foto è
+  /// nascosta resta nascosta.
+  Future<void> clearFlags(String reportId) async {
+    await _deleteFlags(reportId);
+    await _reports.doc(reportId).update({
+      ..._noPhotoFlags,
+      'unreliableBy': <String>[],
+    });
   }
 
   /// Le segnalazioni da controllare tra [reports] (già lette dalla mappa,

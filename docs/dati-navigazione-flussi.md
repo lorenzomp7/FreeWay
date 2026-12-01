@@ -31,9 +31,14 @@ resta da decidere.
 - **Segnalazioni di contenuti** (punti 33 e 59): collezione `moderazione`,
   un documento per segnalazione e persona con motivo, ora, uid e se è un
   ospite; nella segnalazione gli elenchi `photoFlaggedBy` e `unreliableBy` e
-  i campi `photoHidden`, `photoFlagRegistered`, `photoReview`. Li leggono
-  solo chi ha segnalato e l'amministratore (collezione `amministratori`,
-  scritta a mano dalla console).
+  i campi `photoHidden`, `photoFlagRegistered`, `photoReview`. Gli elenchi
+  con gli uid, come quelli dei voti, sono nella segnalazione e quindi
+  leggibili da chiunque abbia fatto l'accesso (anche come ospite); privato è
+  solo il documento di moderazione col motivo, che leggono solo chi ha
+  segnalato e l'amministratore (collezione `amministratori`, scritta a mano
+  dalla console). I documenti di moderazione restano finché l'amministratore
+  decide (foto tenuta, eliminata, segnalazione tolta o archiviata) o finché
+  chi ha segnalato non elimina i propri dati.
 - **Risposte "Com'era l'ingresso?"**: collezione `ingressi`.
 - **Viaggi condivisi**: collezione `viaggi`, con posizione e destinazione, solo
   quando l'utente condivide il viaggio (al massimo 4 ore).
@@ -100,7 +105,8 @@ Alternative valutate:
     condivisi, limiti,
     dati del dispositivo (anche le mappe senza rete) e l'account (art. 17). Se Firebase chiede un accesso recente,
     l'app lo dice: si esce, si rientra e si ripete.
-- **Regole di Firestore** (con 14 nuovi test, 107 in tutto):
+- **Regole di Firestore** (259 test in tutto, punti 9, 32, 33 e 59
+  compresi):
   - le proprie segnalazioni si cancellano sempre, anche tutte insieme;
   - ognuno può ritirare il proprio uid da `confirmedBy`, `notThereBy`,
     `thankedBy`, `passYesBy`, `passHardBy`, `passNoBy`, dagli stessi elenchi

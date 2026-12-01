@@ -243,6 +243,56 @@ void main() {
       ]);
     });
 
+    test('con tipi diversi risolve solo il tipo principale', () {
+      final mixed = Obstacle.merged([
+        report('s1', step, origin, by: 'a'),
+        report('p1', potholes, at(3), by: 'b', minutes: 1),
+        report('s2', step, at(0, 3), by: 'c', minutes: 2),
+      ]);
+      expect(mixed.type, step);
+      expect(ObstacleService.voteTargets(mixed, 'x', VoteKind.resolve), [
+        's1',
+        's2',
+      ]);
+      // La buca resta: da sola è di nuovo un ostacolo sulla mappa.
+      final left = [
+        for (final d in mixed.documents)
+          if (d.id == 'p1') d,
+      ];
+      expect(groupObstacles(left).single.id, 'p1');
+    });
+
+    test('un gruppo è tolto dai voti solo se lo sono tutte le segnalazioni', () {
+      final voted = DateTime(2026, 11, 20);
+      Obstacle withVotes(String id, List<String> votes, int minutes) => Obstacle(
+        id: id,
+        position: origin,
+        type: step,
+        userId: 'u-$id',
+        reportedAt: day0.add(Duration(minutes: minutes)),
+        notThereBy: votes,
+        lastNotThereAt: votes.isEmpty ? null : voted,
+      );
+      // Un voto su ognuna: unendo gli elenchi sarebbero due, ma nessuna
+      // segnalazione è tolta.
+      final split = Obstacle.merged([
+        withVotes('a', ['x'], 0),
+        withVotes('b', ['y'], 1),
+      ]);
+      expect(split.notThereBy, hasLength(2));
+      expect(split.isDismissedByVotes, isFalse);
+      final both = Obstacle.merged([
+        withVotes('a', ['x', 'y'], 0),
+        withVotes('b', ['x', 'z'], 1),
+      ]);
+      expect(both.isDismissedByVotes, isTrue);
+      final one = Obstacle.merged([
+        withVotes('a', ['x', 'y'], 0),
+        withVotes('b', const [], 1),
+      ]);
+      expect(one.isDismissedByVotes, isFalse);
+    });
+
     test('voteFields: elenchi sul posto, da remoto e da cui togliersi', () {
       final confirm = ObstacleService.voteFields(
         VoteKind.confirm,

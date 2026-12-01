@@ -2502,21 +2502,38 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Se un voto su [target] è «sul posto» o «da remoto» (vedi
-  /// `vote_band.dart`). Con una posizione vecchia o assente se ne chiede una
-  /// sola nuova; la posizione non viene salvata, conta solo la banda.
+  /// `vote_band.dart`). Con una posizione vecchia o assente si chiede una
+  /// sola posizione GPS (niente stima dall'indirizzo IP, nessuna nuova
+  /// richiesta di permesso, al massimo [kVoteGpsTimeout]); senza, il voto
+  /// vale da remoto. La posizione non viene salvata, conta solo la banda.
   Future<VoteBand> _voteBand(LatLng target) async {
     var fix = _recentFix;
     if (fix == null) {
-      try {
-        final result = await _locationService.getCurrentLocation();
-        final position = result.position;
-        // La stima dall'indirizzo IP non dice dove si è.
-        if (position != null && !result.isApproximate) {
-          fix = PositionFix(position, result.accuracy ?? 0, DateTime.now());
-          _userFix.accept(fix);
+      _showSnack(
+        'Controllo la posizione…',
+        iconColor: AppColors.of(context).info,
+        icon: Icons.my_location_rounded,
+      );
+      final result = await _locationService.currentGpsFix();
+      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      final position = result?.position;
+      if (position != null) {
+        final candidate = PositionFix(
+          position,
+          result?.accuracy ?? 0,
+          DateTime.now(),
+        );
+        // Solo una posizione che il filtro accetta: quella scartata non si
+        // usa né per il voto né sulla mappa.
+        if (_userFix.accept(candidate)) {
+          fix = candidate;
+          if (mounted) {
+            setState(() {
+              _userLocation = position;
+              _userAccuracy = result?.accuracy;
+            });
+          }
         }
-      } catch (_) {
-        fix = null;
       }
     }
     return voteBandFor(target: target, fix: fix, now: DateTime.now());
@@ -2862,14 +2879,14 @@ class _MapScreenState extends State<MapScreen>
         iconColor: AppColors.of(context).success,
         icon: Icons.check_circle_rounded,
       );
-    } on FirebaseException catch (error) {
+    } on FlagConflictException {
+      // Riletta e riprovata una volta: è cambiata davvero (per esempio
+      // un'altra persona ha appena nascosto la foto).
       if (!mounted) return;
       _showError(
-        error.code == 'permission-denied'
-            ? 'Non è stato possibile inviare la segnalazione: forse ne hai '
-                  'appena fatta una. Riprova tra qualche secondo.'
-            : 'Non è stato possibile inviare la segnalazione. Riprova.',
-        Icons.error_outline_rounded,
+        'Non è stato possibile inviare la segnalazione: nel frattempo è '
+        'cambiata. Riapri la scheda e riprova.',
+        Icons.sync_problem_rounded,
       );
     } catch (_) {
       if (!mounted) return;
@@ -2982,8 +2999,13 @@ class _MapScreenState extends State<MapScreen>
         await _logHelp(userId, HelpKind.gone, obstacle);
       }
       if (!mounted) return;
+      // In un gruppo di tipi diversi si risolve solo il tipo principale.
+      final othersStay = obstacle.documents.any((d) => d.type != obstacle.type);
       _showSnack(
-        'Ostacolo rimosso dalla mappa.',
+        othersStay
+            ? 'Rimosso dalla mappa «${obstacle.type}»: le altre segnalazioni '
+                  'di questo punto restano.'
+            : 'Ostacolo rimosso dalla mappa.',
         iconColor: AppColors.of(context).success,
         icon: Icons.check_circle_rounded,
       );

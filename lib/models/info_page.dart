@@ -54,8 +54,11 @@ const InfoPage privacyPage = InfoPage(
         '200 m dall’ostacolo quando hai votato "sul posto".',
     'Segnala un problema: se segnali una foto o una segnalazione, salviamo '
         'il motivo, l’ora, il tuo codice utente e se sei ospite. Il motivo '
-        'lo vedete solo tu e chi controlla le segnalazioni; come per i voti, '
-        'il tuo codice utente resta nell’elenco di chi ha segnalato.',
+        'lo vedete solo tu e chi controlla le segnalazioni. Come per i voti, '
+        'il tuo codice utente entra nell’elenco di chi ha segnalato, che è '
+        'visibile agli altri utenti dell’app. Il motivo si tiene finché chi '
+        'controlla non decide (foto tenuta o eliminata, segnalazione tolta o '
+        'archiviata) o finché non elimini i tuoi dati.',
     'Risposte "Com\'era l\'ingresso?": posizione, risposta, ora e codice '
         'utente.',
     'Viaggio condiviso: solo se lo attivi, la tua posizione e la '

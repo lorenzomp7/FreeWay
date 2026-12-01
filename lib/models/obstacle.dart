@@ -659,7 +659,11 @@ class Obstacle {
   /// Almeno due persone hanno detto che non c'è più, e dopo di loro nessuno
   /// ha confermato che c'è ancora (come i voti "Still there / Not there" di
   /// Google Maps).
+  ///
+  /// Per un gruppo vale solo se lo sono tutte le sue segnalazioni: gli
+  /// elenchi uniti mescolerebbero voti e conferme di segnalazioni diverse.
   bool get isDismissedByVotes {
+    if (members.isNotEmpty) return members.every((d) => d.isDismissedByVotes);
     if (notThereBy.length < notThereVotesToHide) return false;
     final confirmed = lastConfirmedAt;
     final voted = lastNotThereAt;

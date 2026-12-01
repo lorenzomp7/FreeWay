@@ -168,6 +168,31 @@ void main() {
       expect(find.text("Confermo, c'è ancora"), findsOneWidget);
     });
 
+    testWidgets('chi ha segnalato conta solo i grazie alle sue', (
+      tester,
+    ) async {
+      Obstacle thanked(String id, String by, List<String> thanks, int m) =>
+          Obstacle(
+            id: id,
+            position: const LatLng(45.54, 10.22),
+            type: step,
+            userId: by,
+            reportedAt: now.subtract(Duration(minutes: 60 - m)),
+            thankedBy: thanks,
+          );
+      final thankedGroup = Obstacle.merged([
+        thanked('a', 'io', const ['x'], 0),
+        thanked('b', 'altro', const ['x', 'y', 'z'], 1),
+      ]);
+      await tester.pumpWidget(sheet(thankedGroup, userId: 'io'));
+      expect(
+        find.text('1 persona ti ha ringraziato per questa segnalazione'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(sheet(thankedGroup, userId: 'terzo'));
+      expect(find.text('Ringraziato da 3 persone'), findsOneWidget);
+    });
+
     testWidgets('il marker mostra quante persone hanno segnalato', (
       tester,
     ) async {

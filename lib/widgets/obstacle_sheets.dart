@@ -707,6 +707,21 @@ class ObstacleDetailsSheet extends StatelessWidget {
 
   bool get _remote => band == VoteBand.remote;
 
+  /// Riga dei «grazie»: chi ha segnalato vede solo quelli ricevuti dalle
+  /// proprie segnalazioni del gruppo, gli altri tutti.
+  String? get _thanksLine {
+    final uid = currentUserId;
+    if (obstacle.hasReportBy(uid)) {
+      final mine = {
+        for (final d in obstacle.documents)
+          if (d.userId == uid) ...d.thankedBy,
+      };
+      return mine.isEmpty ? null : thanksText(mine.length, mine: true);
+    }
+    final count = obstacle.thankedBy.length;
+    return count == 0 ? null : thanksText(count, mine: false);
+  }
+
   Widget _infoRow(BuildContext context, IconData icon, String text) {
     final colors = AppColors.of(context);
     return Padding(
@@ -901,28 +916,12 @@ class ObstacleDetailsSheet extends StatelessWidget {
                               )
                               case final text?)
                             _infoRow(context, Icons.remove_done_rounded, text),
-                          if (obstacle.thankedBy.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.favorite_border_rounded,
-                                  color: colors.textTertiary,
-                                  size: 15,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    thanksText(
-                                      obstacle.thankedBy.length,
-                                      mine: obstacle.hasReportBy(currentUserId),
-                                    ),
-                                    style: textTheme.bodySmall,
-                                  ),
-                                ),
-                              ],
+                          if (_thanksLine case final text?)
+                            _infoRow(
+                              context,
+                              Icons.favorite_border_rounded,
+                              text,
                             ),
-                          ],
                           if (obstacle.reportedImpact case final reported?) ...[
                             const SizedBox(height: 6),
                             Row(

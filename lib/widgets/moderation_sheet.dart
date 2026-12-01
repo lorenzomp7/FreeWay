@@ -196,7 +196,7 @@ class _ModerationSheetState extends State<ModerationSheet> {
               onPressed: _busy
                   ? null
                   : () => _run(
-                      () => widget.service.keepPhoto(r),
+                      () => widget.service.keepPhoto(r.id),
                       'La foto è di nuovo visibile.',
                     ),
               icon: const Icon(Icons.visibility_outlined, size: 18),

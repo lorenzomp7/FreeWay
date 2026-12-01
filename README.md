@@ -206,17 +206,25 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   categoria entro 10 m (25 m tra due cantieri) diventano un solo ostacolo,
   con un pallino sul marker col numero di persone, "Segnalato da 3 persone"
   e gli altri tipi nella scheda, la scadenza più lontana e un solo ostacolo
-  nel conteggio del percorso. La scheda mostra l'affidabilità (Da
+  nel conteggio del percorso. "L'ostacolo non c'è più" risolve le
+  segnalazioni del tipo principale; quelle di altri tipi restano. Il gruppo
+  sparisce per i voti "non c'è più" solo se ogni sua segnalazione ne ha
+  abbastanza. La scheda mostra l'affidabilità (Da
   verificare, Segnalato, Confermato da più persone) calcolata da persone
   diverse, conferme recenti, voti da lontano (peso metà) e segnalazioni
   "non affidabile".
 - "Segnala un problema" nella scheda (punti 33 e 59): persona o targa
   riconoscibile, contenuto offensivo, foto non pertinente, foto non
   aggiornata, segnalazione falsa o non affidabile. I primi due nascondono
-  subito la foto, gli altri motivi della foto con due persone (almeno una
-  con un account); "falsa" abbassa l'affidabilità. La foto nascosta la
-  vedono solo chi l'ha scattata ("in revisione") e l'amministratore, che la
+  subito la foto se li segnala un account registrato; da un ospite contano
+  come una delle due segnalazioni che servono per gli altri motivi della foto
+  (due persone, almeno una con un account). Una foto già nascosta non si
+  segnala più. "Falsa" abbassa l'affidabilità. La foto nascosta la vedono
+  solo chi l'ha scattata ("in revisione") e l'amministratore, che la
   controlla da "Da controllare" nel menu (vedi docs/firebase-setup.md).
+  Gli elenchi `photoFlaggedBy` e `unreliableBy` con i codici utente sono
+  leggibili da chi ha fatto l'accesso, come i voti; il motivo sta solo nel
+  documento di moderazione.
 - All'arrivo l'app chiede "Com'era l'ingresso?" (Accessibile, Con gradini,
   Non l'ho trovato), anche a voce. La domanda si chiude da sola dopo 60
   secondi e compare al massimo 2 volte al giorno e 5 alla settimana. Le
@@ -538,8 +546,13 @@ installare nulla in locale. La guida, tutta da browser, è in
 - le segnalazioni di contenuti scrivono `moderazione/{idSegnalazione}_{uid}`
   (motivo, ora del server, uid, se è un ospite), il proprio uid in
   `photoFlaggedBy` o `unreliableBy` e `lastFlagAt` in `limiti/{uid}` (una
-  ogni 30 secondi), tutto insieme; `photoHidden` diventa vero solo nei casi
-  previsti. I documenti di moderazione li leggono e cancellano solo chi li ha
+  ogni 30 secondi), tutto insieme, solo se il documento di moderazione non
+  c'era già e la foto non è già nascosta; `photoHidden` diventa vero solo nei
+  casi previsti. Chi ha un account e si ritira da `photoFlaggedBy` azzera
+  `photoFlagRegistered`. Ogni modifica di una segnalazione si controlla con
+  una sola famiglia di regole, scelta dai campi che cambia (resta lontana dal
+  limite di 1000 espressioni). I documenti di moderazione li leggono e
+  cancellano solo chi li ha
   scritti e l'amministratore (`amministratori/{uid}`, creato a mano dalla
   console), che può anche rimettere visibile o eliminare la foto e togliere
   la segnalazione dalla mappa;

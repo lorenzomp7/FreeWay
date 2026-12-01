@@ -351,7 +351,8 @@ class PassabilityCard extends StatelessWidget {
                   onPressed: () => onVote(vote),
                   child: Text(vote.label),
                 ),
-        TextButton(onPressed: onSkip, child: const Text('Non so')),
+        // «Non sono sicuro» non si salva e non conta.
+        TextButton(onPressed: onSkip, child: const Text('Non sono sicuro')),
       ],
     );
   }

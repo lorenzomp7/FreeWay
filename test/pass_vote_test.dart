@@ -122,5 +122,7 @@ void main() {
     );
     await tester.tap(find.text('No'));
     expect(voted, PassVote.no);
+    // «Non sono sicuro» chiude senza salvare nulla.
+    expect(find.text('Non sono sicuro'), findsOneWidget);
   });
 }

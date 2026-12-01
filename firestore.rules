@@ -272,11 +272,14 @@ service cloud.firestore {
       return ['persona', 'offensiva', 'non_pertinente', 'non_aggiornata'];
     }
 
-    // Segnalazione della foto. photoFlagRegistered diventa vero se chi
-    // segnala ha un account. photoHidden resta vero o diventa
-    // esattamente: motivo grave ('persona', 'offensiva') non ancora
-    // controllato dall'amministratore (photoReview != 'ok'), oppure almeno
-    // due persone diverse di cui una registrata. La foto non si nasconde a
+    // Segnalazione della foto, solo se non è già nascosta e se il proprio
+    // documento di moderazione non c'era prima (chi ha ritirato il proprio
+    // uid non lo riaggiunge senza un motivo). photoFlagRegistered diventa
+    // vero se chi segnala ha un account. photoHidden diventa esattamente:
+    // motivo grave ('persona', 'offensiva') da un account registrato e non
+    // ancora controllato dall'amministratore (photoReview != 'ok'), oppure
+    // almeno due persone diverse di cui una registrata (D1: il motivo grave
+    // di un ospite conta come una delle due). La foto non si nasconde a
     // piacere e non si lascia visibile quando va nascosta.
     function validPhotoFlag(reportId) {
       let before = resource.data;
@@ -286,33 +289,56 @@ service cloud.firestore {
       return after.diff(before).affectedKeys()
           .hasOnly(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
         && before.get('hasPhoto', false) == true
+        && before.get('photoHidden', false) == false
         && before.get('userId', '') != request.auth.uid
         && addsOwnUid('photoFlaggedBy')
         && registered is bool
         && registered == (before.get('photoFlagRegistered', false) || !isGuest())
         && hidden is bool
-        && photoFlagHides(getAfter(flagPath(reportId)), before, after, registered, hidden);
+        && !exists(flagPath(reportId))
+        && photoFlagHides(getAfter(flagPath(reportId)), after, registered, hidden);
     }
 
     // [flag] è il documento di moderazione scritto insieme (una sola
     // lettura per tutta la verifica).
-    function photoFlagHides(flag, before, after, registered, hidden) {
+    function photoFlagHides(flag, after, registered, hidden) {
       return flag != null
         && flag.data.userId == request.auth.uid
         && flag.data.reason in photoReasons()
-        && hidden == (before.get('photoHidden', false)
-          || (flag.data.reason in ['persona', 'offensiva']
-            && before.get('photoReview', '') != 'ok')
+        && hidden == ((flag.data.reason in ['persona', 'offensiva']
+            && !isGuest()
+            && resource.data.get('photoReview', '') != 'ok')
           || (after.get('photoFlaggedBy', []).size() >= 2 && registered));
     }
 
+    // Ritiro del proprio uid da photoFlaggedBy (art. 17 GDPR): la foto
+    // nascosta resta nascosta. Chi ha un account azzera anche
+    // photoFlagRegistered (l'app non sa se c'erano altri registrati: per
+    // nascondere di nuovo la foto con due persone ne servirà un altro).
+    function withdrawsPhotoFlag() {
+      let before = resource.data.get('photoFlaggedBy', []);
+      let after = request.resource.data.get('photoFlaggedBy', []);
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return keys.hasOnly(['photoFlaggedBy', 'photoFlagRegistered'])
+        && request.auth.uid in before
+        && !(request.auth.uid in after)
+        && after is list
+        && after.size() == before.size() - 1
+        && before.hasAll(after)
+        && (isGuest()
+          ? !keys.hasAny(['photoFlagRegistered'])
+          : request.resource.data.get('photoFlagRegistered', false) == false);
+    }
+
     // «Falsa o non affidabile»: si aggiunge il proprio uid a unreliableBy,
-    // insieme al documento di moderazione. Non nasconde nulla.
+    // insieme al documento di moderazione (che prima non c'era). Non
+    // nasconde nulla.
     function validUnreliableFlag(reportId) {
       return request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['unreliableBy'])
         && resource.data.get('userId', '') != request.auth.uid
         && addsOwnUid('unreliableBy')
+        && !exists(flagPath(reportId))
         && isFalseFlag(getAfter(flagPath(reportId)));
     }
 
@@ -348,6 +374,68 @@ service cloud.firestore {
         && isAdmin();
     }
 
+    // --- Modifiche di una segnalazione -------------------------------------
+    // Ogni scrittura si controlla con una sola famiglia di regole, scelta
+    // dai campi che cambia: così la verifica resta breve (Firestore valuta
+    // al massimo 1000 espressioni per regola) e un rifiuto viene dalla
+    // regola giusta. Le ore del server (lastConfirmedAt, lastRemoteVoteAt...)
+    // dicono il tipo di voto; un solo elenco cambiato senza ora è il ritiro
+    // del proprio uid.
+    function validReportUpdate(reportId) {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
+        : (keys.hasAny(['lastNotThereAt']) ? validNotThere()
+        : (keys.hasAny(['lastPassVoteAt']) ? validPassVote()
+        : (keys.hasAny(['lastRemoteVoteAt']) ? validRemoteVote()
+        : (keys.hasAny(['lastThankAt']) ? validThank()
+        : (keys.hasAny(['resolvedAt', 'resolvedBy'])
+          ? (validResolve() || validAdminReview())
+        : (keys.hasAny(['photoReview', 'photoReviewedAt', 'hasPhoto'])
+          ? validAdminReview()
+        : (keys.hasAny(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
+          ? validPhotoChange(reportId)
+        : (keys.hasAny(['unreliableBy']) ? validUnreliableChange(reportId)
+        : (keys.size() == 1 && validWithdrawal(keys))))))))));
+    }
+
+    // Voto da remoto: conferma, «non c'è più» o «si passa?».
+    function validRemoteVote() {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return keys.hasAny(['confirmedRemoteBy']) ? validRemoteConfirmation()
+        : (keys.hasAny(['notThereRemoteBy']) ? validRemoteNotThere()
+        : validRemotePassVote());
+    }
+
+    // photoFlaggedBy cambia: ritiro del proprio uid, segnalazione della foto
+    // o controllo dell'amministratore.
+    function validPhotoChange(reportId) {
+      return request.auth.uid in resource.data.get('photoFlaggedBy', [])
+        ? withdrawsPhotoFlag()
+        : (validPhotoFlag(reportId) || validAdminReview());
+    }
+
+    function validUnreliableChange(reportId) {
+      return request.auth.uid in resource.data.get('unreliableBy', [])
+        ? withdrawsOwnVote('unreliableBy')
+        : (validUnreliableFlag(reportId) || validAdminReview());
+    }
+
+    // Ritiro del proprio uid da un solo elenco di voti ([keys] ha un solo
+    // campo).
+    function validWithdrawal(keys) {
+      return keys.hasAny(['confirmedBy']) ? withdrawsOwnVote('confirmedBy')
+        : (keys.hasAny(['notThereBy']) ? withdrawsOwnVote('notThereBy')
+        : (keys.hasAny(['thankedBy']) ? withdrawsOwnVote('thankedBy')
+        : (keys.hasAny(['passYesBy']) ? withdrawsOwnVote('passYesBy')
+        : (keys.hasAny(['passHardBy']) ? withdrawsOwnVote('passHardBy')
+        : (keys.hasAny(['passNoBy']) ? withdrawsOwnVote('passNoBy')
+        : (keys.hasAny(['confirmedRemoteBy']) ? withdrawsOwnVote('confirmedRemoteBy')
+        : (keys.hasAny(['notThereRemoteBy']) ? withdrawsOwnVote('notThereRemoteBy')
+        : (keys.hasAny(['passYesRemoteBy']) ? withdrawsOwnVote('passYesRemoteBy')
+        : (keys.hasAny(['passHardRemoteBy']) ? withdrawsOwnVote('passHardRemoteBy')
+        : (keys.hasAny(['passNoRemoteBy']) && withdrawsOwnVote('passNoRemoteBy')))))))))));
+    }
+
     match /segnalazioni/{reportId} {
       // Le segnalazioni sono visibili a tutti gli utenti dell'app (ospiti inclusi).
       allow read: if signedIn();
@@ -364,23 +452,7 @@ service cloud.firestore {
       // non c'è più" (risolta), il ritiro del proprio uid quando si
       // eliminano i propri dati, le segnalazioni di contenuti e il controllo
       // dell'amministratore.
-      allow update: if signedIn()
-        && (validConfirmation() || validNotThere() || validPassVote()
-          || validRemoteConfirmation() || validRemoteNotThere()
-          || validRemotePassVote()
-          || validThank() || validResolve()
-          || withdrawsOwnVote('confirmedBy') || withdrawsOwnVote('notThereBy')
-          || withdrawsOwnVote('thankedBy') || withdrawsOwnVote('passYesBy')
-          || withdrawsOwnVote('passHardBy') || withdrawsOwnVote('passNoBy')
-          || withdrawsOwnVote('confirmedRemoteBy')
-          || withdrawsOwnVote('notThereRemoteBy')
-          || withdrawsOwnVote('passYesRemoteBy')
-          || withdrawsOwnVote('passHardRemoteBy')
-          || withdrawsOwnVote('passNoRemoteBy')
-          || withdrawsOwnVote('photoFlaggedBy')
-          || withdrawsOwnVote('unreliableBy')
-          || validPhotoFlag(reportId) || validUnreliableFlag(reportId)
-          || validAdminReview());
+      allow update: if signedIn() && validReportUpdate(reportId);
 
       // Le proprie segnalazioni si cancellano sempre, anche tutte insieme
       // ("Elimina account e dati"). "L'ostacolo non c'è più" su quelle degli

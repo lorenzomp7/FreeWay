@@ -78,9 +78,27 @@ void main() {
     bool hides(Obstacle doc, FlagReason reason, {bool guest = false}) =>
         ModerationService.hidesPhotoNow(doc, reason, guest: guest);
 
-    test('«persona» nasconde subito, anche da un ospite', () {
-      expect(hides(photoReport(), FlagReason.person, guest: true), isTrue);
+    test('«persona» nasconde subito solo da un account registrato', () {
+      expect(hides(photoReport(), FlagReason.person), isTrue);
       expect(hides(photoReport(), FlagReason.offensive), isTrue);
+      // Da un ospite conta come una delle due segnalazioni normali (D1).
+      expect(hides(photoReport(), FlagReason.person, guest: true), isFalse);
+      expect(
+        hides(photoReport(), FlagReason.offensive, guest: true),
+        isFalse,
+      );
+      expect(
+        hides(
+          photoReport(flaggedBy: ['a'], registered: true),
+          FlagReason.person,
+          guest: true,
+        ),
+        isTrue,
+      );
+      expect(
+        hides(photoReport(flaggedBy: ['g1']), FlagReason.person, guest: true),
+        isFalse,
+      );
     });
 
     test('«non aggiornata» la prima volta no, la seconda sì', () {

@@ -193,6 +193,8 @@ class AccountDataService {
       await _inBatches(docs.docs, (batch, doc) {
         batch.update(doc.reference, {
           field: FieldValue.arrayRemove([uid]),
+          if (resetsPhotoFlagRegistered(field, guest: user.isAnonymous))
+            'photoFlagRegistered': false,
         });
       });
     }
@@ -233,6 +235,15 @@ class AccountDataService {
       rethrow;
     }
   }
+
+  /// Ritirandosi da [field] si azzera anche `photoFlagRegistered`: lo
+  /// chiedono le regole a chi ha un account e si toglie dalle segnalazioni
+  /// di una foto (non si sa se c'erano altri registrati).
+  @visibleForTesting
+  static bool resetsPhotoFlagRegistered(
+    String field, {
+    required bool guest,
+  }) => field == 'photoFlaggedBy' && !guest;
 
   /// I limiti si cancellano solo quando i tempi minimi (30 s dall'ultima
   /// segnalazione e dall'ultima segnalazione di contenuti, 10 s dall'ultima

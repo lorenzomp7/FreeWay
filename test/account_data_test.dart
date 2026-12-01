@@ -78,10 +78,37 @@ void main() {
     ]);
   });
 
+  test('chi ha un account, ritirandosi da una foto, azzera il segno', () {
+    expect(
+      AccountDataService.resetsPhotoFlagRegistered(
+        'photoFlaggedBy',
+        guest: false,
+      ),
+      isTrue,
+    );
+    expect(
+      AccountDataService.resetsPhotoFlagRegistered(
+        'photoFlaggedBy',
+        guest: true,
+      ),
+      isFalse,
+    );
+    expect(
+      AccountDataService.resetsPhotoFlagRegistered(
+        'confirmedBy',
+        guest: false,
+      ),
+      isFalse,
+    );
+  });
+
   test('le regole permettono di ritirare ogni campo', () {
     final rules = File('firestore.rules').readAsStringSync();
     for (final field in AccountDataService.voteFields) {
-      expect(rules, contains("withdrawsOwnVote('$field')"), reason: field);
+      final function = field == 'photoFlaggedBy'
+          ? 'withdrawsPhotoFlag()'
+          : "withdrawsOwnVote('$field')";
+      expect(rules, contains(function), reason: field);
     }
   });
 
