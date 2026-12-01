@@ -12,6 +12,7 @@ import '../models/route_preferences.dart';
 import '../models/travel_mode.dart';
 import 'arrival_side.dart';
 import 'geo_utils.dart';
+import 'obstacle_avoidance.dart';
 import 'route_warnings.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
@@ -41,7 +42,9 @@ const String kOsrmCarBase = 'https://router.project-osrm.org';
 ///    pendenze ripide), gratuito e senza chiave;
 /// 3. il profilo pedonale di OSRM con una deviazione intorno al primo
 ///    ostacolo.
-/// Gli ostacoli segnalati sono passati come zone da evitare.
+/// Solo gli ostacoli che l'utente non può superare ([blockingFor], con
+/// [RoutePreferences.blockingTypes]) sono passati come zone da evitare; gli
+/// altri si contano soltanto.
 ///
 /// Con [TravelMode.walking] cerca invece il percorso a piedi più veloce
 /// (profilo `foot-walking` di OpenRouteService o pedonale di OSRM) e si limita
@@ -105,6 +108,12 @@ class RoutingService {
     if (!walking) {
       obstacles = obstacles.where((o) => !o.isWheelchairPassable).toList();
     }
+    // Solo gli ostacoli che l'utente non può superare spostano il percorso:
+    // gli altri (una buca, la segnaletica) restano nel conteggio.
+    final blockingTypes = preferences.blockingTypes;
+    final blocking = walking
+        ? const <Obstacle>[]
+        : blockingFor(obstacles, blockingTypes);
     // Tappe intermedie scelte dall'utente, come "Add stop" di Google Maps.
     final waypoints = [start, ...via, end];
     var candidates = <RouteOption>[];
@@ -118,12 +127,12 @@ class RoutingService {
               ? null
               : preferences.orsRestrictions;
           candidates =
-              await _orsCandidates(waypoints, obstacles, restrictions);
+              await _orsCandidates(waypoints, blocking, restrictions);
           // Nessun percorso rispetta tutte le opzioni (o il servizio non le
           // accetta): meglio un percorso senza, detto chiaramente, che
           // nessun percorso.
           if (candidates.isEmpty && restrictions != null) {
-            candidates = await _orsCandidates(waypoints, obstacles, null);
+            candidates = await _orsCandidates(waypoints, blocking, null);
             for (final route in candidates) {
               route.ignoresPreferences = true;
             }
@@ -137,7 +146,7 @@ class RoutingService {
       try {
         candidates = await _fetchValhallaRoutes(
           waypoints,
-          obstacles,
+          blocking,
           maxGrade: preferences.hasDefaultRestrictions
               ? null
               : preferences.maxIncline.percent,
@@ -149,7 +158,7 @@ class RoutingService {
     if (candidates.isEmpty) {
       candidates = walking || via.isNotEmpty
           ? await _fetchRoutes(waypoints, alternatives: 3)
-          : await _osrmCandidates(start, end, obstacles);
+          : await _osrmCandidates(start, end, blocking);
     }
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
 
@@ -157,7 +166,11 @@ class RoutingService {
       final hits = obstaclesAlong(route.points, obstacles);
       route
         ..obstaclesOnRoute = hits
-        ..obstacleCount = hits.length;
+        ..obstacleCount = hits.length
+        // A piedi non si evita niente e ogni ostacolo conta come prima.
+        ..blockingCount = walking
+            ? hits.length
+            : hits.where((h) => blocksFor(h.obstacle, blockingTypes)).length;
       // A piedi il livello dei dati resta non classificato.
       if (!walking) route.dataLevel = dataLevelFor(route);
       // "La destinazione è sulla sinistra/destra", come in Google Maps.
@@ -185,12 +198,12 @@ class RoutingService {
     }
 
     // In sedia a rotelle conta prima avere dati verificati, poi evitare
-    // ostacoli segnalati, poi gradini, salite ripide e lavori, infine la
-    // lunghezza.
+    // gli ostacoli che non si superano, poi gradini, salite ripide e lavori,
+    // infine la lunghezza.
     unique.sort((a, b) {
       final byData = _dataRank(a).compareTo(_dataRank(b));
       if (byData != 0) return byData;
-      final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
+      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
       if (byWarnings != 0) return byWarnings;
@@ -203,8 +216,8 @@ class RoutingService {
       // Un percorso senza dati verificati non è mai «Consigliato».
       final unverified = route.dataLevel == RouteDataLevel.unverified;
       if (i == 0 &&
-          route.obstacleCount == 0 &&
-          unique.any((r) => r.obstacleCount > 0)) {
+          route.blockingCount == 0 &&
+          unique.any((r) => r.blockingCount > 0)) {
         route.isRecommended = !unverified;
         route.label = 'Evita ostacoli';
       } else if (i == 0) {
@@ -237,21 +250,22 @@ class RoutingService {
   static int _dataRank(RouteOption route) =>
       route.dataLevel == RouteDataLevel.unverified ? 1 : 0;
 
-  /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo.
+  /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo
+  /// che blocca ([blocking]).
   Future<List<RouteOption>> _osrmCandidates(
     LatLng start,
     LatLng end,
-    List<Obstacle> obstacles,
+    List<Obstacle> blocking,
   ) async {
     final routes = await _fetchRoutes([start, end], alternatives: 3);
     if (routes.isEmpty) return [];
 
     final candidates = List<RouteOption>.of(routes);
     final best = candidates.first;
-    final obstacle = _firstObstacleOnRoute(best.points, obstacles);
+    final obstacle = _firstObstacleOnRoute(best.points, blocking);
     if (obstacle != null) {
       final detour =
-          await _findDetour(start, end, obstacle, best.points, obstacles);
+          await _findDetour(start, end, obstacle, best.points, blocking);
       if (detour != null) candidates.add(detour);
     }
     return candidates;
@@ -260,20 +274,15 @@ class RoutingService {
   // --- OpenRouteService -----------------------------------------------------
 
   /// Due richieste in parallelo: una con le alternative e una che evita le
-  /// aree degli ostacoli (le alternative non sempre le rispettano).
+  /// aree degli ostacoli che bloccano (le alternative non sempre le
+  /// rispettano). Senza ostacoli da evitare basta la prima.
   Future<List<RouteOption>> _orsCandidates(
     List<LatLng> waypoints,
-    List<Obstacle> obstacles,
+    List<Obstacle> blocking,
     Map<String, Object>? restrictions,
   ) async {
-    final nearbyIds = <String>{};
-    final nearby = <Obstacle>[];
-    for (var i = 1; i < waypoints.length; i++) {
-      for (final o in obstaclesNear(waypoints[i - 1], waypoints[i], obstacles)) {
-        if (nearbyIds.add(o.id)) nearby.add(o);
-      }
-    }
-    final avoid = nearby.take(maxAvoidedObstacles).toList();
+    final avoid =
+        selectAvoided(waypoints, blocking, limit: maxAvoidedObstacles);
     final requests = <Future<List<RouteOption>>>[
       _fetchOrsRoutes(waypoints,
           alternatives: true, restrictions: restrictions),
@@ -332,8 +341,8 @@ class RoutingService {
     );
   }
 
-  /// Ostacoli nel rettangolo tra partenza e arrivo, allargato di circa 1 km,
-  /// ordinati dal più vicino al punto medio del tragitto.
+  /// Ostacoli nel rettangolo tra partenza e arrivo, allargato di circa 1 km.
+  /// Quali tenere, se sono troppi, lo decide [selectAvoided].
   @visibleForTesting
   static List<Obstacle> obstaclesNear(
     LatLng start,
@@ -345,20 +354,57 @@ class RoutingService {
     final maxLat = math.max(start.latitude, end.latitude) + margin;
     final minLng = math.min(start.longitude, end.longitude) - margin;
     final maxLng = math.max(start.longitude, end.longitude) + margin;
-    final inside = obstacles.where((o) {
+    return obstacles.where((o) {
       final p = o.position;
       return p.latitude >= minLat &&
           p.latitude <= maxLat &&
           p.longitude >= minLng &&
           p.longitude <= maxLng;
     }).toList();
-    final middle = LatLng(
-      (start.latitude + end.latitude) / 2,
-      (start.longitude + end.longitude) / 2,
-    );
-    inside.sort((a, b) => haversineDistance(a.position, middle)
-        .compareTo(haversineDistance(b.position, middle)));
-    return inside.take(maxAvoidedObstacles).toList();
+  }
+
+  /// Gli ostacoli che bloccano ([blocking]) da passare al servizio come zone
+  /// da evitare, al massimo [limit]: quelli vicini al tragitto (in linea
+  /// retta tra le tappe [waypoints]), prima i più gravi ([avoidRank]) e poi
+  /// i più vicini alla linea retta.
+  ///
+  /// Con [skipWaypoints] toglie quelli sopra la partenza, una tappa o
+  /// l'arrivo: un'area lì renderebbe il punto irraggiungibile (si contano
+  /// soltanto).
+  @visibleForTesting
+  static List<Obstacle> selectAvoided(
+    List<LatLng> waypoints,
+    List<Obstacle> blocking, {
+    required int limit,
+    bool skipWaypoints = false,
+  }) {
+    if (blocking.isEmpty || limit <= 0) return const [];
+    final ids = <String>{};
+    final candidates = <Obstacle>[];
+    for (var i = 1; i < waypoints.length; i++) {
+      for (final o in obstaclesNear(waypoints[i - 1], waypoints[i], blocking)) {
+        if (skipWaypoints &&
+            waypoints.any(
+              (p) => haversineDistance(p, o.position) < avoidHalfSide * 2,
+            )) {
+          continue;
+        }
+        if (ids.add(o.id)) candidates.add(o);
+      }
+    }
+    final line = PolylineMeasure(waypoints);
+    final distance = <String, double>{
+      for (final o in candidates)
+        o.id: line.nearest(o.position)?.offset ?? double.infinity,
+    };
+    candidates.sort((a, b) {
+      final byRank = avoidRank(a).compareTo(avoidRank(b));
+      if (byRank != 0) return byRank;
+      final byDistance = distance[a.id]!.compareTo(distance[b.id]!);
+      if (byDistance != 0) return byDistance;
+      return a.id.compareTo(b.id);
+    });
+    return candidates.take(limit).toList();
   }
 
   /// Un quadrato di lato `2 * avoidHalfSide` metri intorno a ogni ostacolo,
@@ -499,24 +545,17 @@ class RoutingService {
   /// openstreetmap.org: nel browser non serve il controllo preventivo CORS.
   Future<List<RouteOption>> _fetchValhallaRoutes(
     List<LatLng> waypoints,
-    List<Obstacle> obstacles, {
+    List<Obstacle> blocking, {
     int? maxGrade,
   }) async {
-    final nearbyIds = <String>{};
-    final avoid = <Obstacle>[];
-    for (var i = 1; i < waypoints.length; i++) {
-      for (final o in obstaclesNear(waypoints[i - 1], waypoints[i], obstacles)) {
-        // Un'area sopra la partenza o l'arrivo renderebbe il punto
-        // irraggiungibile: quegli ostacoli si contano soltanto.
-        final onEndpoint = waypoints.any(
-          (p) => haversineDistance(p, o.position) < avoidHalfSide * 2,
-        );
-        if (!onEndpoint && nearbyIds.add(o.id)) avoid.add(o);
-      }
-    }
     final request = valhallaRequest(
       waypoints,
-      avoid.take(maxValhallaAvoided).toList(),
+      selectAvoided(
+        waypoints,
+        blocking,
+        limit: maxValhallaAvoided,
+        skipWaypoints: true,
+      ),
       maxGrade: maxGrade,
     );
     final response = await _client
@@ -841,7 +880,7 @@ class RoutingService {
     result.sort((a, b) {
       final byData = _dataRank(a).compareTo(_dataRank(b));
       if (byData != 0) return byData;
-      final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
+      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
       if (byObstacles != 0) return byObstacles;
       final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
       if (byWarnings != 0) return byWarnings;
@@ -912,6 +951,7 @@ class RoutingService {
       ..walkDistance = walk.distance
       ..walkDuration = walk.duration
       ..obstacleCount = walk.obstacleCount
+      ..blockingCount = walk.blockingCount
       ..obstaclesOnRoute = [
         for (final hit in walk.obstaclesOnRoute)
           ObstacleOnRoute(hit.obstacle, hit.along + driveLength, hit.offset),
@@ -938,12 +978,13 @@ class RoutingService {
   // --- OSRM -----------------------------------------------------------------
 
   /// Prova a passare a lato dell'ostacolo aggiungendo un punto intermedio.
+  /// Conta solo gli ostacoli che bloccano ([blocking]).
   Future<RouteOption?> _findDetour(
     LatLng start,
     LatLng end,
     Obstacle obstacle,
     List<LatLng> routePoints,
-    List<Obstacle> obstacles,
+    List<Obstacle> blocking,
   ) async {
     final target = obstacle.position;
 
@@ -966,7 +1007,7 @@ class RoutingService {
     final perpY = length > 0 ? -dLng / length : 0.0;
     final perpX = length > 0 ? dLat / length : 1.0;
 
-    final originalCount = _countObstacles(routePoints, obstacles);
+    final originalCount = _countObstacles(routePoints, blocking);
     final detours = <RouteOption>[];
     const offsets = [0.0016, 0.0026, 0.0036];
 
@@ -990,9 +1031,10 @@ class RoutingService {
             final candidate = routes.first;
             final clearance = distanceToPolyline(candidate.points, target);
             if (clearance > 35) {
-              final count = _countObstacles(candidate.points, obstacles);
+              final count = _countObstacles(candidate.points, blocking);
               if (count < originalCount) {
-                candidate.obstacleCount = count;
+                // Il conteggio di tutti gli ostacoli arriva in _getRoutes.
+                candidate.blockingCount = count;
                 candidate.label = 'Evita ostacoli';
                 detours.add(candidate);
                 if (count == 0) break;
@@ -1003,12 +1045,12 @@ class RoutingService {
           // Si prova con il punto successivo.
         }
       }
-      if (detours.any((r) => r.obstacleCount == 0)) break;
+      if (detours.any((r) => r.blockingCount == 0)) break;
     }
 
     if (detours.isEmpty) return null;
     detours.sort((a, b) {
-      final byObstacles = a.obstacleCount.compareTo(b.obstacleCount);
+      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
       if (byObstacles != 0) return byObstacles;
       return a.distance.compareTo(b.distance);
     });

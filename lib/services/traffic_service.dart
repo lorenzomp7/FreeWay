@@ -172,7 +172,7 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
     if (!walking && rank(route) > rank(first)) continue;
     // In sedia a rotelle gli ostacoli e le barriere contano di più.
     if (!walking &&
-        (route.obstacleCount > first.obstacleCount ||
+        (route.blockingCount > first.blockingCount ||
             route.hardWarningCount > first.hardWarningCount)) {
       continue;
     }

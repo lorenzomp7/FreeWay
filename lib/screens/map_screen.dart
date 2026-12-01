@@ -35,6 +35,7 @@ import '../services/map_announcements.dart';
 import '../services/map_tiles.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
+import '../services/obstacle_avoidance.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
 import '../services/camera_motion.dart';
@@ -1453,8 +1454,10 @@ class _MapScreenState extends State<MapScreen>
     unawaited(chosen.save());
     if (_routes.isEmpty) return;
     if (!chosen.sameRestrictions(before) &&
-        _travelMode == TravelMode.wheelchair) {
-      // Pendenza, cordoli o fondo diversi: serve un nuovo percorso.
+        (_travelMode == TravelMode.wheelchair ||
+            _travelMode == TravelMode.car)) {
+      // Pendenza, cordoli, fondo o ostacoli da evitare diversi: serve un
+      // nuovo percorso (in auto per il tratto in sedia a rotelle).
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
       // Cambia solo la velocità: si correggono i tempi.
@@ -1484,7 +1487,9 @@ class _MapScreenState extends State<MapScreen>
           ? null
           : 'Velocità ${prefs.pace.label.toLowerCase()}';
     }
-    if (prefs.hasDefaultRestrictions && prefs.pace == TravelPace.normal) {
+    if (prefs.hasDefaultRestrictions &&
+        prefs.hasDefaultBlocking &&
+        prefs.pace == TravelPace.normal) {
       return null;
     }
     return 'Opzioni: ${prefs.summary}';
@@ -1664,7 +1669,7 @@ class _MapScreenState extends State<MapScreen>
       _closeDeviationPromptInState();
       _knownObstacleIds
         ..clear()
-        ..addAll(_obstacles.map((o) => o.id));
+        ..addAll(_alertableObstacles(_obstacles).map((o) => o.id));
       _clearRouteAlert();
     });
     // In navigazione parla la guida vocale: niente annunci della mappa.
@@ -2328,6 +2333,7 @@ class _MapScreenState extends State<MapScreen>
         type,
         userId,
         photo: draft.photo,
+        impact: draft.impact,
       );
       _lastReportAt = DateTime.now();
     } on FirebaseException catch (error) {
@@ -2991,6 +2997,13 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
+  /// Gli ostacoli per cui avvisare in navigazione: in sedia a rotelle (anche
+  /// dopo il parcheggio, in auto) solo quelli che l'utente non può superare.
+  List<Obstacle> _alertableObstacles(Iterable<Obstacle> obstacles) =>
+      _travelMode == TravelMode.wheelchair || _travelMode == TravelMode.car
+      ? blockingFor(obstacles, _routePrefs.blockingTypes)
+      : obstacles.toList();
+
   /// Un ostacolo appena segnalato sul tratto ancora da fare: si avvisa e si
   /// cerca un percorso che lo eviti ("Rerouting to avoid road closure").
   Future<void> _checkNewObstaclesOnRoute(List<Obstacle> active) async {
@@ -3003,13 +3016,17 @@ class _MapScreenState extends State<MapScreen>
         // Le proprie segnalazioni non sono una sorpresa.
         .where((o) => !o.isReportedBy(userId))
         .toList();
-    _knownObstacleIds.addAll(active.map((o) => o.id));
-    if (fresh.isEmpty || _routeAlertObstacle != null) return;
+    final relevant = _alertableObstacles(fresh);
+    // Si ricordano solo quelli per cui si avvisa: un ostacolo che oggi si
+    // supera e poi diventa bloccante (per esempio con i voti «No») viene
+    // ancora segnalato, una volta sola.
+    _knownObstacleIds.addAll(relevant.map((o) => o.id));
+    if (relevant.isEmpty || _routeAlertObstacle != null) return;
 
     final position = _navigationUpdate?.position ?? _userLocation;
     if (position == null) return;
     final route = _routes[_selectedRouteIndex];
-    final blocking = obstaclesAhead(route.points, position, fresh);
+    final blocking = obstaclesAhead(route.points, position, relevant);
     if (blocking.isEmpty) return;
 
     final obstacle = blocking.first;

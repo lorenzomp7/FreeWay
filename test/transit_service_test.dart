@@ -263,6 +263,8 @@ void main() {
       obstacles: [obstacle],
     ).single;
     expect(route.obstacleCount, 1);
+    // Con i mezzi non si evita niente: ogni ostacolo a piedi pesa.
+    expect(route.blockingCount, 1);
   });
 
   test('non unisce i tratti a piedi con una linea finta', () {

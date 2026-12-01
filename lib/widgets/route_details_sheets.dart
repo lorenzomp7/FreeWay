@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/obstacle.dart';
 import '../models/route_option.dart';
 import '../models/route_preferences.dart';
 import '../services/geocoding_service.dart' show formatDistance;
@@ -110,6 +111,27 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
                   () => _prefs = _prefs.copyWith(avoidRoughSurfaces: v),
                 ),
               ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.block_rounded),
+                title: const Text('Ostacoli che non posso superare'),
+                subtitle: Text(
+                  '${_prefs.blockingTypes.length} '
+                  '${_prefs.blockingTypes.length == 1 ? 'tipo' : 'tipi'} '
+                  'su ${kObstacleImpact.length}',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () async {
+                  final chosen = await showBlockingTypesSheet(
+                    context,
+                    _prefs.blockingTypes,
+                  );
+                  if (chosen == null || !mounted) return;
+                  setState(
+                    () => _prefs = _prefs.copyWith(blockingTypes: chosen),
+                  );
+                },
+              ),
             ],
             title(
               'La tua velocità',
@@ -139,6 +161,144 @@ class _RoutePreferencesSheetState extends State<RoutePreferencesSheet> {
                   child: const Text('Applica'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// «Ostacoli che non posso superare»: i tipi di ostacolo che diventano zone
+/// da evitare. Restituisce il nuovo elenco, o `null` se si chiude senza
+/// confermare.
+Future<Set<String>?> showBlockingTypesSheet(
+  BuildContext context,
+  Set<String> current,
+) {
+  return showModalBottomSheet<Set<String>>(
+    context: context,
+    sheetAnimationStyle: AppMotion.routeStyle(context),
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => BlockingTypesSheet(initial: current),
+  );
+}
+
+class BlockingTypesSheet extends StatefulWidget {
+  const BlockingTypesSheet({super.key, required this.initial});
+
+  final Set<String> initial;
+
+  @override
+  State<BlockingTypesSheet> createState() => _BlockingTypesSheetState();
+}
+
+class _BlockingTypesSheetState extends State<BlockingTypesSheet> {
+  late final Set<String> _types = {...widget.initial};
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final colors = AppColors.of(context);
+    final screen = MediaQuery.of(context).size;
+    final items = <Widget>[];
+    for (final entry in obstacleTypesByCategory.entries) {
+      items.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 12, bottom: 2),
+          child: Row(
+            children: [
+              Icon(
+                obstacleCategoryIcons[entry.key] ?? Icons.place_outlined,
+                color: colors.textTertiary,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  entry.key.toUpperCase(),
+                  style: textTheme.labelSmall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      for (final type in entry.value) {
+        items.add(
+          CheckboxListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(type),
+            value: _types.contains(type),
+            onChanged: (checked) => setState(() {
+              if (checked ?? false) {
+                _types.add(type);
+              } else {
+                _types.remove(type);
+              }
+            }),
+          ),
+        );
+      }
+    }
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screen.height * 0.85),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Ostacoli che non posso superare',
+                    style: textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Solo questi tipi diventano zone da evitare. Gli altri '
+                    'restano sulla mappa e nel conteggio. Se chi segnala dice '
+                    "«Blocca il passaggio», l'ostacolo si evita comunque; se "
+                    'dice «Si passa, ma rallenta», non si evita anche se il '
+                    "tipo è nell'elenco.",
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                children: items,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _types
+                        ..clear()
+                        ..addAll(kDefaultBlockingTypes);
+                    }),
+                    child: const Text('Predefiniti'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop({..._types}),
+                    child: const Text('Fatto'),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

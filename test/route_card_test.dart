@@ -23,6 +23,7 @@ RouteOption route({
     ..dataLevel = level
     ..hasTerrainData = terrain
     ..obstacleCount = obstacles
+    ..blockingCount = obstacles
     ..label = level == RouteDataLevel.unverified
         ? 'Da verificare'
         : 'Consigliato'
@@ -116,6 +117,46 @@ void main() {
     final checked = tester.widget<Text>(find.text('Nessun ostacolo'));
     expect(checked.style?.color, AppColors.light.success);
     expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ostacoli che non bloccano: badge informativo «superabili»', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            // Le schede stanno in una fila alta 150 px con 8 px sopra e
+            // sotto.
+            child: SizedBox(
+              height: 134,
+              child: RouteCard(
+                route: route(
+                  provider: 'openrouteservice',
+                  level: RouteDataLevel.complete,
+                  obstacles: 2,
+                  terrain: true,
+                )..blockingCount = 0,
+                isSelected: true,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Il testo può accorciarsi con i puntini, ma resta quello intero.
+    final label = tester.widget<Text>(find.text('2 ostacoli superabili'));
+    expect(label.style?.color, AppColors.light.info);
+    expect(label.maxLines, 1);
+    expect(label.overflow, TextOverflow.ellipsis);
+    final icon = tester.widget<Icon>(find.byIcon(Icons.info_outline_rounded));
+    expect(icon.color, AppColors.light.info);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
+    // Nessun ostacolo che blocca: punteggio pieno.
+    expect(find.text('100%'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

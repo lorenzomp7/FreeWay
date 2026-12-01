@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
@@ -152,6 +153,144 @@ void main() {
     expect(loaded.pace, TravelPace.fast);
     expect(loaded.sameRestrictions(strict), isTrue);
     expect(RoutePreferences.defaults.hasDefaultRestrictions, isTrue);
+  });
+
+  group('ostacoli che non posso superare', () {
+    const potholes = 'Buche o pavimentazione accidentata';
+    const step = 'Gradino che rende impossibile il passaggio';
+
+    test('di base sono i tipi che bloccano', () {
+      expect(RoutePreferences.defaults.blockingTypes, kDefaultBlockingTypes);
+      expect(RoutePreferences.defaults.hasDefaultBlocking, isTrue);
+      expect(RoutePreferences.defaults.summary, isEmpty);
+    });
+
+    test('si salvano e si rileggono come differenza dal predefinito',
+        () async {
+      final chosen = strict.copyWith(
+        blockingTypes: {...kDefaultBlockingTypes, potholes}..remove(step),
+      );
+      await chosen.save();
+      final stored = await SharedPreferences.getInstance();
+      // La chiave delle versioni precedenti resta di quattro valori.
+      expect(stored.getStringList('freeway.route_preferences'), hasLength(4));
+      expect(stored.getStringList('freeway.route_preferences.avoid_added'), [
+        potholes,
+      ]);
+      expect(stored.getStringList('freeway.route_preferences.avoid_removed'), [
+        step,
+      ]);
+      final loaded = await RoutePreferences.load();
+      expect(loaded.blockingTypes, chosen.blockingTypes);
+      expect(loaded.maxIncline, MaxIncline.three);
+      expect(loaded.sameRestrictions(chosen), isTrue);
+    });
+
+    test('con le sole opzioni vecchie l\'elenco è quello predefinito',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'freeway.route_preferences': ['three', 'six', 'false', 'slow'],
+      });
+      final loaded = await RoutePreferences.load();
+      expect(loaded.maxIncline, MaxIncline.three);
+      expect(loaded.pace, TravelPace.slow);
+      expect(loaded.blockingTypes, kDefaultBlockingTypes);
+    });
+
+    test('un tipo che l\'app non conosce più si ignora', () async {
+      SharedPreferences.setMockInitialValues({
+        'freeway.route_preferences.avoid_added': ['Tipo inventato', potholes],
+      });
+      final loaded = await RoutePreferences.load();
+      expect(loaded.blockingTypes, {...kDefaultBlockingTypes, potholes});
+    });
+
+    test('tolti tutti, l\'elenco resta vuoto', () async {
+      await const RoutePreferences(blockingTypes: <String>{}).save();
+      final loaded = await RoutePreferences.load();
+      expect(loaded.blockingTypes, isEmpty);
+      expect(loaded.hasDefaultBlocking, isFalse);
+    });
+
+    test('un elenco diverso cambia il percorso ma non i limiti di ORS', () {
+      final more = RoutePreferences.defaults.copyWith(
+        blockingTypes: {...kDefaultBlockingTypes, potholes},
+      );
+      expect(more.sameRestrictions(RoutePreferences.defaults), isFalse);
+      expect(more.hasDefaultRestrictions, isTrue);
+      expect(more.hasDefaultBlocking, isFalse);
+      expect(more.summary, 'evita 7 tipi di ostacolo');
+      expect(
+        RoutePreferences.defaults
+            .copyWith(blockingTypes: {...kDefaultBlockingTypes})
+            .sameRestrictions(RoutePreferences.defaults),
+        isTrue,
+      );
+    });
+
+    testWidgets('si scelgono dal pannello delle opzioni', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      RoutePreferences? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => chosen = await showRoutePreferencesSheet(
+                context,
+                RoutePreferences.defaults,
+              ),
+              child: const Text('apri'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('apri'));
+      await tester.pumpAndSettle();
+      expect(find.text('6 tipi su 14'), findsOneWidget);
+      await tester.tap(find.text('Ostacoli che non posso superare'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Solo questi tipi diventano zone da evitare'),
+        findsOneWidget,
+      );
+      expect(find.byType(CheckboxListTile), findsNWidgets(14));
+      await tester.tap(find.text(potholes));
+      await tester.pump();
+      await tester.tap(find.text('Fatto'));
+      await tester.pumpAndSettle();
+      expect(find.text('7 tipi su 14'), findsOneWidget);
+      await tester.tap(find.text('Applica'));
+      await tester.pumpAndSettle();
+      expect(chosen?.blockingTypes, {...kDefaultBlockingTypes, potholes});
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('«Predefiniti» rimette l\'elenco di base', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Set<String>? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async =>
+                  chosen = await showBlockingTypesSheet(context, const {}),
+              child: const Text('apri'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('apri'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Predefiniti'));
+      await tester.pump();
+      await tester.tap(find.text('Fatto'));
+      await tester.pumpAndSettle();
+      expect(chosen, kDefaultBlockingTypes);
+    });
   });
 
   testWidgets('il pannello delle opzioni restituisce le scelte', (

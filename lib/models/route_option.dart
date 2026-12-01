@@ -173,7 +173,13 @@ class RouteOption {
   final List<RouteStep> steps;
   final int index;
 
+  /// Ostacoli segnalati sul percorso, anche quelli che si superano.
   int obstacleCount = 0;
+
+  /// Ostacoli sul percorso che l'utente non può superare (in sedia a
+  /// rotelle, quelli di «Ostacoli che non posso superare»): decidono
+  /// l'ordine dei percorsi e il punteggio di accessibilità.
+  int blockingCount = 0;
 
   /// Gli ostacoli segnalati sul percorso, in ordine di distanza dalla
   /// partenza. Serviranno per gli avvisi sulla mappa e per spiegare una
@@ -254,6 +260,7 @@ class RouteOption {
         index: index,
       )
       ..obstacleCount = obstacleCount
+      ..blockingCount = blockingCount
       ..obstaclesOnRoute = obstaclesOnRoute
       ..isRecommended = isRecommended
       ..label = label
@@ -290,14 +297,14 @@ class RouteOption {
     return '$minutes min';
   }
 
-  /// Punteggio di accessibilità (0-100) in base agli ostacoli segnalati e
-  /// alle difficoltà gravi (gradini, salite ripide, lavori) sul tragitto.
+  /// Punteggio di accessibilità (0-100) in base agli ostacoli segnalati che
+  /// bloccano ([blockingCount]) e alle difficoltà gravi (gradini, salite ripide, lavori) sul tragitto.
   /// `null` se i dati non sono verificati ([RouteDataLevel.unverified]):
   /// senza dati sul terreno l'assenza di avvisi non vuol dire nulla.
   int? get accessibilityScore {
     if (dataLevel == RouteDataLevel.unverified) return null;
     final int base;
-    switch (obstacleCount) {
+    switch (blockingCount) {
       case 0:
         base = 100;
       case 1:

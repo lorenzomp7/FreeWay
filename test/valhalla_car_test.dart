@@ -267,6 +267,64 @@ void main() {
       expect(routes.single.label, 'Consigliato');
     });
 
+    test('Valhalla riceve al massimo 60 zone da evitare', () async {
+      // 150 gradini a nord del punto medio, uno ogni 2 m.
+      final many = [
+        for (var i = 0; i < 150; i++)
+          Obstacle(
+            id: 'g${i.toString().padLeft(3, '0')}',
+            position: LatLng(45.54 + i * 2 / 110540, 10.223),
+            type: 'Gradino che rende impossibile il passaggio',
+          ),
+      ];
+      final sent = <Map<String, dynamic>>[];
+      final client = MockClient((request) async {
+        expect(request.url.host, 'valhalla1.openstreetmap.de');
+        sent.add(
+          jsonDecode(request.url.queryParameters['json']!)
+              as Map<String, dynamic>,
+        );
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip(const [start, LatLng(45.5405, 10.223), end]),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      await service.getRoutes(start, end, many);
+      expect(
+        sent.single['exclude_polygons'] as List,
+        hasLength(RoutingService.maxValhallaAvoided),
+      );
+    });
+
+    test('a Valhalla non vanno gli ostacoli che non bloccano', () async {
+      final sent = <Map<String, dynamic>>[];
+      final client = MockClient((request) async {
+        sent.add(
+          jsonDecode(request.url.queryParameters['json']!)
+              as Map<String, dynamic>,
+        );
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip(const [start, LatLng(45.5405, 10.223), end]),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      final route = (await service.getRoutes(start, end, [
+        Obstacle(
+          id: 's',
+          position: const LatLng(45.5402, 10.2215),
+          type: 'Mancanza di segnaletica adeguata',
+        ),
+      ])).single;
+      expect(sent.single.containsKey('exclude_polygons'), isFalse);
+      expect(route.blockingCount, 0);
+    });
+
     group('scale dalle manovre', () {
       // 12 m di scale tra il secondo e il terzo punto.
       const withStairs = [
@@ -547,6 +605,104 @@ void main() {
       expect(routes.last.dataLevel, RouteDataLevel.unverified);
       expect(routes.last.isRecommended, isFalse);
       expect(routes.last.accessibilityScore, isNull);
+    });
+
+    test('combineCarAndWalk copia gli ostacoli che bloccano', () {
+      final drive = RouteOption(
+        points: const [start, parkingPoint],
+        distance: 900,
+        duration: 90,
+        steps: const [],
+        index: 0,
+      );
+      final walk = RouteOption(
+        points: const [parkingPoint, end],
+        distance: 50,
+        duration: 40,
+        steps: const [],
+        index: 0,
+      )
+        ..obstacleCount = 3
+        ..blockingCount = 1;
+      final combined =
+          RoutingService.combineCarAndWalk(drive, walk, parking, 0);
+      expect(combined.obstacleCount, 3);
+      expect(combined.blockingCount, 1);
+    });
+
+    test('tra due parcheggi conta chi ha meno ostacoli che bloccano',
+        () async {
+      // Da A si arriva con due ostacoli «informa», da B con un gradino:
+      // per numero di ostacoli vincerebbe B.
+      const parkingA = DisabledParking(
+        id: 'node/A',
+        position: LatLng(45.5430, 10.2260),
+      );
+      const parkingB = DisabledParking(
+        id: 'node/B',
+        position: LatLng(45.5400, 10.2300),
+      );
+      final obstacles = [
+        Obstacle(
+          id: 'sign1',
+          position: const LatLng(45.5415, 10.2260),
+          type: 'Mancanza di segnaletica adeguata',
+        ),
+        Obstacle(
+          id: 'sign2',
+          position: const LatLng(45.5420, 10.2260),
+          type: 'Incrocio o passaggio con scarsa visibilità',
+        ),
+        Obstacle(
+          id: 'step',
+          position: const LatLng(45.5400, 10.2280),
+          type: 'Gradino che rende impossibile il passaggio',
+        ),
+      ];
+      final client = MockClient((request) async {
+        if (request.url.host == 'router.project-osrm.org') {
+          final to = request.url.path.split(';').last.split(',');
+          final parkingPosition = LatLng(
+            double.parse(to[1]),
+            double.parse(to[0]),
+          );
+          return http.Response(
+            jsonEncode(osrm([start, parkingPosition], 900)),
+            200,
+          );
+        }
+        expect(request.url.host, 'valhalla1.openstreetmap.de');
+        final json =
+            jsonDecode(request.url.queryParameters['json']!)
+                as Map<String, dynamic>;
+        final from = (json['locations'] as List).first as Map;
+        final fromA = (from['lat'] as num).toDouble() ==
+            parkingA.position.latitude;
+        return http.Response(
+          jsonEncode({
+            'trip': valhallaTrip([
+              fromA ? parkingA.position : parkingB.position,
+              end,
+            ], km: 0.33),
+          }),
+          200,
+        );
+      });
+      final service = RoutingService(client: client, orsApiKey: '');
+      final routes = await service.getCarRoutes(
+        start,
+        end,
+        obstacles,
+        parkings: const [parkingB, parkingA],
+      );
+      expect(routes, hasLength(2));
+      expect(routes.first.parking, parkingA);
+      expect(routes.first.obstacleCount, 2);
+      expect(routes.first.blockingCount, 0);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.last.parking, parkingB);
+      expect(routes.last.obstacleCount, 1);
+      expect(routes.last.blockingCount, 1);
     });
 
     test('senza parcheggi porta in auto fino alla destinazione', () async {

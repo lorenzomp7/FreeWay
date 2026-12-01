@@ -3,10 +3,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:latlong2/latlong.dart';
 
 import '../models/obstacle.dart';
 import 'geo_utils.dart';
+
+/// Un tentativo di salvataggio di una segnalazione: con o senza foto, con
+/// o senza la risposta a «Si passa?».
+typedef SaveAttempt = ({bool photo, bool impact});
 
 /// Lettura e scrittura delle segnalazioni condivise su Firestore.
 class ObstacleService {
@@ -54,6 +59,32 @@ class ObstacleService {
     }
   }
 
+  /// Campi del documento `segnalazioni/{id}`: [impact] è la risposta
+  /// facoltativa di chi segnala a «Si passa?» (solo `'blocca'` o
+  /// `'rallenta'`); [withCategory] e [withPhoto] aggiungono `category` e
+  /// `hasPhoto`. [timestamp] serve ai test: di norma è l'ora del server.
+  @visibleForTesting
+  static Map<String, Object?> reportData(
+    LatLng position,
+    String type,
+    String userId, {
+    ObstacleImpact? impact,
+    bool withCategory = true,
+    bool withPhoto = false,
+    Object? timestamp,
+  }) => {
+    'lat': position.latitude,
+    'lng': position.longitude,
+    'type': type,
+    'timestamp': timestamp ?? FieldValue.serverTimestamp(),
+    'userId': userId,
+    if (withCategory) 'category': obstacleCategoryOf(type),
+    if (withPhoto) 'hasPhoto': true,
+    // «Da sapere» non è una risposta: si salvano solo blocca e rallenta.
+    if (impact == ObstacleImpact.blocks || impact == ObstacleImpact.slows)
+      'impact': impact!.id,
+  };
+
   /// Salva una segnalazione insieme all'ora in `limiti/{uid}`, come chiedono
   /// le regole di firestore.rules. Se il database ha ancora regole più
   /// vecchie che non conoscono `limiti` o `category`, la scrittura combinata
@@ -64,27 +95,34 @@ class ObstacleService {
   /// Con [photo] la foto va in `foto/{id}` nella stessa scrittura. Se le
   /// regole pubblicate non conoscono ancora le foto, la segnalazione si salva
   /// senza e il risultato è `false`; altrimenti `true`.
+  ///
+  /// Con [impact] (la risposta a «Si passa?») si salva anche il campo
+  /// `impact`; se le regole pubblicate non lo conoscono ancora, la
+  /// segnalazione si salva senza. I tentativi, finché le regole rifiutano:
+  /// foto e risposta, solo foto, solo risposta, nessuna delle due, formato
+  /// originale.
   Future<bool> add(
     LatLng position,
     String type,
     String userId, {
     Uint8List? photo,
+    ObstacleImpact? impact,
   }) async {
     final doc = _collection.doc();
-    final report = {
-      'lat': position.latitude,
-      'lng': position.longitude,
-      'type': type,
-      'timestamp': FieldValue.serverTimestamp(),
-      'userId': userId,
-    };
-    WriteBatch combined({required bool withPhoto}) {
+    final hasImpact =
+        impact == ObstacleImpact.blocks || impact == ObstacleImpact.slows;
+    WriteBatch combined({required bool withPhoto, required bool withImpact}) {
       final batch = _firestore.batch()
-        ..set(doc, {
-          ...report,
-          'category': obstacleCategoryOf(type),
-          if (withPhoto) 'hasPhoto': true,
-        })
+        ..set(
+          doc,
+          reportData(
+            position,
+            type,
+            userId,
+            impact: withImpact ? impact : null,
+            withPhoto: withPhoto,
+          ),
+        )
         ..set(
           _limits(userId),
           {'lastReportAt': FieldValue.serverTimestamp()},
@@ -100,21 +138,53 @@ class ObstacleService {
       return batch;
     }
 
-    if (photo != null) {
+    return saveWithFallback(
+      photo: photo != null,
+      impact: hasImpact,
+      commit: (attempt) => combined(
+        withPhoto: attempt.photo,
+        withImpact: attempt.impact,
+      ).commit(),
+      legacy: () =>
+          doc.set(reportData(position, type, userId, withCategory: false)),
+    );
+  }
+
+  /// I tentativi di salvataggio, dal più completo: foto e risposta, solo
+  /// foto, solo risposta, nessuna delle due (saltando quelli inutili).
+  @visibleForTesting
+  static List<SaveAttempt> saveAttempts({
+    required bool photo,
+    required bool impact,
+  }) => [
+    if (photo && impact) (photo: true, impact: true),
+    if (photo) (photo: true, impact: false),
+    if (impact) (photo: false, impact: true),
+    (photo: false, impact: false),
+  ];
+
+  /// Prova i [saveAttempts] con [commit] finché le regole pubblicate li
+  /// rifiutano (`permission-denied`); se li rifiutano tutti salva con
+  /// [legacy] nel formato originale. Ogni altro errore passa al chiamante.
+  /// Restituisce `false` solo se c'era una foto ([photo]) e non è stata
+  /// salvata.
+  @visibleForTesting
+  static Future<bool> saveWithFallback({
+    required bool photo,
+    required bool impact,
+    required Future<void> Function(SaveAttempt attempt) commit,
+    required Future<void> Function() legacy,
+  }) async {
+    for (final attempt in saveAttempts(photo: photo, impact: impact)) {
       try {
-        await combined(withPhoto: true).commit();
-        return true;
+        await commit(attempt);
+        return !photo || attempt.photo;
       } on FirebaseException catch (error) {
         if (error.code != 'permission-denied') rethrow;
       }
     }
-    try {
-      await combined(withPhoto: false).commit();
-    } on FirebaseException catch (error) {
-      if (error.code != 'permission-denied') rethrow;
-      await doc.set(report);
-    }
-    return photo == null;
+    await legacy();
+    return !photo;
   }
 
   /// Registra che [userId] ha visto l'ostacolo ancora al suo posto.

@@ -50,6 +50,7 @@ RouteOption route({
       index: 0,
     )
     ..obstacleCount = obstacles
+    ..blockingCount = obstacles
     ..warnings = warnings
     ..label = label;
 }

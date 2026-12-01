@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/routing_service.dart';
@@ -487,6 +488,316 @@ void main() {
         [end.longitude, end.latitude],
       ]);
       expect(bodies.single['alternative_routes'], isNull);
+    });
+  });
+
+  group('gravità degli ostacoli', () {
+    const signage = 'Mancanza di segnaletica adeguata';
+    const potholes = 'Buche o pavimentazione accidentata';
+
+    /// Client che conta le richieste a OpenRouteService e risponde con il
+    /// percorso dritto o, se ci sono zone da evitare, con [detour].
+    (MockClient, List<Map<String, dynamic>>) orsClient() {
+      final bodies = <Map<String, dynamic>>[];
+      final client = MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        final avoids = body['options']?['avoid_polygons'] != null;
+        return http.Response(jsonEncode(avoids ? detour : straight), 200);
+      });
+      return (client, bodies);
+    }
+
+    test('un ostacolo «informa» non si evita ma si conta', () async {
+      final (client, bodies) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final sign = Obstacle(id: 's', position: obstacle.position, type: signage);
+
+      final route = (await service.getRoutes(start, end, [sign])).single;
+
+      expect(bodies, hasLength(1));
+      expect(bodies.single['options'], isNull);
+      expect(route.obstacleCount, 1);
+      expect(route.blockingCount, 0);
+      expect(route.obstaclesOnRoute.single.obstacle.id, 's');
+      expect(route.label, 'Consigliato');
+      expect(route.accessibilityScore, 100);
+    });
+
+    test('con uno «blocca» il percorso lo evita', () async {
+      final (client, bodies) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+
+      final routes = await service.getRoutes(start, end, [obstacle]);
+
+      expect(bodies, hasLength(2));
+      expect(routes.first.blockingCount, 0);
+      expect(routes.first.label, 'Evita ostacoli');
+      expect(routes.last.blockingCount, 1);
+      expect(routes.last.accessibilityScore, 85);
+    });
+
+    test('buche segnalate come «blocca» si evitano', () async {
+      final (client, bodies) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final blocked = Obstacle(
+        id: 'b',
+        position: obstacle.position,
+        type: potholes,
+        reportedImpact: ObstacleImpact.blocks,
+      );
+
+      final routes = await service.getRoutes(start, end, [blocked]);
+
+      expect(bodies, hasLength(2));
+      expect(routes.first.label, 'Evita ostacoli');
+      expect(routes.last.blockingCount, 1);
+    });
+
+    test('chi toglie i gradini dall\'elenco non li evita più', () async {
+      final (client, bodies) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+
+      final route = (await service.getRoutes(
+        start,
+        end,
+        [obstacle],
+        preferences: const RoutePreferences(blockingTypes: <String>{}),
+      )).single;
+
+      expect(bodies, hasLength(1));
+      expect(bodies.single['options'], isNull);
+      expect(route.obstacleCount, 1);
+      expect(route.blockingCount, 0);
+      expect(route.accessibilityScore, 100);
+    });
+
+    test('le buche si evitano solo se sono nell\'elenco', () async {
+      final pothole = Obstacle(
+        id: 'p',
+        position: obstacle.position,
+        type: potholes,
+      );
+      for (final (types, requests, blocking) in [
+        (kDefaultBlockingTypes, 1, 0),
+        ({...kDefaultBlockingTypes, potholes}, 2, 1),
+      ]) {
+        final (client, bodies) = orsClient();
+        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final routes = await service.getRoutes(
+          start,
+          end,
+          [pothole],
+          preferences: RoutePreferences(blockingTypes: types),
+        );
+        expect(bodies, hasLength(requests));
+        expect(routes.last.obstacleCount, 1);
+        expect(routes.last.blockingCount, blocking);
+      }
+    });
+
+    test('OSRM non cerca deviazioni per un solo ostacolo «informa»', () async {
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        return http.Response(jsonEncode(osrmResponse), 200);
+      });
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        useValhalla: false,
+      );
+      final sign = Obstacle(
+        id: 's',
+        position: const LatLng(45.540045, 10.2230),
+        type: signage,
+      );
+
+      final route = (await service.getRoutes(start, end, [sign])).single;
+
+      expect(calls, 1);
+      expect(route.obstacleCount, 1);
+      expect(route.blockingCount, 0);
+    });
+
+    test('OpenRouteService riceve al massimo 100 zone, le più vicine', () async {
+      // 150 gradini a nord del punto medio, uno ogni 2 m.
+      final many = [
+        for (var i = 0; i < 150; i++)
+          Obstacle(
+            id: 'g${i.toString().padLeft(3, '0')}',
+            position: LatLng(45.54 + i * 2 / 110540, 10.223),
+            type: 'Gradino che rende impossibile il passaggio',
+          ),
+      ];
+      final (client, bodies) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+
+      await service.getRoutes(start, end, many);
+
+      final avoiding = bodies.singleWhere(
+        (b) => b['options']?['avoid_polygons'] != null,
+      );
+      final polygons =
+          avoiding['options']['avoid_polygons']['coordinates'] as List;
+      expect(polygons, hasLength(RoutingService.maxAvoidedObstacles));
+      // Il centro dei quadrati: tutti entro i primi 100 gradini (≤ 198 m).
+      for (final polygon in polygons) {
+        final ring = (polygon as List).single as List;
+        final south = (ring[0] as List)[1] as double;
+        final north = (ring[2] as List)[1] as double;
+        final center = (south + north) / 2;
+        expect(center, lessThan(45.54 + 199 / 110540));
+      }
+    });
+
+    test('RouteOption.withPace copia gli ostacoli che bloccano', () {
+      final route = RouteOption(
+        points: const [start, end],
+        distance: 470,
+        duration: 400,
+        steps: const [],
+        index: 0,
+      )
+        ..obstacleCount = 3
+        ..blockingCount = 2;
+      final slow = route.withPace(0.75);
+      expect(slow.obstacleCount, 3);
+      expect(slow.blockingCount, 2);
+      expect(slow.accessibilityScore, 65);
+    });
+  });
+
+  group('selectAvoided', () {
+    const step = 'Gradino che rende impossibile il passaggio';
+    const potholes = 'Buche o pavimentazione accidentata';
+    String id(String prefix, int i) => '$prefix${i.toString().padLeft(3, '0')}';
+
+    test('con 120 ostacoli entrano prima i più gravi', () {
+      // 60 gradini a 300 m dalla linea e 60 buche a 5 m (nell'elenco
+      // dell'utente): i gradini contano di più.
+      final steps = [
+        for (var i = 0; i < 60; i++)
+          Obstacle(
+            id: id('g', i),
+            position: LatLng(45.54 + 300 / 110540, 10.2200 + i * 0.0001),
+            type: step,
+          ),
+      ];
+      final holes = [
+        for (var i = 0; i < 60; i++)
+          Obstacle(
+            id: id('b', i),
+            position: LatLng(45.54 + 5 / 110540, 10.2200 + i * 0.0001),
+            type: potholes,
+          ),
+      ];
+      final chosen = RoutingService.selectAvoided(
+        const [start, end],
+        [...holes, ...steps],
+        limit: 60,
+      );
+      expect(chosen.map((o) => o.id).toSet(), steps.map((o) => o.id).toSet());
+    });
+
+    test('a parità di gravità entrano i più vicini alla linea', () {
+      // 120 gradini a 0, 5, 10… 595 m dalla linea, passati al contrario.
+      final all = [
+        for (var i = 119; i >= 0; i--)
+          Obstacle(
+            id: id('g', i),
+            position: LatLng(45.54 + i * 5 / 110540, 10.223),
+            type: step,
+          ),
+      ];
+      expect(
+        RoutingService.selectAvoided(const [start, end], all, limit: 60)
+            .map((o) => o.id),
+        [for (var i = 0; i < 60; i++) id('g', i)],
+      );
+      expect(
+        RoutingService.selectAvoided(const [start, end], all, limit: 100)
+            .map((o) => o.id),
+        [for (var i = 0; i < 100; i++) id('g', i)],
+      );
+    });
+
+    test('skipWaypoints toglie gli ostacoli sopra partenza, tappe e arrivo',
+        () {
+      const stop = LatLng(45.5402, 10.2245);
+      final atStart = Obstacle(
+        id: 'atStart',
+        position: const LatLng(45.54009, 10.22),
+        type: step,
+      );
+      final atStop = Obstacle(
+        id: 'atStop',
+        position: const LatLng(45.54029, 10.2245),
+        type: step,
+      );
+      final middle = Obstacle(
+        id: 'middle',
+        position: const LatLng(45.540045, 10.223),
+        type: step,
+      );
+      final all = [atStart, atStop, middle];
+      expect(
+        RoutingService.selectAvoided(const [start, end], all, limit: 10)
+            .map((o) => o.id),
+        ['middle', 'atStart', 'atStop'],
+      );
+      expect(
+        RoutingService.selectAvoided(
+          const [start, end],
+          all,
+          limit: 10,
+          skipWaypoints: true,
+        ).map((o) => o.id),
+        ['middle', 'atStop'],
+      );
+      expect(
+        RoutingService.selectAvoided(
+          const [start, stop, end],
+          all,
+          limit: 10,
+          skipWaypoints: true,
+        ).map((o) => o.id),
+        ['middle'],
+      );
+    });
+
+    test('con una tappa misura dalla linea che passa per la tappa', () {
+      // Tappa 2,2 km a nord: A è sul tratto verso la tappa, fuori dal
+      // riquadro tra partenza e arrivo; B è sulla retta partenza-arrivo ma
+      // a oltre 200 m dal tragitto con la tappa.
+      const stop = LatLng(45.56, 10.223);
+      final a = Obstacle(
+        id: 'A',
+        position: const LatLng(45.5595, 10.223),
+        type: step,
+      );
+      final b = Obstacle(
+        id: 'B',
+        position: const LatLng(45.54, 10.223),
+        type: step,
+      );
+      expect(
+        RoutingService.selectAvoided(const [start, end], [a, b], limit: 10)
+            .map((o) => o.id),
+        ['B'],
+      );
+      expect(
+        RoutingService.selectAvoided(const [start, stop, end], [b, a], limit: 1)
+            .map((o) => o.id),
+        ['A'],
+      );
+    });
+
+    test('senza ostacoli che bloccano non c\'è niente da evitare', () {
+      expect(
+        RoutingService.selectAvoided(const [start, end], const [], limit: 60),
+        isEmpty,
+      );
     });
   });
 }

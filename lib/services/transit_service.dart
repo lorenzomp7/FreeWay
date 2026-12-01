@@ -168,6 +168,7 @@ class TransitService {
           index: index,
         )
         ..obstacleCount = r.obstacleCount
+        ..blockingCount = r.blockingCount
         ..warnings = r.warnings
         ..provider = r.provider
         ..transitLegs = r.transitLegs
@@ -243,6 +244,12 @@ class TransitService {
     final duration =
         (item['duration'] as num?)?.toDouble() ??
         end.difference(start).inSeconds.toDouble();
+    // MOTIS non conosce le segnalazioni: le contiamo sui tratti a piedi.
+    final obstacleCount = {
+      for (final walkLeg in walkLegs)
+        for (final hit in RoutingService.obstaclesAlong(walkLeg, obstacles))
+          hit.obstacle.id,
+    }.length;
     return RouteOption(
         points: points,
         distance: distance,
@@ -254,12 +261,12 @@ class TransitService {
       ..transitLegs = legs
       ..departureTime = start
       ..arrivalTime = end
-      // MOTIS non conosce le segnalazioni: le contiamo sui tratti a piedi.
-      ..obstacleCount = {
-        for (final walkLeg in walkLegs)
-          for (final hit in RoutingService.obstaclesAlong(walkLeg, obstacles))
-            hit.obstacle.id,
-      }.length
+      ..obstacleCount = obstacleCount
+      // Con i mezzi non si evita niente: Transitous non riceve zone da
+      // evitare, quindi non c'è un elenco di ostacoli «superabili» da
+      // togliere. Ogni ostacolo sui tratti a piedi pesa su ordine e
+      // punteggio, come prima di blockingCount.
+      ..blockingCount = obstacleCount
       ..warnings = [
         if (stairsMeters > 0)
           RouteWarning(RouteWarningKind.steps, stairsMeters),

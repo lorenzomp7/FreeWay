@@ -22,12 +22,15 @@ resta da decidere.
   password, Google, ospite anonimo).
 - **Segnalazioni e foto**: Cloud Firestore dello stesso progetto (collezioni
   `segnalazioni`, `foto`, `limiti`), con conferme, voti, "grazie" e risposte
-  "Si riesce a passare?" (elenchi di uid dentro la segnalazione).
+  "Si riesce a passare?" (elenchi di uid dentro la segnalazione) e la
+  risposta facoltativa di chi segnala a "Si passa?" (campo `impact`:
+  `blocca` o `rallenta`).
 - **Risposte "Com'era l'ingresso?"**: collezione `ingressi`.
 - **Viaggi condivisi**: collezione `viaggi`, con posizione e destinazione, solo
   quando l'utente condivide il viaggio (al massimo 4 ore).
-- **Sul dispositivo**: ricerche recenti, luoghi salvati, opzioni del percorso,
-  impostazioni della voce, viaggio in corso, contributo personale
+- **Sul dispositivo**: ricerche recenti, luoghi salvati, opzioni del percorso
+  (compresi gli "Ostacoli che non posso superare", salvati come tipi aggiunti
+  e tolti rispetto all'elenco predefinito), impostazioni della voce, viaggio in corso, contributo personale
   (`shared_preferences`) e mappe salvate senza rete (Cache Storage).
 - **Sito**: GitHub Pages.
 
@@ -152,7 +155,17 @@ In sedia a rotelle l'app ora prova, nell'ordine:
    costo `pedestrian` di tipo `wheelchair`: evita gradini e pendenze ripide e
    accetta gli ostacoli come zone da evitare. Gratuito e senza chiave.
 3. **OSRM pedonale** di FOSSGIS (`routing.openstreetmap.de/routed-foot`), con
-   la deviazione intorno al primo ostacolo.
+   la deviazione intorno al primo ostacolo che blocca.
+
+A tutti e tre vanno solo gli ostacoli che l'utente non può superare
+(`blockingFor` in `lib/services/obstacle_avoidance.dart`): nell'ordine
+contano le risposte "Sì" della comunità (l'ostacolo è superabile), la
+maggioranza di "No" (blocca), la risposta di chi ha segnalato ("Blocca il
+passaggio" o "Si passa, ma rallenta"), poi l'elenco "Ostacoli che non posso
+superare" delle opzioni del percorso. Gli altri si contano soltanto. Oltre i
+limiti dei servizi (100 zone per OpenRouteService, 60 per Valhalla)
+`selectAvoided` tiene prima quelli che bloccano per gravità, poi i più vicini
+alla linea tra partenza, tappe e arrivo.
 
 Il tratto in auto della nuova modalità "In auto" usa OSRM con il profilo auto.
 

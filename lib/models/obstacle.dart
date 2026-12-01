@@ -72,6 +72,80 @@ String obstacleCategoryOf(String type) {
   return 'Altro';
 }
 
+/// Quanto pesa un ostacolo per chi va in sedia a rotelle.
+enum ObstacleImpact {
+  /// Non si passa: il percorso deve girarci intorno.
+  blocks('blocca', 'Blocca il passaggio'),
+
+  /// Si passa, ma con fatica o più lentamente.
+  slows('rallenta', 'Si passa, ma rallenta'),
+
+  /// Non ostacola il passaggio, ma è bene saperlo.
+  informs('informa', 'Da sapere');
+
+  const ObstacleImpact(this.id, this.label);
+
+  /// Valore salvato su Firestore (campo `impact`).
+  final String id;
+  final String label;
+
+  /// La risposta a «Si passa?» salvata da chi ha segnalato: solo
+  /// `'blocca'` o `'rallenta'`; qualunque altro valore (anche assente) è
+  /// `null`.
+  static ObstacleImpact? reportedFromId(Object? value) => switch (value) {
+    'blocca' => ObstacleImpact.blocks,
+    'rallenta' => ObstacleImpact.slows,
+    _ => null,
+  };
+}
+
+/// Gravità tipica di ogni tipo di [obstacleTypesByCategory].
+const Map<String, ObstacleImpact> kObstacleImpact = {
+  'Mancanza di rampa/ascensore': ObstacleImpact.blocks,
+  'Gradino che rende impossibile il passaggio': ObstacleImpact.blocks,
+  'Tratto di strada troppo ripido': ObstacleImpact.blocks,
+  'Buche o pavimentazione accidentata': ObstacleImpact.slows,
+  'Tratto con sassi/ghiaia': ObstacleImpact.slows,
+  'Porte strette o con apertura difficile': ObstacleImpact.slows,
+  'Tornelli non accessibili': ObstacleImpact.blocks,
+  'Palo o colonna lungo la via pedonale': ObstacleImpact.slows,
+  'Incrocio o passaggio con scarsa visibilità': ObstacleImpact.informs,
+  'Mancanza di segnaletica adeguata': ObstacleImpact.informs,
+  kOutOfServiceType: ObstacleImpact.blocks,
+  'Auto parcheggiata su scivolo o marciapiede': ObstacleImpact.slows,
+  'Cantieri con percorsi accessibili bloccati': ObstacleImpact.blocks,
+  'Rifiuti o ingombri che ostruiscono il passaggio': ObstacleImpact.slows,
+};
+
+/// Tipi che di solito non si superano in sedia a rotelle: l'elenco
+/// predefinito di «Ostacoli che non posso superare».
+const Set<String> kDefaultBlockingTypes = {
+  'Mancanza di rampa/ascensore',
+  'Gradino che rende impossibile il passaggio',
+  'Tratto di strada troppo ripido',
+  'Tornelli non accessibili',
+  kOutOfServiceType,
+  'Cantieri con percorsi accessibili bloccati',
+};
+
+/// Gravità tipica di un tipo di ostacolo: quella di [kObstacleImpact] o,
+/// per i testi delle versioni precedenti, quella ricavata da parole chiave.
+ObstacleImpact obstacleImpactOf(String type) {
+  final known = kObstacleImpact[type];
+  if (known != null) return known;
+  bool has(String text) => type.contains(text);
+  if (has('Gradino') ||
+      has('rampa') ||
+      has('ascensore') ||
+      has('Tornelli') ||
+      has('Cantieri') ||
+      has('ripido')) {
+    return ObstacleImpact.blocks;
+  }
+  if (has('segnaletica') || has('visibilità')) return ObstacleImpact.informs;
+  return ObstacleImpact.slows;
+}
+
 /// Risposta a "Si riesce a passare in sedia a rotelle?" su un ostacolo.
 enum PassVote {
   yes('passYesBy', 'Sì'),
@@ -105,6 +179,7 @@ class Obstacle {
     this.thankedBy = const [],
     this.resolvedAt,
     this.resolvedBy,
+    this.reportedImpact,
   }) : _storedCategory = category;
 
   final String id;
@@ -140,6 +215,10 @@ class Obstacle {
   final String? resolvedBy;
 
   bool get isResolved => resolvedAt != null || resolvedBy != null;
+
+  /// Risposta di chi ha segnalato a «Si passa?» (facoltativa): per questa
+  /// segnalazione vale più della gravità tipica del tipo.
+  final ObstacleImpact? reportedImpact;
 
   final String? _storedCategory;
 
@@ -178,6 +257,7 @@ class Obstacle {
       // Appena scritto, l'ora del server può non essere ancora arrivata.
       resolvedAt: resolved is Timestamp ? resolved.toDate() : null,
       resolvedBy: data['resolvedBy'] as String?,
+      reportedImpact: ObstacleImpact.reportedFromId(data['impact']),
     );
   }
 
@@ -210,6 +290,18 @@ class Obstacle {
   bool get isWheelchairPassable =>
       passYesBy.length >= 2 &&
       passYesBy.length > passHardBy.length + passNoBy.length;
+
+  /// Chi dice «No» è più di chi dice «Sì» e «A fatica» insieme: per la
+  /// comunità l'ostacolo blocca il passaggio, qualunque sia il tipo.
+  bool get isVotedImpassable =>
+      passNoBy.isNotEmpty &&
+      passNoBy.length > passYesBy.length + passHardBy.length;
+
+  /// Gravità di questo ostacolo: i voti «No» della maggioranza, poi la
+  /// risposta di chi ha segnalato, poi la gravità tipica del tipo.
+  ObstacleImpact get impact => isVotedImpassable
+      ? ObstacleImpact.blocks
+      : (reportedImpact ?? obstacleImpactOf(type));
 
   /// Per esempio "In sedia a rotelle: si passa per 2 persone, no per 1".
   String? get passLabel {

@@ -9,12 +9,24 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import 'common.dart';
 
-/// Tipo di ostacolo scelto e, se c'è, la foto.
+/// Tipo di ostacolo scelto e, se ci sono, la foto e la risposta a «Si
+/// passa?».
 class ReportDraft {
-  const ReportDraft(this.type, {this.photo});
+  const ReportDraft(this.type, {this.photo, this.impact});
 
   final String type;
   final Uint8List? photo;
+
+  /// Risposta di chi segnala a «Si passa?»: solo se l'ha scelta lui
+  /// ([ObstacleImpact.blocks] o [ObstacleImpact.slows]), altrimenti `null`.
+  final ObstacleImpact? impact;
+}
+
+/// Risposta a «Si passa?» proposta per [type]: la gravità tipica del tipo,
+/// `null` per gli ostacoli che non ostacolano il passaggio.
+ObstacleImpact? initialImpactFor(String type) {
+  final impact = obstacleImpactOf(type);
+  return impact == ObstacleImpact.informs ? null : impact;
 }
 
 /// Scatta o sceglie una foto; `null` se annullato.
@@ -165,6 +177,73 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
   Uint8List? _photo;
   bool _pickingPhoto = false;
 
+  /// Risposta a «Si passa?»: proposta dal tipo finché non la si tocca.
+  ObstacleImpact? _impact;
+  bool _impactTouched = false;
+
+  void _selectType(String type) {
+    setState(() {
+      _selected = type;
+      // Cambiare tipo azzera la risposta.
+      _impact = initialImpactFor(type);
+      _impactTouched = false;
+    });
+  }
+
+  Widget _impactQuestion(BuildContext context, AppColors colors) {
+    final textTheme = Theme.of(context).textTheme;
+    Widget choice(ObstacleImpact value, IconData icon) => ChoiceChip(
+      showCheckmark: false,
+      avatar: Icon(icon, size: 18),
+      label: Text(value.label),
+      selected: _impact == value,
+      onSelected: (selected) => setState(() {
+        if (!_impactTouched && value == _impact) {
+          // Il primo tocco sul valore proposto lo conferma; solo un tocco
+          // successivo sulla risposta scelta la toglie.
+          _impactTouched = true;
+          return;
+        }
+        _impact = selected ? value : null;
+        _impactTouched = true;
+      }),
+    );
+    // Raggruppa domanda e risposte per i lettori di schermo; la domanda la
+    // legge già il testo «Si passa? (facoltativo)».
+    return Semantics(
+      container: true,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Si passa? (facoltativo)', style: textTheme.titleSmall),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                choice(ObstacleImpact.blocks, Icons.block_rounded),
+                choice(ObstacleImpact.slows, Icons.speed_rounded),
+              ],
+            ),
+            if (!_impactTouched && _impact != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Valore tipico per questo ostacolo',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.textTertiary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _addPhoto(ImageSource source) async {
     setState(() => _pickingPhoto = true);
     Uint8List? bytes;
@@ -304,7 +383,7 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
           ObstacleOption(
             label: type,
             isSelected: _selected == type,
-            onTap: () => setState(() => _selected = type),
+            onTap: () => _selectType(type),
           ),
         );
       }
@@ -335,26 +414,38 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
               color: colors.surface,
               border: Border(top: BorderSide(color: colors.border)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Annulla'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    onPressed: _selected == null || _pickingPhoto
-                        ? null
-                        : () => Navigator.of(
-                            context,
-                          ).pop(ReportDraft(_selected!, photo: _photo)),
-                    icon: const Icon(Icons.send_rounded, size: 18),
-                    label: const Text('Invia segnalazione'),
-                  ),
+                if (_selected != null) _impactQuestion(context, colors),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Annulla'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.icon(
+                        onPressed: _selected == null || _pickingPhoto
+                            ? null
+                            : () => Navigator.of(context).pop(
+                                ReportDraft(
+                                  _selected!,
+                                  photo: _photo,
+                                  // Solo una risposta data davvero.
+                                  impact: _impactTouched ? _impact : null,
+                                ),
+                              ),
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                        label: const Text('Invia segnalazione'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -607,6 +698,31 @@ class ObstacleDetailsSheet extends StatelessWidget {
                                   obstacle.thankedBy.length,
                                   mine: obstacle.isReportedBy(currentUserId),
                                 ),
+                                style: textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (obstacle.reportedImpact case final reported?) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Icon(
+                              reported == ObstacleImpact.blocks
+                                  ? Icons.block_rounded
+                                  : Icons.speed_rounded,
+                              color: colors.textTertiary,
+                              size: 15,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                reported == ObstacleImpact.blocks
+                                    ? "Secondo chi l'ha segnalato: blocca il "
+                                          'passaggio'
+                                    : "Secondo chi l'ha segnalato: si passa, "
+                                          'ma rallenta',
                                 style: textTheme.bodySmall,
                               ),
                             ),
