@@ -1176,25 +1176,53 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Aggiunge ai percorsi mostrati l'avviso sui cordoli quando arriva da
-  /// Overpass; etichette e «Consigliato» si aggiornano senza riordinare.
+  /// Overpass; «Consigliato» ed etichette si aggiornano senza riordinare.
   /// Se nel frattempo sono cambiati partenza, arrivo, mezzo o percorsi, non
-  /// si ridisegna nulla.
+  /// si ridisegna nulla. Se è cambiata solo la velocità (copie con
+  /// [RouteOption.withPace]), avvisi ed etichette passano alle copie.
   Future<void> _annotateKerbs(
     List<RouteOption> routes,
     LatLng start,
     LatLng end,
     TravelMode mode,
   ) async {
-    final changed = await _kerbService.annotate(routes, _routePrefs);
-    if (!changed ||
-        !mounted ||
-        _startPoint != start ||
-        _endPoint != end ||
-        _travelMode != mode ||
-        !identical(_routes, routes)) {
-      return;
+    try {
+      final changed = await _kerbService.annotate(routes, _routePrefs);
+      if (!changed ||
+          !mounted ||
+          _startPoint != start ||
+          _endPoint != end ||
+          _travelMode != mode) {
+        return;
+      }
+      final shown = _routes;
+      if (!identical(shown, routes) && !_sameRoutes(shown, routes)) return;
+      setState(() {
+        if (identical(shown, routes)) return;
+        for (var i = 0; i < routes.length; i++) {
+          shown[i]
+            ..warnings = routes[i].warnings
+            ..label = routes[i].label
+            ..isRecommended = routes[i].isRecommended;
+        }
+      });
+    } catch (_) {
+      // I cordoli sono un avviso in più: senza, i percorsi restano come
+      // sono.
     }
-    setState(() {});
+  }
+
+  /// Gli stessi percorsi, anche se copiati (per esempio con un'altra
+  /// velocità): stessi punti e stesso servizio, nello stesso ordine.
+  static bool _sameRoutes(List<RouteOption> a, List<RouteOption> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i].points, b[i].points) ||
+          a[i].provider != b[i].provider) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Percorsi con il mezzo scelto. In auto cerca prima i parcheggi per
@@ -3287,7 +3315,7 @@ class _MapScreenState extends State<MapScreen>
     if (_selectedRouteIndex >= _routes.length) return 0;
     return _routes[_selectedRouteIndex].warnings.fold(
       0.0,
-      (sum, w) => sum + (w.label.length > 32 ? 48 : 32),
+      (acc, w) => acc + (w.label.length > 32 ? 48 : 32),
     );
   }
 

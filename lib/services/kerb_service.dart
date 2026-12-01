@@ -7,7 +7,6 @@ import 'package:latlong2/latlong.dart';
 import '../models/route_option.dart';
 import '../models/route_preferences.dart';
 import 'geo_utils.dart';
-import 'routing_service.dart' show RoutingService;
 
 /// Verso in cui si supera un cordolo lungo il percorso.
 enum KerbDirection {
@@ -325,10 +324,9 @@ class KerbService {
 
   /// Aggiunge l'avviso «cordolo alto» ai primi tre percorsi (in auto solo
   /// al tratto dopo il parcheggio), dopo gli avvisi di pendenza, senza
-  /// riordinarli. Se un percorso entra o esce dai limiti, etichette e
-  /// «Consigliato» si ricalcolano ([RoutingService.labelWheelchairRoutes] o
-  /// [RoutingService.labelCarRoutes]). Se Overpass è lento o non risponde i
-  /// percorsi restano come sono e il risultato è `false`.
+  /// riordinarli. Si aggiornano solo i percorsi entrati o usciti dai limiti
+  /// ([relabel]). Se Overpass è lento o non risponde i percorsi restano come
+  /// sono e il risultato è `false`.
   Future<bool> annotate(
     List<RouteOption> routes,
     RoutePreferences prefs, {
@@ -372,25 +370,30 @@ class KerbService {
       }
       route.warnings = warnings;
     }
-    final changed = [
-      for (var i = 0; i < checked.length; i++)
-        checked[i].exceedsLimits != overBefore[i],
-    ].any((c) => c);
-    if (changed) relabel(routes);
+    relabel(routes, overBefore);
     return true;
   }
 
-  /// Etichette dopo i cordoli, senza riordinare: in sedia a rotelle come in
-  /// [RoutingService.getRoutes], in auto con il parcheggio come in
-  /// [RoutingService.getCarRoutes]. In auto senza parcheggio non c'è tratto
-  /// a piedi.
+  /// Dopo i cordoli, senza riordinare e senza riscrivere le altre
+  /// etichette («Meno traffico», «Più corto»…): un percorso che ora supera i
+  /// limiti non è più «Consigliato» e, se è il primo e i dati sono
+  /// verificati, si chiama «Oltre i limiti» come per le pendenze; il primo
+  /// che torna nei limiti torna «Consigliato». [exceededBefore] dice, per i
+  /// primi percorsi, se superavano i limiti prima.
   @visibleForTesting
-  static void relabel(List<RouteOption> routes) {
-    if (routes.isEmpty) return;
-    if (!routes.first.usesCar) {
-      RoutingService.labelWheelchairRoutes(routes);
-    } else if (routes.first.parking != null) {
-      RoutingService.labelCarRoutes(routes);
+  static void relabel(List<RouteOption> routes, List<bool> exceededBefore) {
+    for (var i = 0; i < exceededBefore.length && i < routes.length; i++) {
+      final route = routes[i];
+      if (route.exceedsLimits == exceededBefore[i]) continue;
+      final verified = route.dataLevel != RouteDataLevel.unverified;
+      if (route.exceedsLimits) {
+        route.isRecommended = false;
+        if (i == 0 && verified) route.label = 'Oltre i limiti';
+      } else if (i == 0 && verified && route.label == 'Oltre i limiti') {
+        route
+          ..isRecommended = true
+          ..label = 'Consigliato';
+      }
     }
   }
 

@@ -393,6 +393,69 @@ void main() {
       expect(second.label, 'Alternativa 2');
     });
 
+    test('le altre etichette restano: «Meno traffico» non si perde',
+        () async {
+      final service = KerbService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(overpassResponse), 200),
+        ),
+      );
+      // Il traffico ha messo davanti un percorso senza cordoli.
+      final calm = RouteOption(
+        points: const [LatLng(45.545, 10.2200), LatLng(45.545, 10.2240)],
+        distance: 330,
+        duration: 320,
+        steps: const [],
+        index: 1,
+      )
+        ..dataLevel = RouteDataLevel.complete
+        ..isRecommended = true
+        ..label = 'Meno traffico';
+      final busy = option(eastward)
+        ..dataLevel = RouteDataLevel.complete
+        ..label = 'Alternativa';
+      final routes = [calm, busy];
+
+      await service.annotate(routes, RoutePreferences.defaults);
+
+      expect(busy.exceedsLimits, isTrue);
+      expect(busy.isRecommended, isFalse);
+      expect(busy.label, 'Alternativa');
+      expect(calm.isRecommended, isTrue);
+      expect(calm.label, 'Meno traffico');
+    });
+
+    test('relabel tocca solo i percorsi entrati o usciti dai limiti', () {
+      RouteOption labelled(String label, {bool over = false}) =>
+          option(eastward)
+            ..dataLevel = RouteDataLevel.complete
+            ..label = label
+            ..isRecommended = label == 'Consigliato'
+            ..warnings = [
+              if (over)
+                const RouteWarning(
+                  RouteWarningKind.highKerb,
+                  0,
+                  count: 1,
+                  limit: '3 cm',
+                ),
+            ];
+      // Il primo è tornato nei limiti, il secondo li supera da prima.
+      final back = labelled('Oltre i limiti');
+      final still = labelled('Più corto', over: true);
+      KerbService.relabel([back, still], [true, true]);
+      expect(back.label, 'Consigliato');
+      expect(back.isRecommended, isTrue);
+      expect(still.label, 'Più corto');
+
+      // Un percorso non verificato non diventa mai «Oltre i limiti».
+      final unchecked = labelled('Da verificare', over: true)
+        ..dataLevel = RouteDataLevel.unverified;
+      KerbService.relabel([unchecked], [false]);
+      expect(unchecked.label, 'Da verificare');
+      expect(unchecked.isRecommended, isFalse);
+    });
+
     test('in auto conta solo il tratto dopo il parcheggio', () async {
       final service = KerbService(
         client: MockClient(

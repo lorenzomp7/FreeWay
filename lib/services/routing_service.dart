@@ -232,8 +232,7 @@ class RoutingService {
   }
 
   /// Etichette e «Consigliato» dei percorsi in sedia a rotelle, già in
-  /// ordine. Serve anche dopo gli avvisi arrivati in un secondo momento
-  /// (cordoli), senza riordinare.
+  /// ordine.
   static void labelWheelchairRoutes(List<RouteOption> routes) {
     if (routes.isEmpty) return;
     final shortest = routes.map((r) => r.distance).reduce(math.min);
@@ -243,7 +242,8 @@ class RoutingService {
       final unverified = route.dataLevel == RouteDataLevel.unverified;
       route.isRecommended = false;
       if (i == 0 && route.exceedsLimits && !unverified) {
-        // Tutti superano i limiti: si mostrano comunque, senza consigliarli.
+        // Il primo supera i limiti (dopo l'ordinamento di _getRoutes vuol
+        // dire che li superano tutti): si mostra comunque, senza consigliarlo.
         route.label = 'Oltre i limiti';
       } else if (i == 0 &&
           route.obstacleCount == 0 &&
