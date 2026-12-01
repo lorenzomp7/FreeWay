@@ -215,7 +215,12 @@ class _BlockingTypesSheetState extends State<BlockingTypesSheet> {
                 size: 16,
               ),
               const SizedBox(width: 8),
-              Text(entry.key.toUpperCase(), style: textTheme.labelSmall),
+              Flexible(
+                child: Text(
+                  entry.key.toUpperCase(),
+                  style: textTheme.labelSmall,
+                ),
+              ),
             ],
           ),
         ),
@@ -258,7 +263,9 @@ class _BlockingTypesSheetState extends State<BlockingTypesSheet> {
                   Text(
                     'Solo questi tipi diventano zone da evitare. Gli altri '
                     'restano sulla mappa e nel conteggio. Se chi segnala dice '
-                    "«Blocca il passaggio», l'ostacolo si evita comunque.",
+                    "«Blocca il passaggio», l'ostacolo si evita comunque; se "
+                    'dice «Si passa, ma rallenta», non si evita anche se il '
+                    "tipo è nell'elenco.",
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.textSecondary,
                     ),

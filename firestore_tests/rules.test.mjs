@@ -155,6 +155,7 @@ await bad('impact informa rifiutato', report('alice', { impact: 'informa' }));
 await bad('impact sconosciuto rifiutato', report('alice', { impact: 'forse' }));
 await bad('impact booleano rifiutato', report('alice', { impact: true }));
 await bad('impact numerico rifiutato', report('alice', { impact: 1 }));
+await bad('impact null rifiutato', report('alice', { impact: null }));
 await check('autrice non cambia impact', assertFails(updateDoc(doc(alice, 'segnalazioni/imp1'), { impact: 'rallenta' })));
 await check('altri non cambiano impact', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { impact: 'rallenta' })));
 await check('impact aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { impact: 'blocca' })));

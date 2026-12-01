@@ -262,7 +262,10 @@ class TransitService {
       ..departureTime = start
       ..arrivalTime = end
       ..obstacleCount = obstacleCount
-      // Con i mezzi non si evita niente: ogni ostacolo a piedi pesa.
+      // Con i mezzi non si evita niente: Transitous non riceve zone da
+      // evitare, quindi non c'è un elenco di ostacoli «superabili» da
+      // togliere. Ogni ostacolo sui tratti a piedi pesa su ordine e
+      // punteggio, come prima di blockingCount.
       ..blockingCount = obstacleCount
       ..warnings = [
         if (stairsMeters > 0)
