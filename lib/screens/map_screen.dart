@@ -38,6 +38,7 @@ import '../services/camera_motion.dart';
 import '../services/two_finger_tap.dart';
 import '../services/compass/compass.dart';
 import '../services/heading.dart';
+import '../services/kerb_service.dart';
 import '../services/offline/connectivity.dart';
 import '../services/offline/offline_route_service.dart';
 import '../services/position_filter.dart';
@@ -108,6 +109,9 @@ class _MapScreenState extends State<MapScreen>
   final AlongRouteService _alongRouteService = AlongRouteService();
   final WeatherService _weatherService = WeatherService();
   final TrafficService _trafficService = TrafficService();
+
+  /// Cordoli oltre i limiti nel verso di marcia (OpenStreetMap).
+  final KerbService _kerbService = KerbService();
   static const MapTiles _mapTiles = MapTiles();
   final DisabledParkingService _parkingService = DisabledParkingService();
 
@@ -436,6 +440,7 @@ class _MapScreenState extends State<MapScreen>
     _alongRouteService.dispose();
     _weatherService.dispose();
     _trafficService.dispose();
+    _kerbService.dispose();
     _parkingService.dispose();
     _transitService.dispose();
     _parkingDebounce?.cancel();
@@ -1111,6 +1116,11 @@ class _MapScreenState extends State<MapScreen>
           routes,
           walking: mode == TravelMode.walking,
         );
+      }
+      // Cordoli da salire e da scendere oltre i limiti scelti: in auto solo
+      // nel tratto dopo il parcheggio.
+      if (mode == TravelMode.wheelchair || mode == TravelMode.car) {
+        await _kerbService.annotate(routes, _routePrefs);
       }
       if (!mounted ||
           _startPoint != start ||

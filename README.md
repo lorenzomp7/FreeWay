@@ -257,7 +257,14 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   è mai «Consigliato» e l'avviso dice «oltre il tuo limite»; se lo sono
   tutti, il primo si chiama «Oltre i tuoi limiti». Valhalla riceve la
   pendenza più bassa come `max_grade`. Se nessun percorso rispetta i limiti
-  l'app mostra il migliore senza (sempre senza scale) e lo dice. A piedi
+  l'app mostra il migliore senza (sempre senza scale) e lo dice. I cordoli
+  nel verso di marcia li controlla l'app su OpenStreetMap (Overpass, al
+  massimo 5 secondi, i primi tre percorsi; in auto solo dopo il
+  parcheggio): negli attraversamenti percorsi (`footway=crossing`) il
+  cordolo all'inizio si scende e quello alla fine si sale, con l'altezza da
+  `kerb:height` o dal tipo (`kerb=lowered` 3 cm, `raised` 15 cm, `flush`
+  0 cm…); quelli oltre il limite diventano l'avviso «Cordolo da scendere di
+  4 cm (il tuo limite è 3 cm)», senza riordinare i percorsi. A piedi
   c'è "Evita scale" (passeggino, deambulatore, bastone): `avoid_features:
   steps` sul profilo `foot-walking`; se non c'è un percorso senza scale, o
   si arriva a OSRM, l'app lo dice. Nello stesso pannello la velocità

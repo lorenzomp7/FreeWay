@@ -838,6 +838,8 @@ IconData routeWarningIcon(RouteWarningKind kind) {
       return Icons.construction_rounded;
     case RouteWarningKind.busyRoad:
       return Icons.traffic_rounded;
+    case RouteWarningKind.highKerb:
+      return Icons.height_rounded;
   }
 }
 
@@ -875,10 +877,14 @@ class RouteWarningsList extends StatelessWidget {
                     color: warning.isHard ? colors.danger : colors.warning,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    warning.label,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: warning.isHard ? colors.danger : colors.warning,
+                  // Gli avvisi lunghi («Cordolo da scendere di 4 cm (il tuo
+                  // limite è 3 cm)») vanno a capo invece di uscire.
+                  Flexible(
+                    child: Text(
+                      warning.label,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: warning.isHard ? colors.danger : colors.warning,
+                      ),
                     ),
                   ),
                 ],

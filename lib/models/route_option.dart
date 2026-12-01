@@ -40,6 +40,10 @@ enum RouteWarningKind {
 
   /// Strade principali con traffico intenso in quel momento (TomTom).
   busyRoad,
+
+  /// Cordoli più alti del limite scelto, nel verso di marcia (OpenStreetMap
+  /// tramite Overpass).
+  highKerb,
 }
 
 /// Una difficoltà sul percorso con i metri che copre, come gli avvisi
@@ -56,22 +60,28 @@ class RouteWarning {
   final RouteWarningKind kind;
   final double meters;
 
-  /// Per il traffico: punti del percorso su strade trafficate.
+  /// Per il traffico: punti del percorso su strade trafficate. Per i
+  /// cordoli: quanti superano i limiti.
   final int count;
 
   /// Per il fondo stradale: i tipi trovati, per esempio "ghiaia, sterrato".
   /// Per una pendenza entro i limiti: fino a quanto arriva ("fino al 10%").
+  /// Per i cordoli: verso e altezza ("da scendere di 4 cm") o, se sono più
+  /// di uno, la più alta ("fino a 6 cm").
   final String detail;
 
   /// Il limite personale superato, per esempio "7%": vuoto senza un profilo
-  /// personale (a piedi) o se l'avviso non riguarda un limite.
+  /// personale (a piedi) o se l'avviso non riguarda un limite. Per i
+  /// cordoli: "3 cm".
   final String limit;
 
   /// Supera un limite scelto nelle "Opzioni del percorso": il percorso
   /// scende in classifica e non è «Consigliato».
   bool get overLimit =>
       limit.isNotEmpty &&
-      (kind == RouteWarningKind.steepUp || kind == RouteWarningKind.steepDown);
+      (kind == RouteWarningKind.steepUp ||
+          kind == RouteWarningKind.steepDown ||
+          kind == RouteWarningKind.highKerb);
 
   /// Difficoltà che può rendere il percorso impraticabile in sedia a rotelle.
   bool get isHard =>
@@ -100,6 +110,8 @@ class RouteWarning {
         return 'Lavori';
       case RouteWarningKind.busyRoad:
         return 'Traffico';
+      case RouteWarningKind.highKerb:
+        return 'Cordolo alto';
     }
   }
 
@@ -131,6 +143,10 @@ class RouteWarning {
         return detail.isEmpty
             ? 'Strade trafficate $where, adesso'
             : 'Strade trafficate $where, adesso ($detail)';
+      case RouteWarningKind.highKerb:
+        return count > 1
+            ? '$count cordoli oltre i tuoi limiti ($detail)'
+            : 'Cordolo $detail (il tuo limite è $limit)';
     }
   }
 }
