@@ -169,6 +169,46 @@ alla linea tra partenza, tappe e arrivo.
 
 Il tratto in auto della nuova modalità "In auto" usa OSRM con il profilo auto.
 
+### Ordine dei percorsi: costo unico e tratto peggiore (punti 4 e 64)
+
+I percorsi in sedia a rotelle (e in auto, con il tratto a piedi dopo il
+parcheggio) non si ordinano più a gradini (dati, limiti, ostacoli, avvisi
+gravi, lunghezza) ma con un costo unico in secondi, `costOf` in
+`lib/services/route_cost.dart`; tutte le costanti sono in
+`lib/services/route_cost_tuning.dart`.
+
+- **Tempo**: la durata del servizio, già corretta dalla velocità personale.
+  Con i tratti di pendenza di OpenRouteService (`TerrainSpan`) il tratto a
+  piedi si ricalcola: la velocità media del servizio in piano e, sui tratti
+  in pendenza, la stessa divisa per la funzione di Tobler con il massimo a
+  -5% (`toblerPeakSlope`; il punto 4 proponeva -0,87%, si cambia lì).
+- **Penalità**: ostacolo che blocca 2400 s, che rallenta 60 s, da sapere
+  0 s; gradini 3600 s; lavori 900 s; salita o discesa ripida 10 s/m; fondo
+  sconnesso 1 s/m; cordolo oltre i limiti 300 s; traffico 45 s per punto;
+  dati parziali 60 s/km; tratto peggiore sotto il 30%: 600 s. I pesi
+  restano in ordine: traffico (al massimo 18 punti) < lavori < blocca <
+  gradini.
+- **Fasce**: dati non verificati +2, oltre i limiti +1, ciascuna da
+  100 000 s (le penalità si fermano a 99 999 s).
+- **Pareggi**: tratto peggiore migliore, poi il più corto, poi l'ordine
+  d'arrivo (fissato prima di `List.sort`, che non è stabile).
+
+L'accessibilità (`accessibilityOf`) divide il percorso in pezzi di al
+massimo 20 m e dà a ciascuno il punteggio più basso tra pendenza (100, 95,
+80, 65, 50, 35 per classe; 20 oltre i limiti), fondo sconnesso 60, gradini
+0, lavori 20, cordolo oltre i limiti 10, ostacolo che blocca 0, che
+rallenta 50, da sapere 90. La media è pesata sulla lunghezza; il tratto
+peggiore sono i pezzi consecutivi con il punteggio più basso, con centro e
+polilinea per centrare la mappa. Gli avvisi senza posizione abbassano la
+media per i loro metri (20 m per cordoli e ostacoli) e possono essere il
+minimo, senza posizione. Con dati non verificati non c'è punteggio.
+
+Le posizioni (`TerrainSpan`, `RouteWarning.positions` dei cordoli,
+`ObstacleOnRoute.along`, `PolylineMeasure.pointAt` e `slice`) sono in metri
+dalla partenza del percorso (in auto dalla partenza in macchina) e servono
+anche agli avvisi sulla mappa (punto 7) e alla linea colorata per tratti
+(punto 14, soglie `goodScore` 70 e `worstThreshold` 30).
+
 Il formato delle risposte di Valhalla è coperto da test con risposte
 d'esempio. Dalla sandbox di sviluppo il server non era raggiungibile: va
 provato dal vivo nel browser.
