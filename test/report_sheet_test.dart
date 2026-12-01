@@ -84,10 +84,29 @@ void main() {
     expect(draft?.impact, ObstacleImpact.blocks);
   });
 
+  testWidgets('un tocco sul valore proposto lo conferma', (tester) async {
+    ReportDraft? draft;
+    await open(tester, (d) => draft = d);
+    await tester.tap(find.text(step));
+    await tester.pump();
+    expect(selected(tester, blocksLabel), isTrue);
+    expect(find.text(typical), findsOneWidget);
+    await tester.tap(find.text(blocksLabel));
+    await tester.pump();
+    expect(selected(tester, blocksLabel), isTrue);
+    expect(selected(tester, slowsLabel), isFalse);
+    expect(find.text(typical), findsNothing);
+    await send(tester);
+    expect(draft?.type, step);
+    expect(draft?.impact, ObstacleImpact.blocks);
+  });
+
   testWidgets('toccare di nuovo la risposta scelta la toglie', (tester) async {
     ReportDraft? draft;
     await open(tester, (d) => draft = d);
     await tester.tap(find.text(step));
+    await tester.pump();
+    await tester.tap(find.text(blocksLabel));
     await tester.pump();
     expect(selected(tester, blocksLabel), isTrue);
     await tester.tap(find.text(blocksLabel));

@@ -197,15 +197,21 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
       avatar: Icon(icon, size: 18),
       label: Text(value.label),
       selected: _impact == value,
-      // Toccare di nuovo la risposta scelta la toglie.
       onSelected: (selected) => setState(() {
+        if (!_impactTouched && value == _impact) {
+          // Il primo tocco sul valore proposto lo conferma; solo un tocco
+          // successivo sulla risposta scelta la toglie.
+          _impactTouched = true;
+          return;
+        }
         _impact = selected ? value : null;
         _impactTouched = true;
       }),
     );
+    // Raggruppa domanda e risposte per i lettori di schermo; la domanda la
+    // legge già il testo «Si passa? (facoltativo)».
     return Semantics(
       container: true,
-      label: 'Si passa?',
       child: Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(
