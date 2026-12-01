@@ -451,6 +451,7 @@ RouteAccessibility? accessibilityOf(RouteOption route) {
         }
       case RouteWarningKind.moderateSlope:
       case RouteWarningKind.busyRoad:
+      case RouteWarningKind.roadIncident:
         break;
     }
   }
@@ -568,6 +569,10 @@ RouteCost costOf(RouteOption route) {
         break;
       case RouteWarningKind.busyRoad:
         traffic += RouteCostTuning.trafficSecondsPerPoint * warning.count;
+      case RouteWarningKind.roadIncident:
+        // Solo un avviso: i lavori sulla strada non chiudono per forza il
+        // marciapiede.
+        break;
     }
   }
 

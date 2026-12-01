@@ -8,9 +8,19 @@ import 'routing_service.dart' show kUserAgent;
 
 /// Suggerimenti di ricerca da Photon e geocodifica inversa da Nominatim.
 class GeocodingService {
-  GeocodingService({http.Client? client}) : _client = client ?? http.Client();
+  GeocodingService({
+    http.Client? client,
+    Future<List<Map<String, dynamic>>> Function(String query, LatLng near)?
+    fallbackSearch,
+  }) : _client = client ?? http.Client(),
+       _fallbackSearch = fallbackSearch;
 
   final http.Client _client;
+
+  /// Riserva quando Photon non risponde o non trova nulla: la ricerca di
+  /// HERE, solo con un account (`HereService.search`).
+  final Future<List<Map<String, dynamic>>> Function(String query, LatLng near)?
+  _fallbackSearch;
 
   static const _requestTimeout = Duration(seconds: 5);
   static const _searchOrigin = LatLng(45.54, 10.22); // Brescia
@@ -70,6 +80,35 @@ class GeocodingService {
       return List.of(cached);
     }
 
+    List<Map<String, dynamic>> results;
+    try {
+      results = await _photon(query, origin);
+    } on Exception {
+      final fallback = await _fallback(query, origin);
+      if (fallback.isEmpty) rethrow;
+      results = fallback;
+    }
+    if (results.isEmpty) results = await _fallback(query, origin);
+
+    _cache[key] = results;
+    if (_cache.length > cacheSize) _cache.remove(_cache.keys.first);
+    return List.of(results);
+  }
+
+  Future<List<Map<String, dynamic>>> _fallback(
+    String query,
+    LatLng near,
+  ) async {
+    final fallback = _fallbackSearch;
+    if (fallback == null || query.trim().length < 3) return const [];
+    try {
+      return await fallback(query.trim(), near);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _photon(String query, LatLng origin) async {
     final uri = Uri.https('photon.komoot.io', '/api/', {
       'q': query.trim(),
       'limit': '8',
@@ -84,15 +123,11 @@ class GeocodingService {
     final features = data is Map<String, dynamic> ? data['features'] : null;
     if (features is! List)
       throw const FormatException('Risposta Photon non valida');
-    final results = features
+    return features
         .whereType<Map<String, dynamic>>()
         .map(_photonPlace)
         .nonNulls
         .toList();
-
-    _cache[key] = results;
-    if (_cache.length > cacheSize) _cache.remove(_cache.keys.first);
-    return List.of(results);
   }
 
   Map<String, dynamic>? _photonPlace(Map<String, dynamic> feature) {

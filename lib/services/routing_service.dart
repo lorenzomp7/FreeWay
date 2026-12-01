@@ -55,18 +55,29 @@ const String kOsrmCarBase = 'https://router.project-osrm.org';
 ///
 /// Con [TravelMode.car] porta in auto fino a un parcheggio per disabili
 /// vicino alla destinazione e da lì in sedia a rotelle ([getCarRoutes]).
+/// Percorsi in più da un altro servizio (HERE, solo con un account), tra le
+/// tappe [waypoints], numerati da [firstIndex]. Vuoto se non disponibili.
+typedef ExtraRoutes =
+    Future<List<RouteOption>> Function(
+      List<LatLng> waypoints, {
+      int firstIndex,
+    });
+
 class RoutingService {
   RoutingService({
     http.Client? client,
     String orsApiKey = kOrsApiKey,
     bool useValhalla = true,
+    ExtraRoutes? extraRoutes,
   }) : _client = client ?? http.Client(),
        _orsApiKey = orsApiKey,
-       _useValhalla = useValhalla;
+       _useValhalla = useValhalla,
+       _extraRoutes = extraRoutes;
 
   final http.Client _client;
   final String _orsApiKey;
   final bool _useValhalla;
+  final ExtraRoutes? _extraRoutes;
 
   /// Raggio (in metri) entro cui un ostacolo è considerato sul percorso.
   static const double obstacleRadius = 30;
@@ -194,14 +205,40 @@ class RoutingService {
       }
     }
     if (candidates.isEmpty) {
-      candidates = walking || via.isNotEmpty
-          ? await _fetchRoutes(waypoints, alternatives: 3)
-          : await _osrmCandidates(start, end, blocking);
+      try {
+        candidates = walking || via.isNotEmpty
+            ? await _fetchRoutes(waypoints, alternatives: 3)
+            : await _osrmCandidates(start, end, blocking);
+      } catch (_) {
+        // Senza OSRM resta, se c'è, il percorso HERE qui sotto.
+        if (_extraRoutes == null) rethrow;
+        candidates = [];
+      }
       // OSRM non sa evitare le scale.
       if (avoidStepsOnFoot) {
         for (final route in candidates) {
           route.ignoresPreferences = true;
         }
+      }
+    }
+    // Un percorso in più da HERE (solo con un account): a piedi, con le scale
+    // segnalate. In sedia a rotelle resta «da verificare» ([dataLevelFor]).
+    final extraRoutes = _extraRoutes;
+    if (extraRoutes != null) {
+      try {
+        final extra = await extraRoutes(
+          waypoints,
+          firstIndex: candidates.length,
+        ).timeout(const Duration(seconds: 10));
+        for (final route in extra) {
+          final hasSteps = route.warnings.any(
+            (w) => w.kind == RouteWarningKind.steps,
+          );
+          if (avoidStepsOnFoot && hasSteps) route.ignoresPreferences = true;
+        }
+        candidates = [...candidates, ...extra];
+      } catch (_) {
+        // HERE è facoltativo.
       }
     }
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');

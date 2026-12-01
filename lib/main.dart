@@ -10,6 +10,7 @@ import 'screens/login_screen.dart';
 import 'screens/map_screen.dart';
 import 'screens/trip_viewer_screen.dart';
 import 'services/backend.dart';
+import 'services/guest_session.dart';
 import 'theme/app_theme.dart';
 import 'widgets/common.dart';
 
@@ -120,7 +121,8 @@ Widget homeFor({required bool backend, String? tripId}) {
   );
 }
 
-/// Mostra la mappa se l'utente ha effettuato l'accesso, altrimenti il login.
+/// Mostra la mappa se l'utente ha effettuato l'accesso o è entrato come
+/// ospite (senza account, vedi [GuestSession]), altrimenti il login.
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -132,12 +134,25 @@ class AuthGate extends StatelessWidget {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const SplashScreen();
         }
-        if (snapshot.data != null) return const MapScreen();
-        return const LoginScreen();
+        // «Accedi» dall'ospite chiude prima la sessione ospite, quindi chi
+        // accede non resta anche ospite.
+        final signedIn = snapshot.data != null;
+        return ValueListenableBuilder<bool>(
+          valueListenable: GuestSession.active,
+          builder: (context, guest, _) => gateScreen(
+            signedIn: signedIn,
+            guest: guest,
+          ),
+        );
       },
     );
   }
 }
+
+/// Mappa con l'accesso o da ospite, altrimenti la schermata di accesso.
+@visibleForTesting
+Widget gateScreen({required bool signedIn, required bool guest}) =>
+    signedIn || guest ? const MapScreen() : const LoginScreen();
 
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});

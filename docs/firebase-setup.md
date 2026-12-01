@@ -39,8 +39,12 @@ persona lascia il progetto, il database non si perde.
 1. Menu → **Authentication** → **Inizia**.
 2. Scheda **Metodo di accesso**, attiva:
    - **Email/password**;
-   - **Google** (chiede un'email di supporto: usa quella del progetto);
-   - **Anonimo** (è il "Continua come ospite").
+   - **Google** (chiede un'email di supporto: usa quella del progetto).
+
+   **Anonimo** non serve: «Continua come ospite» non crea più nessun
+   account (l'ospite guarda soltanto, grazie alla lettura pubblica delle
+   segnalazioni nelle regole). Se era attivo, disattivalo: gli account
+   anonimi già creati restano finché non li elimini da **Utenti**.
 3. Scheda **Impostazioni → Domini autorizzati** → **Aggiungi dominio**:
    `lorenzomp7.github.io`. `localhost` c'è già.
 4. Nella stessa scheda, apri **Google → Configurazione SDK web** e copia l'**ID

@@ -24,6 +24,8 @@ import '../models/route_preferences.dart';
 import '../models/travel_mode.dart';
 import '../services/along_route_service.dart';
 import '../services/backend.dart';
+import '../services/guest_session.dart';
+import '../services/here_service.dart';
 import '../services/disabled_parking_service.dart';
 import '../services/contribution_log_service.dart';
 import '../services/entrance_report_service.dart';
@@ -146,11 +148,20 @@ class _MapScreenState extends State<MapScreen>
   /// Focus della mappa: con un clic sulla mappa i tasti + e − la zoomano.
   final FocusNode _mapFocus = FocusNode(debugLabel: 'mappa');
   final LocationService _locationService = LocationService();
-  final RoutingService _routingService = RoutingService();
+  /// Servizi HERE tramite il Worker, solo per chi ha un account: un percorso
+  /// a piedi in più, cantieri e chiusure, riserva per mezzi e ricerca.
+  final HereService _hereService = HereService();
+  late final RoutingService _routingService = RoutingService(
+    extraRoutes: _hereService.pedestrianRoutes,
+  );
 
-  /// Mezzi pubblici accessibili (Transitous).
-  final TransitService _transitService = TransitService();
-  final GeocodingService _geocodingService = GeocodingService();
+  /// Mezzi pubblici accessibili (Transitous; HERE di riserva).
+  late final TransitService _transitService = TransitService(
+    fallback: _hereService.transitPlan,
+  );
+  late final GeocodingService _geocodingService = GeocodingService(
+    fallbackSearch: _hereService.search,
+  );
   final PlaceAccessibilityService _accessibilityService =
       PlaceAccessibilityService();
   final AlongRouteService _alongRouteService = AlongRouteService();
@@ -339,7 +350,8 @@ class _MapScreenState extends State<MapScreen>
   bool? _choosingOnMapFor;
 
   /// Senza servizio dati non si può segnalare: niente suggerimento.
-  bool _showReportHint = Backend.available;
+  // L'ospite non segnala: niente suggerimento «tieni premuto per segnalare».
+  bool _showReportHint = Backend.available && Backend.userId != null;
 
   /// Gli ostacoli mostrati, con le segnalazioni doppie raggruppate (vedi
   /// `obstacle_groups.dart`): li usano mappa, percorsi, avvisi e domande.
@@ -525,6 +537,7 @@ class _MapScreenState extends State<MapScreen>
     _alongRouteService.dispose();
     _weatherService.dispose();
     _trafficService.dispose();
+    _hereService.dispose();
     _kerbService.dispose();
     _parkingService.dispose();
     _transitService.dispose();
@@ -580,6 +593,18 @@ class _MapScreenState extends State<MapScreen>
 
   void _showError(String message, IconData icon) =>
       _showSnack(message, icon: icon);
+
+  /// Ospite senza account: il servizio dati c'è ma nessuno ha fatto
+  /// l'accesso. Legge tutto, ma non scrive.
+  bool get _isGuest => Backend.available && Backend.userId == null;
+
+  /// Per l'ospite che prova a scrivere: spiega che serve un account e offre
+  /// «Accedi», che riporta alla schermata di accesso.
+  void _askToSignIn() => _showSnack(
+    kGuestNeedsAccount,
+    icon: Icons.person_outline_rounded,
+    action: SnackBarAction(label: 'Accedi', onPressed: GuestSession.leave),
+  );
 
   // --- Ricerca indirizzi ---------------------------------------------------
 
@@ -1213,6 +1238,8 @@ class _MapScreenState extends State<MapScreen>
           routes,
           walking: mode == TravelMode.walking,
         );
+        // Cantieri e chiusure di adesso (HERE, solo con un account).
+        await _hereService.annotateIncidents(routes);
       }
       if (!mounted ||
           _startPoint != start ||
@@ -2282,6 +2309,10 @@ class _MapScreenState extends State<MapScreen>
     }
     final destination = _endPoint;
     final userId = Backend.userId;
+    if (userId == null && _isGuest) {
+      _askToSignIn();
+      return;
+    }
     if (destination == null || userId == null) return;
     final name = _endController.text.isEmpty
         ? 'destinazione'
@@ -2460,6 +2491,11 @@ class _MapScreenState extends State<MapScreen>
   /// Segnala un ostacolo in [point]. Con [preset] (per esempio un tipo
   /// detto a voce) non si apre la scheda per sceglierlo.
   Future<void> _reportObstacle(LatLng point, {ReportDraft? preset}) async {
+    // L'ospite lo scopre subito, non dopo aver compilato la scheda.
+    if (_isGuest) {
+      _askToSignIn();
+      return;
+    }
     final wait = _secondsToWait(_lastReportAt, _reportInterval);
     if (wait != null) {
       _showError(
@@ -2472,7 +2508,10 @@ class _MapScreenState extends State<MapScreen>
     if (draft == null || !mounted) return;
     final type = draft.type;
     final userId = Backend.userId;
-    if (userId == null) return;
+    if (userId == null) {
+      if (_isGuest) _askToSignIn();
+      return;
+    }
 
     final duplicate = findDuplicate(_visibleDocs, point, type);
     if (duplicate != null) {
@@ -2651,7 +2690,10 @@ class _MapScreenState extends State<MapScreen>
       _speechInput.cancel();
       return;
     }
-    if (Backend.userId == null) return;
+    if (Backend.userId == null) {
+      if (_isGuest) _askToSignIn();
+      return;
+    }
     final point = _userLocation ?? _mapController.camera.center;
     _ttsService.stop();
     setState(() {
@@ -2840,7 +2882,10 @@ class _MapScreenState extends State<MapScreen>
   /// "Le tue segnalazioni": toccandone una la mappa la mostra.
   Future<void> _openContributions() async {
     final userId = Backend.userId;
-    if (userId == null) return;
+    if (userId == null) {
+      if (_isGuest) _askToSignIn();
+      return;
+    }
     final picked = await showContributionsSheet(
       context,
       Contributions.of(_allObstacles, userId),
@@ -2883,6 +2928,11 @@ class _MapScreenState extends State<MapScreen>
       isAdmin: _isAdmin,
     );
     if (action == null || !mounted) return;
+    // L'ospite vede la scheda ma non vota né segnala.
+    if (userId == null) {
+      if (_isGuest) _askToSignIn();
+      return;
+    }
     if (action == ObstacleAction.flag) {
       if (userId != null) await _flagObstacle(obstacle, userId);
       return;
@@ -4057,12 +4107,13 @@ class _MapScreenState extends State<MapScreen>
                 Row(
                   children: [
                     TopBar(
-                      onLogout: Backend.available
+                      onLogout: Backend.available && !_isGuest
                           ? () => FirebaseAuth.instance.signOut()
                           : null,
-                      onOpenContributions: Backend.available
+                      onOpenContributions: Backend.available && !_isGuest
                           ? _openContributions
                           : null,
+                      onSignIn: _isGuest ? GuestSession.leave : null,
                       onOpenMapAccessibility: _openMapAccessibility,
                       onOpenModeration: _isAdmin ? _openModeration : null,
                     ),

@@ -440,8 +440,9 @@ service cloud.firestore {
     }
 
     match /segnalazioni/{reportId} {
-      // Le segnalazioni sono visibili a tutti gli utenti dell'app (ospiti inclusi).
-      allow read: if signedIn();
+      // Le segnalazioni sono visibili a tutti, anche all'ospite senza account
+      // (che non ha un'autenticazione Firebase). Scrivere richiede l'accesso.
+      allow read: if true;
 
       // Si crea solo a proprio nome, con l'ora del server e campi validi, e al
       // massimo una segnalazione ogni 30 secondi.
@@ -469,13 +470,12 @@ service cloud.firestore {
     // circa 500 KB). Sta in una collezione a parte perché la mappa carica le
     // segnalazioni senza le foto, che si leggono solo aprendo la scheda.
     match /foto/{reportId} {
-      // Si legge una foto alla volta (nessun elenco): l'autore sempre, gli
-      // altri finché non è nascosta in attesa di controllo, l'amministratore
-      // sempre.
-      allow get: if signedIn()
-        && (resource.data.userId == request.auth.uid
-          || !get(reportPath(reportId)).data.get('photoHidden', false)
-          || isAdmin());
+      // Si legge una foto alla volta (nessun elenco): chiunque, anche
+      // l'ospite senza account, finché non è nascosta in attesa di
+      // controllo; l'autore e l'amministratore sempre.
+      allow get: if !get(reportPath(reportId)).data.get('photoHidden', false)
+        || (signedIn() && resource.data.userId == request.auth.uid)
+        || isAdmin();
       allow list: if false;
 
       // Solo insieme alla propria segnalazione, nella stessa scrittura.
@@ -595,7 +595,8 @@ service cloud.firestore {
     // ogni 60 secondi; non si modifica, e la cancella solo chi l'ha data
     // ("Elimina account e dati").
     match /ingressi/{answerId} {
-      allow read: if signedIn();
+      // Leggibili da tutti, come le segnalazioni.
+      allow read: if true;
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['lat', 'lng', 'answer', 'timestamp', 'userId'])
         && request.resource.data.keys().hasAll(['lat', 'lng', 'answer', 'timestamp', 'userId'])

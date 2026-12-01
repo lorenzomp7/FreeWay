@@ -2,6 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { resetKeyCache } from './auth.mjs';
+import { encodeFlexible } from './here.mjs';
+import { Contatori } from './limits.mjs';
+import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
 import worker, { MAX_POINTS, allowedOrigin, distanceToLine, parsePoints, summarize } from './worker.mjs';
 
 const ORIGINS = 'https://lorenzomp7.github.io, http://localhost:8080';
@@ -60,30 +64,187 @@ test('accetta solo i siti ammessi', () => {
   assert.equal(allowedOrigin(null, ORIGINS), null);
 });
 
-test('risponde all\'app senza mai mostrare la chiave', async () => {
-  const asked = [];
-  globalThis.fetch = async (url) => {
-    asked.push(String(url));
-    return new Response(JSON.stringify(tomtom), { status: 200 });
+function memoryStorage() {
+  const data = new Map();
+  return {
+    data,
+    async get(key) {
+      return data.get(key);
+    },
+    async put(key, value) {
+      if (typeof key === 'object') for (const [k, v] of Object.entries(key)) data.set(k, v);
+      else data.set(key, value);
+    },
+    async list({ prefix }) {
+      return new Map([...data].filter(([k]) => k.startsWith(prefix)));
+    },
+    async delete(keys) {
+      for (const k of [].concat(keys)) data.delete(k);
+    },
   };
-  const env = { TOMTOM_KEY: 'chiave-segreta', ALLOWED_ORIGINS: ORIGINS };
-  const request = new Request('https://traffico.example.workers.dev/?points=45.54,10.22|45.55,10.23', {
-    headers: { Origin: 'https://lorenzomp7.github.io' },
-  });
-  const response = await worker.fetch(request, env, {});
+}
+
+/** Durable Object dei contatori, in memoria. */
+function contatori() {
+  const object = new Contatori({ storage: memoryStorage() });
+  return {
+    object,
+    idFromName: (name) => name,
+    get: () => ({ fetch: (url, init) => object.fetch(new Request(url, init)) }),
+  };
+}
+
+function baseEnv(extra = {}) {
+  return {
+    TOMTOM_KEY: 'chiave-segreta',
+    HERE_API_KEY: 'chiave-here-segreta',
+    ALLOWED_ORIGINS: ORIGINS,
+    FIREBASE_PROJECT_ID: PROJECT,
+    CONTATORI: contatori(),
+    ...extra,
+  };
+}
+
+async function ask(path, env, { auth, origin = 'https://lorenzomp7.github.io', method = 'GET' } = {}) {
+  const headers = { Origin: origin };
+  if (auth) headers.Authorization = `Bearer ${auth}`;
+  return worker.fetch(new Request(`https://traffico.example.workers.dev${path}`, { method, headers }), env, {});
+}
+
+/** fetch finto: chiavi di Google, TomTom e HERE; segna gli indirizzi chiesti. */
+function fakeFetch(asked, hereBody = {}) {
+  globalThis.fetch = async (url) => {
+    const keys = jwksResponse(url);
+    if (keys) return keys;
+    asked.push(String(url));
+    if (String(url).startsWith('https://api.tomtom.com/')) {
+      return new Response(JSON.stringify(tomtom), { status: 200 });
+    }
+    return new Response(JSON.stringify(hereBody), { status: 200 });
+  };
+}
+
+test('risponde all\'app con un account, senza mai mostrare la chiave', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked);
+  const env = baseEnv();
+  const response = await ask('/?points=45.54,10.22|45.55,10.23', env, { auth: await token() });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+  assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Authorization');
   const body = await response.text();
   assert.ok(!body.includes('chiave-segreta'));
   assert.equal(JSON.parse(body).points.length, 2);
   assert.equal(asked.length, 2);
   assert.ok(asked[0].startsWith('https://api.tomtom.com/traffic/services/4/flowSegmentData/'));
 
-  const stranger = new Request('https://traffico.example.workers.dev/?points=45.54,10.22', {
-    headers: { Origin: 'https://altro.example' },
-  });
-  assert.equal((await worker.fetch(stranger, env, {})).status, 403);
+  const stranger = await ask('/?points=45.54,10.22', env, { auth: await token(), origin: 'https://altro.example' });
+  assert.equal(stranger.status, 403);
 
-  const noKey = await worker.fetch(request.clone(), { ALLOWED_ORIGINS: ORIGINS }, {});
+  const noKey = await ask('/?points=45.54,10.22', baseEnv({ TOMTOM_KEY: undefined }), { auth: await token() });
   assert.equal(noKey.status, 503);
+});
+
+test('senza account non risponde e non chiama nessun servizio', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked);
+  const env = baseEnv();
+  // Ospite senza account: nessun token.
+  assert.equal((await ask('/?points=45.54,10.22', env)).status, 401);
+  assert.equal((await ask('/here/route?origin=45.54,10.22&destination=45.55,10.23', env)).status, 401);
+  // Vecchio account anonimo.
+  const anonymous = await token({ firebase: { sign_in_provider: 'anonymous' } });
+  assert.equal((await ask('/?points=45.54,10.22', env, { auth: anonymous })).status, 403);
+  // Firmato con un'altra chiave, scaduto, di un altro progetto, senza utente.
+  for (const bad of [
+    await token({}, { wrongKey: true }),
+    await token({ exp: Math.floor(Date.now() / 1000) - 5 }),
+    await token({ aud: 'altro-progetto' }),
+    await token({ iss: 'https://securetoken.google.com/altro-progetto' }),
+    await token({ sub: '' }),
+    await token({}, { header: { kid: 'chiave-sconosciuta' } }),
+    await token({}, { header: { alg: 'none' } }),
+    'non.un.token',
+  ]) {
+    assert.equal((await ask('/?points=45.54,10.22', env, { auth: bad })).status, 401);
+  }
+  assert.equal(asked.length, 0);
+  // Il preflight CORS non ha token e passa.
+  assert.equal((await ask('/', env, { method: 'OPTIONS' })).status, 204);
+});
+
+test('HERE: chiede il percorso a piedi e restituisce punti e scale', async () => {
+  resetKeyCache();
+  const asked = [];
+  const polyline = encodeFlexible([[45.54, 10.22], [45.5405, 10.2205], [45.541, 10.221]]);
+  fakeFetch(asked, {
+    routes: [{ sections: [{
+      polyline,
+      summary: { length: 150, duration: 120 },
+      spans: [{ offset: 0, walkAttributes: [] }, { offset: 1, walkAttributes: ['stairs'] }],
+      actions: [{ action: 'depart', instruction: 'Parti', offset: 0 }, { action: 'arrive', offset: 2 }],
+    }] }],
+  });
+  const env = baseEnv();
+  const response = await ask('/here/route?origin=45.54,10.22&destination=45.541,10.221&via=45.5405,10.2205', env, {
+    auth: await token(),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.routes[0].stairs, [[1, 2]]);
+  assert.equal(body.routes[0].points.length, 3);
+  assert.equal(asked.length, 1);
+  const url = new URL(asked[0]);
+  assert.equal(url.origin + url.pathname, 'https://router.hereapi.com/v8/routes');
+  assert.equal(url.searchParams.get('transportMode'), 'pedestrian');
+  assert.equal(url.searchParams.get('via'), '45.5405,10.2205');
+  assert.equal(url.searchParams.get('spans'), 'walkAttributes');
+  assert.ok(!JSON.stringify(body).includes('chiave-here-segreta'));
+
+  assert.equal((await ask('/here/route?origin=45.54,10.22', env, { auth: await token() })).status, 400);
+  assert.equal((await ask('/here/altro', env, { auth: await token() })).status, 404);
+});
+
+test('HERE: ogni persona ha un tetto al giorno per servizio', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked, { results: [] });
+  const env = baseEnv({ LIMITE_UTENTE_GIORNO: '2' });
+  const mine = await token({ sub: 'una-persona' });
+  const path = (i) => `/here/incidents?bbox=10.2${i},45.5,10.23,45.55`;
+  assert.equal((await ask(path(0), env, { auth: mine })).status, 200);
+  assert.equal((await ask(path(1), env, { auth: mine })).status, 200);
+  const third = await ask(path(2), env, { auth: mine });
+  assert.equal(third.status, 429);
+  assert.equal(asked.length, 2);
+  // Un'altra persona ha il suo conteggio.
+  assert.equal((await ask(path(2), env, { auth: await token({ sub: 'altra' }) })).status, 200);
+  // Un altro servizio ha il suo conteggio.
+  fakeFetch(asked, { items: [] });
+  assert.equal((await ask('/here/search?q=via%20roma&at=45.54,10.22', env, { auth: mine })).status, 200);
+});
+
+test('HERE: al tetto del mese smette di chiamare HERE per tutti', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked, { routes: [] });
+  const env = baseEnv({ LIMITE_MESE_TRANSIT: '1' });
+  const transit = (lat) => `/here/transit?origin=${lat},10.22&destination=45.6,10.3`;
+  assert.equal((await ask(transit(45.54), env, { auth: await token({ sub: 'a' }) })).status, 200);
+  const over = await ask(transit(45.55), env, { auth: await token({ sub: 'b' }) });
+  assert.equal(over.status, 503);
+  assert.equal(asked.length, 1);
+  assert.equal(new URL(asked[0]).searchParams.get('accessibility'), 'wheelchair');
+});
+
+test('HERE: senza contatori o senza chiave non chiama HERE', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked, {});
+  const path = '/here/search?q=piazza&at=45.54,10.22';
+  assert.equal((await ask(path, baseEnv({ CONTATORI: undefined }), { auth: await token() })).status, 503);
+  assert.equal((await ask(path, baseEnv({ HERE_API_KEY: undefined }), { auth: await token() })).status, 503);
+  assert.equal(asked.length, 0);
 });

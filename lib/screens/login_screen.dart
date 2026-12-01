@@ -3,12 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../firebase_options.dart';
+import '../services/guest_session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/info_sheet.dart';
 import '../theme/motion.dart';
 
-/// Accesso con email/password, Google oppure come ospite.
+/// Accesso con email/password, Google oppure come ospite (senza account).
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -114,20 +115,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _continueAsGuest() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      await FirebaseAuth.instance.signInAnonymously();
-    } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Non è stato possibile entrare come ospite.');
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+  /// Ospite senza account: nessuna chiamata a Firebase Authentication.
+  void _continueAsGuest() {
+    setState(() => _error = null);
+    GuestSession.enter();
   }
 
   String _messageFor(FirebaseAuthException e) {

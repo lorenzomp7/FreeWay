@@ -1,4 +1,5 @@
-# Configurazione del Worker del traffico (vedi README.md in questa cartella).
+# Configurazione del Worker di FreeWay (traffico TomTom e servizi HERE,
+# vedi README.md in questa cartella).
 name = "freeway-traffico"
 main = "worker.mjs"
 compatibility_date = "2026-11-01"
@@ -6,6 +7,26 @@ compatibility_date = "2026-11-01"
 [vars]
 # Siti che possono usare il Worker, separati da virgole.
 ALLOWED_ORIGINS = "https://lorenzomp7.github.io,http://localhost:8080"
+# Progetto Firebase dei token accettati (lib/firebase_options.dart).
+FIREBASE_PROJECT_ID = "freewayonlineapp"
+# Tetti delle richieste HERE (limits.mjs): per persona e servizio al giorno,
+# e per servizio al mese, sotto le soglie gratuite di HERE.
+LIMITE_UTENTE_GIORNO = "30"
+LIMITE_MESE_ROUTING = "4500"
+LIMITE_MESE_TRAFFIC = "4400"
+LIMITE_MESE_TRANSIT = "2000"
+LIMITE_MESE_SEARCH = "25000"
 
-# La chiave TomTom NON va qui: è un segreto. La salva il workflow
-# .github/workflows/traffic-worker.yml dal secret TOMTOM_KEY del repository.
+# I contatori dei tetti: un Durable Object con archivio SQLite, incluso nel
+# piano gratuito di Cloudflare Workers.
+[[durable_objects.bindings]]
+name = "CONTATORI"
+class_name = "Contatori"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Contatori"]
+
+# Le chiavi TomTom e HERE NON vanno qui: sono segreti. Le salva il workflow
+# .github/workflows/traffic-worker.yml dai secret TOMTOM_KEY e HERE_API_KEY
+# del repository.

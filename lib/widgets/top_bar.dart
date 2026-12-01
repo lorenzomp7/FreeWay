@@ -14,6 +14,7 @@ class TopBar extends StatelessWidget {
     this.onOpenContributions,
     this.onOpenMapAccessibility,
     this.onOpenModeration,
+    this.onSignIn,
   });
 
   /// "Esci"; senza (nessun servizio dati, quindi nessun account) mancano
@@ -29,6 +30,10 @@ class TopBar extends StatelessWidget {
   /// «Da controllare» nel menu, solo per l'amministratore; senza, la voce
   /// non c'è.
   final VoidCallback? onOpenModeration;
+
+  /// «Accedi» per l'ospite senza account: torna alla schermata di accesso.
+  /// Con questo non ci sono "Esci" e "I tuoi dati".
+  final VoidCallback? onSignIn;
 
   /// Valore della voce "Accessibilità della mappa" nel menu.
   static const String mapAccessibilityValue = 'map-a11y';
@@ -129,6 +134,26 @@ class TopBar extends StatelessWidget {
                   onTap: onOpenContributions,
                   child: CircleIconBadge(
                     icon: Icons.emoji_events_outlined,
+                    background: colors.surfaceMuted,
+                    foreground: colors.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (onSignIn != null) ...[
+            const SizedBox(width: 4),
+            Tooltip(
+              message: 'Accedi',
+              child: Semantics(
+                button: true,
+                label: 'Accedi',
+                excludeSemantics: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onSignIn,
+                  child: CircleIconBadge(
+                    icon: Icons.login_rounded,
                     background: colors.surfaceMuted,
                     foreground: colors.textSecondary,
                   ),

@@ -34,7 +34,7 @@ await check('limiti con ora del client rifiutati', assertFails(setDoc(doc(guest,
 await check('limiti di un altro utente rifiutati', assertFails(setDoc(doc(guest, 'limiti/alice'), { lastReportAt: serverTimestamp() }, { merge: true })));
 await check('campo estraneo nei limiti rifiutato', assertFails(setDoc(doc(guest, 'limiti/guest1'), { lastReportAt: serverTimestamp(), extra: 1 })));
 await check('ospite crea segnalazione', assertSucceeds(add(guest, 'guest1', 'g1')));
-await check('non autenticato non legge', assertFails(getDocs(collection(anon, 'segnalazioni'))));
+await check('ospite senza account legge le segnalazioni', assertSucceeds(getDocs(collection(anon, 'segnalazioni'))));
 await check('ospite legge', assertSucceeds(getDocs(collection(guest, 'segnalazioni'))));
 await check('non autenticato non crea', assertFails(add(anon, 'x', 'n1')));
 
@@ -129,7 +129,8 @@ const fresh = () => age('alice', 'lastReportAt', 60);
 await fresh();
 await check('segnalazione con foto accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'p1')));
 await check('ospite legge la foto', assertSucceeds(getDoc(doc(guest, 'foto/p1'))));
-await check('non autenticato non legge le foto', assertFails(getDoc(doc(anon, 'foto/p1'))));
+await check('ospite senza account legge la foto visibile', assertSucceeds(getDoc(doc(anon, 'foto/p1'))));
+await check('ospite senza account non elenca le foto', assertFails(getDocs(collection(anon, 'foto'))));
 await check('nessuno elenca le foto', assertFails(getDocs(collection(guest, 'foto'))));
 await fresh();
 await check('hasPhoto senza foto rifiutato', assertFails(addWithPhoto(alice, 'alice', 'p2', { withPhoto: false })));
@@ -245,7 +246,8 @@ const entrance = (uid, extra = {}) => ({ lat: 45.54, lng: 10.22, answer: 'access
 const addEntrance = (db, uid, id, data) => { const b = writeBatch(db); b.set(doc(db, 'ingressi/' + id), data ?? entrance(uid)); b.set(doc(db, 'limiti/' + uid), { lastEntranceAt: serverTimestamp() }, { merge: true }); return b.commit(); };
 await check('ospite risponde sull\'ingresso', assertSucceeds(addEntrance(guest, 'guest1', 'i1')));
 await check('ospite legge le risposte', assertSucceeds(getDocs(collection(guest2, 'ingressi'))));
-await check('non autenticato non legge le risposte', assertFails(getDocs(collection(anon, 'ingressi'))));
+await check('ospite senza account legge le risposte', assertSucceeds(getDocs(collection(anon, 'ingressi'))));
+await check('ospite senza account non risponde', assertFails(addEntrance(anon, 'x', 'i-anon')));
 await check('seconda risposta subito dopo rifiutata', assertFails(addEntrance(guest, 'guest1', 'i2')));
 await age('guest1', 'lastEntranceAt', 61);
 await check('risposta dopo 61 s accettata', assertSucceeds(addEntrance(guest, 'guest1', 'i2', entrance('guest1', { answer: 'gradini' }))));
@@ -384,6 +386,7 @@ await check('il ritiro non toglie photoHidden', expectField('f4', 'photoHidden',
 // Foto nascosta: la vedono solo l'autrice e l'amministratore.
 await admin();
 await check('foto nascosta: gli altri non la leggono', assertFails(getDoc(doc(r2, 'foto/f2'))));
+await check('foto nascosta: l\'ospite senza account non la legge', assertFails(getDoc(doc(anon, 'foto/f2'))));
 await check('foto nascosta: l\'autrice la legge', assertSucceeds(getDoc(doc(ph, 'foto/f2'))));
 await check('foto nascosta: l\'amministratore la legge', assertSucceeds(getDoc(doc(adminDb, 'foto/f2'))));
 await check('foto visibile: gli altri la leggono', assertSucceeds(getDoc(doc(r2, 'foto/f7'))));

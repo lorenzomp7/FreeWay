@@ -19,7 +19,7 @@ resta da decidere.
 ### Dove sono oggi
 
 - **Account**: Firebase Authentication (email e
-  password, Google, ospite anonimo).
+  password, Google). L'ospite non ha un account: guarda soltanto.
 - **Segnalazioni e foto**: Cloud Firestore dello stesso progetto (collezioni
   `segnalazioni`, `foto`, `limiti`), con conferme, voti, "grazie" e risposte
   "Si riesce a passare?" (elenchi di uid dentro la segnalazione) e la
@@ -33,7 +33,7 @@ resta da decidere.
   ospite; nella segnalazione gli elenchi `photoFlaggedBy` e `unreliableBy` e
   i campi `photoHidden`, `photoFlagRegistered`, `photoReview`. Gli elenchi
   con gli uid, come quelli dei voti, sono nella segnalazione e quindi
-  leggibili da chiunque abbia fatto l'accesso (anche come ospite); privato è
+  leggibili da chiunque, anche dall'ospite senza account; privato è
   solo il documento di moderazione col motivo, che leggono solo chi ha
   segnalato e l'amministratore (collezione `amministratori`, scritta a mano
   dalla console). I documenti di moderazione restano finché l'amministratore

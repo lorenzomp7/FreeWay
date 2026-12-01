@@ -44,6 +44,11 @@ enum RouteWarningKind {
   /// Cordoli più alti del limite scelto, nel verso di marcia (OpenStreetMap
   /// tramite Overpass).
   highKerb,
+
+  /// Cantieri e chiusure stradali in quel momento lungo il percorso (HERE,
+  /// solo con un account). Riguardano le strade: non vuol dire che il
+  /// marciapiede sia chiuso, quindi è un'informazione e non blocca.
+  roadIncident,
 }
 
 /// Una difficoltà sul percorso con i metri che copre, come gli avvisi
@@ -94,7 +99,8 @@ class RouteWarning {
   bool get isHard =>
       kind != RouteWarningKind.moderateSlope &&
       kind != RouteWarningKind.roughSurface &&
-      kind != RouteWarningKind.busyRoad;
+      kind != RouteWarningKind.busyRoad &&
+      kind != RouteWarningKind.roadIncident;
 
   String get _length => meters >= 1000
       ? '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km'
@@ -119,6 +125,8 @@ class RouteWarning {
         return 'Traffico';
       case RouteWarningKind.highKerb:
         return 'Cordolo alto';
+      case RouteWarningKind.roadIncident:
+        return 'Cantieri';
     }
   }
 
@@ -154,6 +162,13 @@ class RouteWarning {
         return count > 1
             ? '$count cordoli oltre i tuoi limiti ($detail)'
             : 'Cordolo $detail (il tuo limite è $limit)';
+      case RouteWarningKind.roadIncident:
+        final what = count == 1
+            ? '1 cantiere o chiusura stradale'
+            : '$count cantieri o chiusure stradali';
+        return detail.isEmpty
+            ? '$what sul percorso, adesso (HERE)'
+            : '$what sul percorso, adesso ($detail, HERE)';
     }
   }
 }
@@ -330,6 +345,7 @@ class RouteOption {
     'valhalla' => 'Valhalla (FOSSGIS)',
     'osrm' => 'OSRM',
     'transitous' => 'Transitous',
+    'here' => 'HERE',
     _ => '',
   };
 

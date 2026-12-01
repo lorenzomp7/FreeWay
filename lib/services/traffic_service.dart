@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
+import 'account_token.dart';
 import 'geo_utils.dart';
 import 'route_cost.dart';
 
@@ -13,7 +14,8 @@ import 'route_cost.dart';
 /// `--dart-define=TRAFFIC_URL=...`. Vuoto: il traffico è spento.
 ///
 /// La chiave di TomTom resta nel Worker: nell'app finirebbe nel codice
-/// pubblico del sito.
+/// pubblico del sito. Il Worker risponde solo a chi ha fatto l'accesso con un
+/// account: l'ospite non vede il traffico.
 const String kTrafficUrl = String.fromEnvironment('TRAFFIC_URL');
 
 /// Traffico su una strada in un punto, come lo restituisce il Worker (dati
@@ -208,12 +210,17 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
 /// Chiede al Worker il traffico lungo i percorsi a piedi e in sedia a rotelle
 /// e aggiunge l'avviso "strade trafficate".
 class TrafficService {
-  TrafficService({String baseUrl = kTrafficUrl, http.Client? client})
-    : _baseUrl = baseUrl,
-      _client = client ?? http.Client();
+  TrafficService({
+    String baseUrl = kTrafficUrl,
+    http.Client? client,
+    TokenProvider token = accountToken,
+  }) : _baseUrl = baseUrl,
+       _client = client ?? http.Client(),
+       _token = token;
 
   final String _baseUrl;
   final http.Client _client;
+  final TokenProvider _token;
 
   bool get isEnabled => _baseUrl.isNotEmpty;
 
@@ -232,9 +239,15 @@ class TrafficService {
     final perRoute = [for (final r in checked) trafficSamplePoints(r)];
     final all = [for (final points in perRoute) ...points];
     if (all.isEmpty) return false;
+    // Solo con un account: senza token il Worker non risponde.
+    final token = await _token();
+    if (token == null) return false;
     final List<TrafficSample?> samples;
     try {
-      samples = await fetch(all.take(maxPoints).toList()).timeout(timeout);
+      samples = await fetch(
+        all.take(maxPoints).toList(),
+        token: token,
+      ).timeout(timeout);
     } catch (_) {
       return false;
     }
@@ -257,7 +270,10 @@ class TrafficService {
   }
 
   /// Traffico nei [points], nello stesso ordine; `null` dove non c'è dato.
-  Future<List<TrafficSample?>> fetch(List<LatLng> points) async {
+  Future<List<TrafficSample?>> fetch(
+    List<LatLng> points, {
+    required String token,
+  }) async {
     final query = points
         .map(
           (p) =>
@@ -266,7 +282,10 @@ class TrafficService {
         )
         .join('|');
     final uri = Uri.parse(_baseUrl).replace(queryParameters: {'points': query});
-    final response = await _client.get(uri);
+    final response = await _client.get(
+      uri,
+      headers: {'Authorization': 'Bearer $token'},
+    );
     if (response.statusCode != 200) {
       throw Exception('Traffico non disponibile (${response.statusCode})');
     }

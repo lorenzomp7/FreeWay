@@ -22,6 +22,67 @@ http.Response photonResult(String name) => http.Response(
 );
 
 void main() {
+  group('riserva HERE', () {
+    final herePlace = {
+      'name': 'Piazza della Loggia',
+      'display_name': 'Piazza della Loggia',
+      'lat': 45.5397,
+      'lon': 10.2197,
+      'kind': 'poi',
+      'source': 'here',
+      'address': {'city': 'Brescia'},
+    };
+
+    test('se Photon non trova nulla cerca con HERE', () async {
+      String? asked;
+      final service = GeocodingService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode({'features': []}), 200),
+        ),
+        fallbackSearch: (query, near) async {
+          asked = query;
+          return [herePlace];
+        },
+      );
+      addTearDown(service.dispose);
+      final result = await service.search(' loggia ');
+      expect(asked, 'loggia');
+      expect(result.single['source'], 'here');
+    });
+
+    test('se Photon non risponde cerca con HERE', () async {
+      final service = GeocodingService(
+        client: MockClient((_) async => http.Response('errore', 500)),
+        fallbackSearch: (query, near) async => [herePlace],
+      );
+      addTearDown(service.dispose);
+      expect((await service.search('loggia')).single['name'], 'Piazza della Loggia');
+    });
+
+    test('senza risultati HERE resta l\'errore di Photon', () async {
+      final service = GeocodingService(
+        client: MockClient((_) async => http.Response('errore', 500)),
+        fallbackSearch: (query, near) async => const [],
+      );
+      addTearDown(service.dispose);
+      await expectLater(service.search('loggia'), throwsException);
+    });
+
+    test('con risultati di Photon HERE non si chiede', () async {
+      var asked = 0;
+      final service = GeocodingService(
+        client: MockClient((_) async => photonResult('Brescia')),
+        fallbackSearch: (query, near) async {
+          asked++;
+          return [herePlace];
+        },
+      );
+      addTearDown(service.dispose);
+      await service.search('brescia');
+      expect(asked, 0);
+    });
+  });
+
   test('cerca una città su Photon e riusa i risultati dalla cache', () async {
     var calls = 0;
     final service = GeocodingService(

@@ -1,4 +1,4 @@
-# Traffico in tempo reale (TomTom + Cloudflare Worker)
+# Worker di FreeWay: traffico (TomTom) e servizi HERE su Cloudflare
 
 FreeWay usa i dati di traffico di TomTom per avvisare quando un percorso a
 piedi o in sedia a rotelle passa da strade principali trafficate. Se c'è un
@@ -49,13 +49,14 @@ funziona come prima.
 
 Nel repository: **Settings → Secrets and variables → Actions**, scheda
 **Secrets**, sezione **Repository secrets**, poi **New repository secret**.
-Aggiungi questi tre secret:
+Aggiungi questi secret:
 
 | Nome | Valore |
 |---|---|
 | `TOMTOM_KEY` | la chiave TomTom |
 | `CLOUDFLARE_API_TOKEN` | il token del passo 2 |
 | `CLOUDFLARE_ACCOUNT_ID` | l'Account ID del passo 2 |
+| `HERE_API_KEY` | la chiave HERE (facoltativa, vedi «Servizi HERE») |
 
 ## 4. Pubblicare il Worker (browser)
 
@@ -81,10 +82,57 @@ Il Worker si ripubblica da solo a ogni modifica di `tools/traffic-worker/` su
 Se pubblichi il sito su un altro indirizzo, aggiungilo ad `ALLOWED_ORIGINS` in
 `wrangler.toml`.
 
+## Solo con un account
+
+Il Worker risponde solo a chi ha fatto l'accesso a FreeWay con email o
+Google: l'app manda il token di Firebase e il Worker ne controlla firma,
+progetto (`FIREBASE_PROJECT_ID` in `wrangler.toml`) e scadenza (`auth.mjs`).
+L'ospite senza account e i vecchi account anonimi ricevono 401 o 403, e
+nessuna richiesta parte verso TomTom o HERE. Controllare solo il sito di
+provenienza non bastava: uno script può dichiarare qualsiasi sito.
+
+## Servizi HERE
+
+Con il secret `HERE_API_KEY` il Worker offre all'app quattro servizi HERE
+(`here.mjs`):
+
+| Indirizzo | Servizio HERE | Uso in FreeWay |
+|---|---|---|
+| `/here/route` | Routing API v8, a piedi | un percorso in più, con le scale segnalate |
+| `/here/incidents` | Traffic API v7, incidenti | cantieri e chiusure lungo il percorso |
+| `/here/transit` | Public Transit API v8, `accessibility=wheelchair` | mezzi accessibili quando Transitous non risponde o non trova nulla |
+| `/here/search` | Geocoding & Search API v7 | ricerca quando Photon non trova nulla |
+
+### Tetti per restare gratis
+
+HERE non permette di impostare un tetto che blocchi le richieste: si
+possono solo ricevere avvisi. Il tetto quindi è nel Worker (`limits.mjs`),
+con un Durable Object incluso nel piano gratuito di Cloudflare:
+
+| Tetto | Valore | Variabile in `wrangler.toml` |
+|---|---|---|
+| per persona, per servizio, al giorno | 30 | `LIMITE_UTENTE_GIORNO` |
+| percorsi a piedi, al mese | 4.500 (gratis fino a 5.000) | `LIMITE_MESE_ROUTING` |
+| cantieri e chiusure, al mese | 4.400 (gratis fino a 5.000, condivise con DriveNow) | `LIMITE_MESE_TRAFFIC` |
+| mezzi pubblici, al mese | 2.000 (soglia gratuita da verificare sul listino) | `LIMITE_MESE_TRANSIT` |
+| ricerca, al mese | 25.000 (gratis fino a 30.000) | `LIMITE_MESE_SEARCH` |
+
+Al tetto il Worker smette di chiamare HERE fino al giorno o al mese dopo
+(UTC) e l'app usa i servizi di sempre. Le risposte già in memoria (2 minuti
+per cantieri e mezzi, 10 per i percorsi, un giorno per la ricerca) non
+contano. Come seconda rete, nella dashboard di HERE imposta un avviso di
+consumo per ogni servizio (per esempio a 4.000).
+
+### Prova dal vivo
+
+**Actions → Worker del traffico → Run workflow** prova anche i quattro
+servizi HERE con richieste vere a Brescia (4 richieste) e scrive l'esito
+nel riepilogo dell'esecuzione.
+
 ## Test
 
 Girano da soli in GitHub Actions. In locale, se serve:
 
 ```bash
-node --test tools/traffic-worker/worker.test.mjs
+node --test tools/traffic-worker/*.test.mjs
 ```

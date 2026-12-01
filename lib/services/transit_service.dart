@@ -31,12 +31,21 @@ class TransitException implements Exception {
 ///   richieste (oltre 720 al giorno bisogna parlarne con loro);
 /// - link visibile alle fonti ([sourcesUrl]) dove si mostrano i risultati.
 class TransitService {
-  TransitService({http.Client? client, DateTime Function()? clock})
-    : _client = client ?? http.Client(),
-      _clock = clock ?? DateTime.now;
+  TransitService({
+    http.Client? client,
+    DateTime Function()? clock,
+    Future<Object?> Function(LatLng from, LatLng to)? fallback,
+  }) : _client = client ?? http.Client(),
+       _clock = clock ?? DateTime.now,
+       _fallback = fallback;
 
   final http.Client _client;
   final DateTime Function() _clock;
+
+  /// Riserva quando Transitous non risponde o non trova nulla: HERE, solo
+  /// con un account (`HereService.transitPlan`). Restituisce una risposta nel
+  /// formato di `/plan`, o `null`.
+  final Future<Object?> Function(LatLng from, LatLng to)? _fallback;
 
   static final Uri endpoint = Uri.https('api.transitous.org', '/api/v5/plan');
 
@@ -64,6 +73,52 @@ class TransitService {
     if (cached != null && now.difference(cached.$1) < cacheLifetime) {
       return cached.$2;
     }
+    TransitException? error;
+    try {
+      final routes = await _planTransitous(from, to, obstacles);
+      if (routes.isNotEmpty || _fallback == null) {
+        _cache[key] = (_clock(), routes);
+        return routes;
+      }
+    } on TransitException catch (e) {
+      if (_fallback == null) rethrow;
+      error = e;
+    }
+    final fromHere = await _planFallback(from, to, obstacles);
+    if (fromHere.isNotEmpty) {
+      _cache[key] = (_clock(), fromHere);
+      return fromHere;
+    }
+    if (error != null) throw error;
+    return const [];
+  }
+
+  /// I viaggi della riserva (HERE), con il nome del servizio giusto.
+  Future<List<RouteOption>> _planFallback(
+    LatLng from,
+    LatLng to,
+    List<Obstacle> obstacles,
+  ) async {
+    final fallback = _fallback;
+    if (fallback == null) return const [];
+    try {
+      final data = await fallback(from, to);
+      final routes = parse(data, obstacles: obstacles);
+      for (final route in routes) {
+        route.provider = 'here';
+      }
+      return routes;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<RouteOption>> _planTransitous(
+    LatLng from,
+    LatLng to,
+    List<Obstacle> obstacles,
+  ) async {
+    final now = _clock();
     final last = _lastRequest;
     if (last != null) {
       final wait = minInterval - now.difference(last);
@@ -97,9 +152,7 @@ class TransitService {
         'Risposta non valida dal servizio dei mezzi pubblici.',
       );
     }
-    final routes = parse(data, obstacles: obstacles);
-    _cache[key] = (_clock(), routes);
-    return routes;
+    return parse(data, obstacles: obstacles);
   }
 
   static String _place(LatLng p) =>

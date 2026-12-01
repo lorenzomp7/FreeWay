@@ -40,8 +40,9 @@ const InfoPage privacyPage = InfoPage(
         'Firebase Data Processing and Security Terms.',
   ],
   bullets: [
-    "Account: email (o profilo Google) e un codice anonimo per l'ospite. "
-        "Servono a far funzionare l'app (art. 6.1.b GDPR).",
+    "Account: email (o profilo Google). Servono a far funzionare l'app "
+        "(art. 6.1.b GDPR). L'ospite non ha un account: non salviamo nulla "
+        'su di lui e può solo guardare.',
     'Segnalazioni: posizione e tipo dell’ostacolo, ora, il tuo codice '
         'utente, la foto se la aggiungi, conferme, voti "Non c\'è più", '
         '"Grazie" e risposte "Si riesce a passare?". Sono visibili a chi usa '

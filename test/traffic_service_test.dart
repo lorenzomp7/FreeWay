@@ -221,10 +221,13 @@ void main() {
 
     test('chiede i punti al Worker e aggiunge l\'avviso', () async {
       Uri? asked;
+      String? auth;
       final service = TrafficService(
         baseUrl: 'https://traffico.example.workers.dev/flow',
+        token: () async => 'token-di-prova',
         client: MockClient((request) async {
           asked = request.url;
+          auth = request.headers['Authorization'];
           final count = request.url.queryParameters['points']!
               .split('|')
               .length;
@@ -251,12 +254,30 @@ void main() {
       final routes = [route()];
       await service.annotate(routes, walking: true);
       expect(asked!.host, 'traffico.example.workers.dev');
+      expect(auth, 'Bearer token-di-prova');
       expect(routes.first.busyRoadCount, greaterThan(0));
+    });
+
+    test('senza account (ospite) non chiede nulla al Worker', () async {
+      var calls = 0;
+      final service = TrafficService(
+        baseUrl: 'https://traffico.example.workers.dev/flow',
+        token: () async => null,
+        client: MockClient((_) async {
+          calls++;
+          return http.Response('{}', 200);
+        }),
+      );
+      final routes = [route()];
+      expect(await service.annotate(routes, walking: true), isFalse);
+      expect(calls, 0);
+      expect(routes.first.warnings, isEmpty);
     });
 
     test('se il Worker non risponde i percorsi restano come sono', () async {
       final service = TrafficService(
         baseUrl: 'https://traffico.example.workers.dev/flow',
+        token: () async => 'token-di-prova',
         client: MockClient((_) async => http.Response('errore', 500)),
       );
       final routes = [route(), route(duration: 700)];

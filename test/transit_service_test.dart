@@ -351,6 +351,66 @@ void main() {
         throwsA(isA<TransitException>()),
       );
     });
+
+    test('se Transitous non risponde si usa HERE, con il suo nome', () async {
+      var asked = 0;
+      final service = TransitService(
+        client: MockClient((_) async => http.Response('boom', 500)),
+        fallback: (from, to) async {
+          asked++;
+          return {
+            'itineraries': [itinerary()],
+          };
+        },
+      );
+      final routes = await service.plan(home, office);
+      expect(asked, 1);
+      expect(routes.single.provider, 'here');
+      expect(routes.single.providerName, 'HERE');
+    });
+
+    test('se Transitous non trova nulla si usa HERE', () async {
+      final service = TransitService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode({'itineraries': []}), 200),
+        ),
+        fallback: (from, to) async => {
+          'itineraries': [itinerary()],
+        },
+      );
+      expect((await service.plan(home, office)).single.provider, 'here');
+    });
+
+    test('con Transitous che risponde HERE non si chiede', () async {
+      var asked = 0;
+      final service = TransitService(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'itineraries': [itinerary()],
+            }),
+            200,
+          ),
+        ),
+        fallback: (from, to) async {
+          asked++;
+          return null;
+        },
+      );
+      expect((await service.plan(home, office)).single.provider, 'transitous');
+      expect(asked, 0);
+    });
+
+    test('senza HERE (ospite) resta l\'errore di Transitous', () async {
+      final service = TransitService(
+        client: MockClient((_) async => http.Response('boom', 500)),
+        fallback: (from, to) async => null,
+      );
+      await expectLater(
+        service.plan(home, office),
+        throwsA(isA<TransitException>()),
+      );
+    });
   });
 
   test('RouteOption.withPace non cambia gli orari dei mezzi', () {

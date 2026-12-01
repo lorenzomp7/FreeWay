@@ -1032,6 +1032,8 @@ IconData routeWarningIcon(RouteWarningKind kind) {
       return Icons.traffic_rounded;
     case RouteWarningKind.highKerb:
       return Icons.height_rounded;
+    case RouteWarningKind.roadIncident:
+      return Icons.engineering_rounded;
   }
 }
 
@@ -1387,6 +1389,15 @@ class TransitInfo extends StatelessWidget {
             'evitano gli ostacoli segnalati.',
             style: small?.copyWith(fontSize: 11.5),
           ),
+          if (route.provider == 'here')
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                'Orari: HERE (mezzi e stazioni accessibili in sedia a rotelle)',
+                style: small?.copyWith(fontSize: 11.5),
+              ),
+            )
+          else
           Semantics(
             link: true,
             label: 'Orari e percorsi: Transitous e OpenStreetMap, apri le fonti',
