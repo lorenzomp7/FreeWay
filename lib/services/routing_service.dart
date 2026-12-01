@@ -12,8 +12,11 @@ import '../models/route_preferences.dart';
 import '../models/travel_mode.dart';
 import 'arrival_side.dart';
 import 'geo_utils.dart';
+import 'kerb_service.dart';
 import 'obstacle_avoidance.dart';
+import 'route_cost.dart';
 import 'route_warnings.dart';
+import 'traffic_service.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
 
@@ -92,7 +95,14 @@ class RoutingService {
     final routes = await _getRoutes(start, end, obstacles,
         walking: walking, via: via, preferences: preferences);
     // Velocità personale: i tempi del servizio sono quelli di un passo medio.
-    return [for (final r in routes) r.withPace(preferences.pace.factor)];
+    final paced = [for (final r in routes) r.withPace(preferences.pace.factor)];
+    // In sedia a rotelle si ordina per costo dopo la velocità, che cambia il
+    // tempo e quindi il costo. A piedi l'ordine (per durata) è già fatto.
+    if (!walking) {
+      sortByCost(paced);
+      labelWheelchairRoutes(paced);
+    }
+    return paced;
   }
 
   Future<List<RouteOption>> _getRoutes(
@@ -197,14 +207,26 @@ class RoutingService {
     if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
 
     for (final route in candidates) {
-      final hits = obstaclesAlong(route.points, obstacles);
+      // A piedi blocca chi ha gravità «blocca»; in sedia a rotelle chi è
+      // in «Ostacoli che non posso superare» (o così per voti e risposta).
+      final hits = [
+        for (final hit in obstaclesAlong(route.points, obstacles))
+          ObstacleOnRoute(
+            hit.obstacle,
+            hit.along,
+            hit.offset,
+            blocks: walking
+                ? hit.obstacle.impact == ObstacleImpact.blocks
+                : blocksFor(hit.obstacle, blockingTypes),
+          ),
+      ];
       route
         ..obstaclesOnRoute = hits
         ..obstacleCount = hits.length
         // A piedi non si evita niente e ogni ostacolo conta come prima.
         ..blockingCount = walking
             ? hits.length
-            : hits.where((h) => blocksFor(h.obstacle, blockingTypes)).length;
+            : hits.where((h) => h.blocks).length;
       // A piedi il livello dei dati resta non classificato.
       if (!walking) route.dataLevel = dataLevelFor(route);
       // "La destinazione è sulla sinistra/destra", come in Google Maps.
@@ -231,28 +253,15 @@ class RoutingService {
       return unique;
     }
 
-    // In sedia a rotelle conta prima avere dati verificati, poi restare nei
-    // limiti scelti (pendenze e cordoli nel verso di marcia), poi evitare
-    // gli ostacoli che non si superano, poi gradini, salite ripide e lavori,
-    // infine la lunghezza.
-    unique.sort((a, b) {
-      final byData = _dataRank(a).compareTo(_dataRank(b));
-      if (byData != 0) return byData;
-      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
-      if (byLimits != 0) return byLimits;
-      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
-      if (byObstacles != 0) return byObstacles;
-      final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
-      if (byWarnings != 0) return byWarnings;
-      return a.distance.compareTo(b.distance);
-    });
-
-    labelWheelchairRoutes(unique);
+    // In sedia a rotelle l'ordine e le etichette arrivano in getRoutes, con
+    // il costo unico calcolato dopo la velocità personale.
     return unique;
   }
 
   /// Etichette e «Consigliato» dei percorsi in sedia a rotelle, già in
-  /// ordine.
+  /// ordine di costo ([sortByCost]). Dal secondo: «Evita ostacoli» se ha
+  /// meno ostacoli che bloccano del primo, poi «Più corto», poi
+  /// «Alternativa N».
   static void labelWheelchairRoutes(List<RouteOption> routes) {
     if (routes.isEmpty) return;
     final shortest = routes.map((r) => r.distance).reduce(math.min);
@@ -262,8 +271,8 @@ class RoutingService {
       final unverified = route.dataLevel == RouteDataLevel.unverified;
       route.isRecommended = false;
       if (i == 0 && route.exceedsLimits && !unverified) {
-        // Il primo supera i limiti (dopo l'ordinamento di _getRoutes vuol
-        // dire che li superano tutti): si mostra comunque, senza consigliarlo.
+        // Il primo supera i limiti (con le fasce del costo vuol dire che li
+        // superano tutti): si mostra comunque, senza consigliarlo.
         route.label = 'Oltre i limiti';
       } else if (i == 0 &&
           route.blockingCount == 0 &&
@@ -273,12 +282,78 @@ class RoutingService {
       } else if (i == 0) {
         route.isRecommended = !unverified;
         route.label = unverified ? 'Da verificare' : 'Consigliato';
+      } else if (route.blockingCount < routes.first.blockingCount) {
+        // Costa di più del primo ma ha meno ostacoli che non si superano.
+        route.label = 'Evita ostacoli';
       } else if (route.distance <= shortest + 10) {
         route.label = 'Più corto';
       } else {
         route.label = 'Alternativa ${i + 1}';
       }
     }
+  }
+
+  /// Gli stessi percorsi con un'altra velocità personale ([ratio] tra la
+  /// nuova e la vecchia, vedi [RouteOption.withPace]) e l'indice del
+  /// percorso che era scelto ([selected]) nel nuovo ordine.
+  ///
+  /// Il tempo cambia e le penalità no, quindi in sedia a rotelle (e in auto
+  /// con il parcheggio) l'ordine e le etichette si rifanno come in un nuovo
+  /// calcolo: costo senza traffico né cordoli, poi [rankByTraffic] (solo in
+  /// sedia a rotelle, come in `_calculateRoute`), poi i cordoli che non
+  /// riordinano ([KerbService.relabel]). Così un cordolo arrivato dopo non
+  /// fa scendere il percorso e «Meno traffico» resta dov'era. A piedi e con
+  /// i mezzi l'ordine resta com'è.
+  static (List<RouteOption>, int) withPaceRanked(
+    List<RouteOption> routes,
+    double ratio, {
+    required TravelMode mode,
+    int selected = 0,
+  }) {
+    final paced = [for (final r in routes) r.withPace(ratio)];
+    if (paced.isEmpty) return (paced, 0);
+    final chosen = paced[selected.clamp(0, paced.length - 1)];
+    final wheelchair = mode == TravelMode.wheelchair;
+    final carWithParking =
+        mode == TravelMode.car && paced.every((r) => r.parking != null);
+    if (!wheelchair && !carWithParking) {
+      // A piedi, con i mezzi e in auto senza parcheggi («In auto»,
+      // «Alternativa») non c'è un costo da confrontare.
+      return (paced, paced.indexOf(chosen));
+    }
+    // Le liste degli avvisi si sostituiscono per il tempo del calcolo e poi
+    // tornano quelle di prima (le stesse liste: la cache del costo segue).
+    final original = Map<RouteOption, List<RouteWarning>>.identity();
+    for (final route in paced) {
+      original[route] = route.warnings;
+    }
+    List<RouteWarning> without(RouteOption route, Set<RouteWarningKind> kinds) =>
+        [
+          for (final w in original[route]!)
+            if (!kinds.contains(w.kind)) w,
+        ];
+    const traffic = RouteWarningKind.busyRoad;
+    const kerb = RouteWarningKind.highKerb;
+
+    for (final route in paced) {
+      route.warnings = without(route, const {traffic, kerb});
+    }
+    sortByCost(paced);
+    if (wheelchair) {
+      labelWheelchairRoutes(paced);
+      for (final route in paced) {
+        route.warnings = without(route, const {kerb});
+      }
+      rankByTraffic(paced, walking: false);
+    } else {
+      labelCarRoutes(paced);
+    }
+    final exceededBefore = [for (final route in paced) route.exceedsLimits];
+    for (final route in paced) {
+      route.warnings = original[route]!;
+    }
+    KerbService.relabel(paced, exceededBefore);
+    return (paced, paced.indexOf(chosen));
   }
 
   /// Etichette e «Consigliato» dei percorsi in auto con il parcheggio, già
@@ -310,13 +385,6 @@ class RoutingService {
         'valhalla' => RouteDataLevel.partial,
         _ => RouteDataLevel.unverified,
       };
-
-  /// Chiave di ordinamento: prima i percorsi con dati verificati.
-  static int _dataRank(RouteOption route) =>
-      route.dataLevel == RouteDataLevel.unverified ? 1 : 0;
-
-  /// Chiave di ordinamento: prima i percorsi entro i limiti della persona.
-  static int _limitsRank(RouteOption route) => route.exceedsLimits ? 1 : 0;
 
   /// Percorsi pedonali OSRM, più una deviazione intorno al primo ostacolo
   /// che blocca ([blocking]).
@@ -638,6 +706,7 @@ class RoutingService {
       if (extras is Map<String, dynamic>) {
         route
           ..warnings = parseRouteWarnings(extras, points, limits: limits)
+          ..terrainSpans = parseTerrainSpans(extras, points, limits: limits)
           ..hasTerrainData = true;
       }
       result.add(route);
@@ -766,8 +835,10 @@ class RoutingService {
       }
       final points = <LatLng>[];
       final legs = <List<RouteStep>>[];
-      // Metri di scale e scale mobili, dalle manovre di Valhalla.
+      // Metri di scale e scale mobili, dalle manovre di Valhalla, e i loro
+      // indici nel tracciato unito (da convertire in metri alla fine).
       var stairsMeters = 0.0;
+      final stairs = <(int, int)>[];
       for (final rawLeg in trip['legs'] as List? ?? const []) {
         final leg = rawLeg as Map<String, dynamic>;
         final shape = decodePolyline(leg['shape'] as String? ?? '', 6);
@@ -784,6 +855,11 @@ class RoutingService {
           if (rawType == valhallaStepsEnter ||
               rawType == valhallaEscalatorEnter) {
             stairsMeters += _maneuverMeters(maneuver, points, offset);
+            final begin = (maneuver['begin_shape_index'] as num?)?.toInt();
+            final end = (maneuver['end_shape_index'] as num?)?.toInt();
+            if (begin != null && end != null) {
+              stairs.add((offset + begin, offset + end));
+            }
           }
           final names = maneuver['street_names'];
           final name = names is List && names.isNotEmpty
@@ -804,6 +880,16 @@ class RoutingService {
         }
       }
       if (points.length < 2) continue;
+      final measure = PolylineMeasure(points);
+      final stairSpans = <TerrainSpan>[
+        for (final (begin, end) in stairs)
+          if (measure.alongAtIndex(end) > measure.alongAtIndex(begin))
+            TerrainSpan(
+              TerrainKind.steps,
+              measure.alongAtIndex(begin),
+              measure.alongAtIndex(end),
+            ),
+      ];
       final summary = trip['summary'] as Map<String, dynamic>? ?? const {};
       result.add(
         RouteOption(
@@ -818,7 +904,9 @@ class RoutingService {
           ..warnings = [
             if (stairsMeters > 0)
               RouteWarning(RouteWarningKind.steps, stairsMeters),
-          ],
+          ]
+          // Solo le scale con gli indici del tracciato hanno una posizione.
+          ..terrainSpans = stairSpans,
       );
     }
     return result;
@@ -1017,29 +1105,18 @@ class RoutingService {
     }
     if (result.isEmpty) throw Exception('Nessun percorso trovato');
 
-    // Prima i tratti a piedi con dati verificati (parcheggi diversi possono
-    // avere servizi diversi), poi entro i limiti scelti, poi senza ostacoli
-    // né gradini, poi il più breve da percorrere in sedia a rotelle, poi il
-    // più veloce in tutto.
-    result.sort((a, b) {
-      final byData = _dataRank(a).compareTo(_dataRank(b));
-      if (byData != 0) return byData;
-      final byLimits = _limitsRank(a).compareTo(_limitsRank(b));
-      if (byLimits != 0) return byLimits;
-      final byObstacles = a.blockingCount.compareTo(b.blockingCount);
-      if (byObstacles != 0) return byObstacles;
-      final byWarnings = a.hardWarningCount.compareTo(b.hardWarningCount);
-      if (byWarnings != 0) return byWarnings;
-      final byWalk = a.walkDistance.compareTo(b.walkDistance);
-      if (byWalk != 0) return byWalk;
-      return a.duration.compareTo(b.duration);
-    });
+    // Stesso costo unico del tratto a piedi (parcheggi diversi possono avere
+    // servizi diversi: le fasce mettono prima i dati verificati e i limiti
+    // rispettati), con il tempo in auto nel costo.
+    sortByCost(result);
     labelCarRoutes(result);
     return result;
   }
 
   /// Unisce il tratto in auto e quello in sedia a rotelle: l'arrivo al
   /// parcheggio diventa "Parcheggia" e gli ostacoli contano solo a piedi.
+  /// Ostacoli e tratti del terreno si spostano della lunghezza del tratto
+  /// in auto (fino al primo punto a piedi).
   @visibleForTesting
   static RouteOption combineCarAndWalk(
     RouteOption drive,
@@ -1093,9 +1170,18 @@ class RoutingService {
       ..blockingCount = walk.blockingCount
       ..obstaclesOnRoute = [
         for (final hit in walk.obstaclesOnRoute)
-          ObstacleOnRoute(hit.obstacle, hit.along + driveLength, hit.offset),
+          ObstacleOnRoute(
+            hit.obstacle,
+            hit.along + driveLength,
+            hit.offset,
+            blocks: hit.blocks,
+          ),
       ]
       ..warnings = walk.warnings
+      // Anche i tratti del terreno si misurano dalla partenza in auto.
+      ..terrainSpans = [
+        for (final span in walk.terrainSpans) span.shifted(driveLength),
+      ]
       ..ignoresPreferences = walk.ignoresPreferences
       ..hasTerrainData = walk.hasTerrainData
       ..provider = walk.provider

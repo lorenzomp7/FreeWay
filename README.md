@@ -62,9 +62,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   in pratica non le pendenze; anche qui gli ostacoli che bloccano sono zone
   da evitare). Se anche Valhalla non risponde usa il profilo pedonale di OSRM su
   `routing.openstreetmap.de` e prova una deviazione intorno al primo ostacolo
-  che blocca. Ogni percorso riceve un punteggio di accessibilità in base agli
-  ostacoli che bloccano lungo il tragitto (misurati dal tratto più vicino, non
-  dai soli vertici). La scheda dice quale servizio ha calcolato il percorso e
+  che blocca. Gli ostacoli lungo il tragitto si misurano dal tratto più
+  vicino, non dai soli vertici. La scheda dice quale servizio ha calcolato il percorso e
   quanto sono completi i dati: completi con OpenRouteService, parziali con
   Valhalla (che segnala solo le scale), non verificati con OSRM. Un percorso
   OSRM non ha punteggio («Non verificato»), non è mai «Consigliato» e passa
@@ -72,6 +71,35 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   la sedia a rotelle: possibili gradini». Con "A piedi" l'app cerca il
   percorso più veloce (profilo `foot-walking` o pedonale di OSRM) e conta
   gli ostacoli senza deviare.
+- Ordine dei percorsi in sedia a rotelle con un costo unico in secondi
+  (`lib/services/route_cost.dart`, costanti in `route_cost_tuning.dart`):
+  il tempo per percorrerlo (con la velocità personale e, sui tratti in
+  pendenza di OpenRouteService, la funzione di Tobler con il massimo a -5%)
+  più una penalità per ogni difficoltà: 40 minuti per un ostacolo che non si
+  supera, 1 minuto per uno che rallenta, un'ora per gradini o scale, 15
+  minuti per i lavori, 10 secondi al metro per le salite ripide, 1 al metro
+  per il fondo sconnesso, 5 minuti per cordolo, 45 secondi per punto
+  trafficato, 1 minuto al chilometro con dati parziali e 10 minuti se il
+  tratto peggiore è sotto il 30%. Dati non verificati e limiti superati
+  sono fasce che valgono più di qualunque penalità: un percorso OSRM non
+  passa mai davanti a uno verificato, uno oltre i limiti mai davanti a uno
+  entro i limiti. Così 400 m con una buca battono 3 km senza ostacoli. A
+  parità di costo vince il tratto peggiore migliore, poi il più corto. Dopo
+  il primo, «Evita ostacoli» indica un percorso con meno ostacoli che
+  bloccano, «Più corto» il più corto. Sotto le schede una riga spiega i
+  minuti in più rispetto al percorso più veloce: «+4 min per evitare 2
+  ostacoli». In auto vale lo stesso costo, con il tempo in macchina.
+- Accessibilità media e tratto peggiore: ogni tratto tra due vertici si
+  divide in pezzi di al massimo 20 m, ciascuno con un punteggio da 0 a 100
+  (il più basso tra pendenza, fondo, gradini, lavori, cordoli e ostacoli
+  vicini). La scheda mostra la media pesata sulla lunghezza, la barra è
+  verde, gialla o rossa secondo il tratto peggiore (da 70, da 30, sotto) e
+  accanto c'è «· peggiore 0%». Il chip «Media 96% · Tratto peggiore 0%»
+  centra la mappa sul tratto e lo annuncia al lettore di schermo
+  («Tratto peggiore: 0%, gradini o scale, a 490 m dalla partenza»). Un
+  avviso senza posizione (Valhalla senza indici, cordoli o ostacoli non
+  posizionati) abbassa la media per i suoi metri e, se è il minimo, il
+  chip resta disattivato.
 - Gravità degli ostacoli: ogni tipo ha una gravità tipica (`kObstacleImpact`
   in `lib/models/obstacle.dart`): «blocca» (mancanza di rampa o ascensore,
   gradino, tratto troppo ripido, tornelli, ascensore fuori servizio,
@@ -165,9 +193,10 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   Maps: con OpenRouteService l'app chiede pendenza, fondo stradale e tipo di
   via e segnala gradini, salite e discese oltre il 7% (in sedia a rotelle:
   oltre i limiti scelti, nel verso di marcia), pendenze del 4–6% e
-  fondi sconnessi (ghiaia, ciottoli, sterrato…), con i metri. In sedia a
-  rotelle i percorsi con gradini, salite ripide o lavori scendono in classifica
-  e perdono punti di accessibilità. Valhalla segnala solo scale e scale
+  fondi sconnessi (ghiaia, ciottoli, sterrato…), con i metri e la posizione
+  di ogni tratto. In sedia a rotelle gradini, salite ripide, lavori e fondi
+  sconnessi pesano nel costo e abbassano il punteggio dei pezzi in cui
+  stanno. Valhalla segnala solo scale e scale
   mobili (dalle sue manovre); con OSRM questi dati non ci sono e la scheda
   mostra «Non verificato» al posto del punteggio.
 - Accessibilità del luogo nella sua scheda, come le voci "Accessible

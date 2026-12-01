@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/theme/app_theme.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
@@ -28,6 +29,22 @@ RouteOption route({
         ? 'Da verificare'
         : 'Consigliato'
     ..isRecommended = level != RouteDataLevel.unverified;
+}
+
+/// Percorso verificato con un gradino che blocca a metà (posizionato):
+/// media 96%, tratto peggiore 0% a circa 235 m.
+RouteOption blockedAtMiddle() {
+  final step = Obstacle(
+    id: 'g',
+    position: const LatLng(45.54, 10.223),
+    type: 'Gradino che rende impossibile il passaggio',
+  );
+  return route(
+      provider: 'openrouteservice',
+      level: RouteDataLevel.complete,
+      terrain: true,
+    )
+    ..obstaclesOnRoute = [ObstacleOnRoute(step, 235, 1, blocks: true)];
 }
 
 void main() {
@@ -220,7 +237,27 @@ void main() {
         ),
       ),
     );
-    expect(find.text('85%'), findsOneWidget);
+    // Un ostacolo che blocca senza posizione: media 96%, peggiore 0%.
+    expect(find.text('96%'), findsOneWidget);
+    expect(find.text('· peggiore 0%'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            w.properties.label ==
+                'Accessibilità media 96%, tratto peggiore 0%',
+      ),
+      findsOneWidget,
+    );
+    // La barra è rossa: il tratto peggiore è sotto il 30%.
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.value, 0.96);
+    expect(
+      (bar.valueColor as AlwaysStoppedAnimation<Color?>).value,
+      AppColors.light.danger,
+    );
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(
       find.text('Calcolato con OpenRouteService · dati completi'),
@@ -260,5 +297,197 @@ void main() {
     await tester.pumpWidget(withText(kIgnoredPreferencesText));
     expect(find.text(kIgnoredPreferencesText), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('accessibilità media e tratto peggiore', () {
+    Widget card(RouteOption r, {double height = 134, double scale = 1}) =>
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: SizedBox(
+                    height: height,
+                    child: RouteCard(
+                      route: r,
+                      isSelected: true,
+                      onTap: () {},
+                      departure: DateTime(2026, 11, 30, 12, 30),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('la scheda da 150 px resta senza eccezioni', (tester) async {
+      await tester.pumpWidget(card(blockedAtMiddle()));
+      expect(find.text('96%'), findsOneWidget);
+      expect(find.text('· peggiore 0%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // Con il testo più grande la riga si accorcia con i puntini. In
+      // altezza la scheda da 150 px non basta già oggi al 130%: qui conta
+      // la larghezza.
+      await tester.pumpWidget(card(blockedAtMiddle(), height: 180, scale: 1.3));
+      expect(find.text('· peggiore 0%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('senza difficoltà né «peggiore» né chip', (tester) async {
+      final clean = route(
+        provider: 'openrouteservice',
+        level: RouteDataLevel.complete,
+        obstacles: 0,
+        terrain: true,
+      );
+      await tester.pumpWidget(card(clean));
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.textContaining('peggiore'), findsNothing);
+      await tester.pumpWidget(sheet(clean));
+      expect(find.byType(WorstStretchChip), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('il chip del tratto peggiore centra la mappa', (tester) async {
+      var shown = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteOptionsSheet(
+              routes: [blockedAtMiddle()],
+              selectedIndex: 0,
+              onSelect: (_) {},
+              onStart: () {},
+              onClose: () {},
+              onShowWorstStretch: () => shown++,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Media 96% · Tratto peggiore 0%'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label ==
+                  'Accessibilità media 96%. Tratto peggiore 0%: ostacolo che '
+                      'non puoi superare, a 240 m dalla partenza. Mostra sulla '
+                      'mappa',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(WorstStretchChip));
+      expect(shown, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('senza posizione il chip è disattivato', (tester) async {
+      // Un ostacolo che blocca contato ma senza posizione.
+      await tester.pumpWidget(
+        sheet(
+          route(
+            provider: 'openrouteservice',
+            level: RouteDataLevel.complete,
+            terrain: true,
+          ),
+        ),
+      );
+      final chip = tester.widget<ActionChip>(find.byType(ActionChip));
+      expect(chip.onPressed, isNull);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label ==
+                  'Accessibilità media 96%. Tratto peggiore 0%: ostacolo che '
+                      'non puoi superare, posizione non nota',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('un percorso non verificato non ha il chip', (tester) async {
+      await tester.pumpWidget(
+        sheet(route(provider: 'osrm', level: RouteDataLevel.unverified)),
+      );
+      expect(find.byType(WorstStretchChip), findsNothing);
+      expect(find.textContaining('peggiore'), findsNothing);
+    });
+
+    testWidgets('la riga spiega i minuti in più', (tester) async {
+      final step = Obstacle(
+        id: 'g',
+        position: const LatLng(45.54, 10.223),
+        type: 'Gradino che rende impossibile il passaggio',
+      );
+      RouteOption option(double meters, double seconds) => RouteOption(
+        points: const [LatLng(45.54, 10.22), LatLng(45.54, 10.226)],
+        distance: meters,
+        duration: seconds,
+        steps: const [],
+        index: 0,
+      )..dataLevel = RouteDataLevel.complete;
+      final avoiding = option(690, 621)..label = 'Evita ostacoli';
+      final shortest = option(470, 423)
+        ..obstaclesOnRoute = [ObstacleOnRoute(step, 235, 1, blocks: true)]
+        ..obstacleCount = 1
+        ..blockingCount = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteOptionsSheet(
+              routes: [avoiding, shortest],
+              selectedIndex: 0,
+              onSelect: (_) {},
+              onStart: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('+4 min per evitare 1 ostacolo'), findsOneWidget);
+      expect(find.byIcon(Icons.alt_route_rounded), findsOneWidget);
+      // Il percorso più veloce non ha niente da spiegare.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteOptionsSheet(
+              routes: [avoiding, shortest],
+              selectedIndex: 1,
+              onSelect: (_) {},
+              onStart: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('min per evitare'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // A piedi (dati non classificati) l'ordine è per tempo: niente riga.
+      avoiding.dataLevel = null;
+      shortest.dataLevel = null;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteOptionsSheet(
+              routes: [avoiding, shortest],
+              selectedIndex: 0,
+              onSelect: (_) {},
+              onStart: () {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('min per evitare'), findsNothing);
+      expect(find.byIcon(Icons.alt_route_rounded), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

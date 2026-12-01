@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/route_warnings.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
@@ -152,7 +153,8 @@ void main() {
     );
   });
 
-  test('il punteggio scende con le difficoltà gravi', () {
+  test('il punteggio scende con le difficoltà, anche senza posizione', () {
+    // Circa 200 m: 10 m di gradini valgono 0, 30 m di fondo sconnesso 60.
     final route = RouteOption(
       points: points,
       distance: 200,
@@ -160,9 +162,92 @@ void main() {
       steps: const [],
       index: 0,
     )..warnings = const [RouteWarning(RouteWarningKind.steps, 10)];
-    expect(route.accessibilityScore, 85);
+    expect(route.accessibilityScore, 95);
+    expect(route.accessibility!.worst, 0);
     route.warnings = const [RouteWarning(RouteWarningKind.roughSurface, 30)];
-    expect(route.accessibilityScore, 100);
+    expect(route.accessibilityScore, 94);
+    expect(route.accessibility!.worst, 60);
+  });
+
+  group('parseTerrainSpans', () {
+    final extras = {
+      'waytype': extra([
+        [0, 2, 3],
+        [2, 3, 8], // gradini, da 20 a 30 m
+        [3, 20, 7],
+      ]),
+      'steepness': extra([
+        [0, 5, 0],
+        [5, 13, 4], // salita del 10-16%, da 50 a 130 m
+        [13, 15, -2], // discesa del 4-7%, da 130 a 150 m
+        [15, 20, 0],
+      ]),
+      'surface': extra([
+        [0, 10, 3],
+        [10, 12, 10], // ghiaia, da 100 a 120 m
+        [12, 14, 5], // ciottoli, da 120 a 140 m
+        [14, 20, 3],
+      ]),
+    };
+
+    test('dà i tratti con la posizione in metri dalla partenza', () {
+      final spans = parseTerrainSpans(extras, points);
+      expect(spans.map((s) => s.kind), [
+        TerrainKind.steps,
+        TerrainKind.slope,
+        TerrainKind.slope,
+        TerrainKind.surface,
+        TerrainKind.surface,
+      ]);
+      expect(spans[0].from, closeTo(20, 1));
+      expect(spans[0].to, closeTo(30, 1));
+      expect(spans[1].from, closeTo(50, 1));
+      expect(spans[1].to, closeTo(130, 1));
+      expect(spans[1].value, 4);
+      expect(spans[2].from, closeTo(130, 1));
+      expect(spans[2].to, closeTo(150, 1));
+      expect(spans[2].value, -2);
+      expect(spans[3].from, closeTo(100, 1));
+      expect(spans[3].to, closeTo(120, 1));
+      expect(spans[3].value, 10);
+      expect(spans[4].value, 5);
+      expect(spans[4].to, closeTo(140, 1));
+      // Senza limiti personali nessuna pendenza è «oltre i limiti».
+      expect(spans.any((s) => s.overLimit), isFalse);
+      expect(roughSurfaceName(10), 'ghiaia');
+      expect(roughSurfaceName(3), isNull);
+    });
+
+    test('oltre i limiti solo con i limiti della persona', () {
+      final spans = parseTerrainSpans(
+        extras,
+        points,
+        limits: const SlopeLimits(uphill: 7, downhill: 10),
+      );
+      final slopes = spans.where((s) => s.kind == TerrainKind.slope).toList();
+      expect(slopes.first.overLimit, isTrue);
+      expect(slopes.last.overLimit, isFalse);
+    });
+
+    test('dati mancanti, malformati o percorso troppo corto: nessun tratto', () {
+      expect(parseTerrainSpans({}, points), isEmpty);
+      expect(
+        parseTerrainSpans({
+          'steepness': {'values': 'boh'},
+        }, points),
+        isEmpty,
+      );
+      expect(parseTerrainSpans(extras, [points.first]), isEmpty);
+    });
+
+    test('un tratto si sposta di tanti metri', () {
+      const span = TerrainSpan(TerrainKind.slope, 10, 30, value: 3);
+      final moved = span.shifted(100);
+      expect(moved.from, 110);
+      expect(moved.to, 130);
+      expect(moved.value, 3);
+      expect(moved.length, 20);
+    });
   });
 
   test('OpenRouteService riceve extra_info e i percorsi con gradini scendono '

@@ -66,6 +66,61 @@ class PolylineMeasure {
   /// Lunghezza in metri (somma delle distanze tra i vertici).
   double get length => _cumulative.isEmpty ? 0 : _cumulative.last;
 
+  /// Metri dalla partenza al vertice [i], con [i] limitato agli indici
+  /// validi (0 con una polilinea vuota). Serve a trasformare gli indici dei
+  /// servizi di percorso (`extras` di OpenRouteService, manovre di Valhalla)
+  /// in posizioni lungo il percorso.
+  double alongAtIndex(int i) {
+    if (_cumulative.isEmpty) return 0;
+    return _cumulative[i.clamp(0, _cumulative.length - 1)];
+  }
+
+  /// Il punto della polilinea a [along] metri dalla partenza, limitato
+  /// all'intervallo [0, length]: ricerca binaria del tratto e interpolazione
+  /// lineare al suo interno. Con un solo punto restituisce quel punto; una
+  /// polilinea vuota non ha punti (errore in debug, (0, 0) altrimenti).
+  LatLng pointAt(double along) {
+    assert(points.isNotEmpty, 'pointAt su una polilinea vuota');
+    if (points.isEmpty) return const LatLng(0, 0);
+    if (points.length == 1 || along <= 0) return points.first;
+    if (along >= length) return points.last;
+    // L'ultimo vertice con distanza dalla partenza ≤ along.
+    var low = 0;
+    var high = _cumulative.length - 1;
+    while (low < high) {
+      final middle = (low + high + 1) ~/ 2;
+      if (_cumulative[middle] <= along) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    final i = math.min(low, points.length - 2);
+    final segment = _cumulative[i + 1] - _cumulative[i];
+    final t = segment <= 0 ? 0.0 : ((along - _cumulative[i]) / segment);
+    final a = points[i], b = points[i + 1];
+    return LatLng(
+      a.latitude + (b.latitude - a.latitude) * t,
+      a.longitude + (b.longitude - a.longitude) * t,
+    );
+  }
+
+  /// Il pezzo di polilinea tra [from] e [to] metri dalla partenza (limitati
+  /// a [0, length]): il punto iniziale, i vertici in mezzo e il punto
+  /// finale. Vuoto se la polilinea è vuota.
+  List<LatLng> slice(double from, double to) {
+    if (points.isEmpty) return const [];
+    var start = from.clamp(0.0, length);
+    var end = to.clamp(0.0, length);
+    if (end < start) (start, end) = (end, start);
+    return [
+      pointAt(start),
+      for (var i = 0; i < points.length; i++)
+        if (_cumulative[i] > start && _cumulative[i] < end) points[i],
+      pointAt(end),
+    ];
+  }
+
   static List<double> _cumulate(List<LatLng> points) {
     final result = <double>[];
     var total = 0.0;

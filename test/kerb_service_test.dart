@@ -7,6 +7,7 @@ import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/kerb_service.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
 import 'package:http/http.dart' as http;
@@ -317,6 +318,32 @@ void main() {
       )!;
       expect(warning.count, 2);
       expect(warning.label, '2 cordoli oltre i tuoi limiti (fino a 6 cm)');
+      // Senza spostamento le posizioni sono quelle del tratto controllato.
+      expect(warning.positions, [10, 20]);
+    });
+
+    test('le posizioni sono solo dei cordoli oltre i limiti, spostate', () {
+      final warning = kerbWarning(
+        const [
+          KerbOnRoute(
+            position: k1,
+            along: 10,
+            heightCm: 4,
+            direction: KerbDirection.down,
+          ),
+          KerbOnRoute(
+            position: k2,
+            along: 20,
+            heightCm: 2,
+            direction: KerbDirection.up,
+          ),
+        ],
+        up: MaxKerb.three,
+        down: MaxKerb.three,
+        offset: 100,
+      )!;
+      expect(warning.count, 1);
+      expect(warning.positions, [110]);
     });
   });
 
@@ -351,7 +378,14 @@ void main() {
         RouteWarningKind.highKerb,
         RouteWarningKind.roughSurface,
       ]);
-      expect(route.accessibilityScore, 100 - 15 * 2);
+      // Il cordolo k1 ha la sua posizione: è sul vertice d'inizio
+      // dell'attraversamento e cade nel pezzo k1-k2 (circa 8 m), che vale
+      // 10. Salita oltre i limiti (40 m a 20) e fondo sconnesso (30 m a 60)
+      // non hanno posizione e abbassano la media per i loro metri:
+      // 100 − (7,8 × 90 + 40 × 80 + 30 × 40) / 311,5 = 83,6 → 84.
+      expect(route.accessibilityScore, 84);
+      expect(route.accessibility!.worst, 10);
+      expect(route.accessibility!.stretch!.reason, StretchReason.kerb);
       expect(unverified.warnings.single.kind, RouteWarningKind.highKerb);
       expect(unverified.accessibilityScore, isNull);
 
@@ -464,6 +498,51 @@ void main() {
       expect(unchecked.isRecommended, isFalse);
     });
 
+    test('copyWarnings passa gli avvisi alle copie riordinate e rietichetta',
+        () {
+      // I percorsi annotati sono in un ordine; quelli mostrati (copie con
+      // un'altra velocità) nell'altro.
+      final over = option(eastward)..dataLevel = RouteDataLevel.complete;
+      final other = RouteOption(
+        points: const [LatLng(45.545, 10.2200), LatLng(45.545, 10.2240)],
+        distance: 330,
+        duration: 320,
+        steps: const [],
+        index: 1,
+      )..dataLevel = RouteDataLevel.complete;
+      final shownOver = over.withPace(0.75)
+        ..label = 'Consigliato'
+        ..isRecommended = true;
+      final shownOther = other.withPace(0.75)..label = 'Alternativa 2';
+      final shown = [shownOver, shownOther];
+      // Overpass ha trovato un cordolo oltre i limiti sul primo mostrato.
+      over.warnings = const [
+        RouteWarning(
+          RouteWarningKind.highKerb,
+          0,
+          count: 1,
+          limit: '3 cm',
+          positions: [156],
+        ),
+      ];
+
+      expect(KerbService.copyWarnings(shown, [other, over]), isTrue);
+
+      expect(shown, [shownOver, shownOther]);
+      expect(shownOver.warnings, same(over.warnings));
+      expect(shownOver.exceedsLimits, isTrue);
+      expect(shownOver.isRecommended, isFalse);
+      expect(shownOver.label, 'Oltre i limiti');
+      expect(shownOther.label, 'Alternativa 2');
+      expect(shownOther.warnings, isEmpty);
+
+      // Percorsi diversi: niente da copiare.
+      final stranger = option(const [LatLng(45.55, 10.22), LatLng(45.55, 10.23)]);
+      expect(KerbService.copyWarnings([stranger], [over]), isFalse);
+      expect(stranger.warnings, isEmpty);
+      expect(KerbService.copyWarnings(shown, [over]), isFalse);
+    });
+
     test('in auto conta solo il tratto dopo il parcheggio', () async {
       final service = KerbService(
         client: MockClient(
@@ -480,6 +559,37 @@ void main() {
       expect(KerbService.walkPoints(car), hasLength(2));
       await service.annotate([car], RoutePreferences.defaults);
       expect(car.warnings, isEmpty);
+    });
+
+    test('in auto le posizioni contano anche il tratto in macchina', () async {
+      final service = KerbService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(overpassResponse), 200),
+        ),
+      );
+      // Circa 111 m in auto verso nord fino all'inizio di [eastward].
+      const driveStart = LatLng(45.539, 10.2200);
+      final car = option([
+        driveStart,
+        const LatLng(45.5395, 10.2200),
+        ...eastward,
+      ])..driveEndIndex = 1;
+      final offset = KerbService.walkOffset(car);
+      expect(
+        offset,
+        closeTo(haversineDistance(driveStart, eastward.first), 0.01),
+      );
+      expect(KerbService.walkOffset(option(eastward)), 0);
+
+      await service.annotate([car], RoutePreferences.defaults);
+
+      final warning = car.warnings.single;
+      expect(warning.kind, RouteWarningKind.highKerb);
+      // k1 (4 cm da scendere) è a circa 156 m dall'inizio del tratto a piedi.
+      expect(
+        warning.positions.single,
+        closeTo(offset + haversineDistance(eastward.first, k1), 0.5),
+      );
     });
 
     test('se Overpass non risponde i percorsi restano come sono', () async {

@@ -52,6 +52,7 @@ import '../services/position_filter.dart';
 import '../services/opening_hours.dart';
 import '../services/place_accessibility_service.dart';
 import '../services/recent_places_service.dart';
+import '../services/route_cost.dart';
 import '../services/saved_places_service.dart';
 import '../services/routing_service.dart';
 import '../services/transit_service.dart';
@@ -1285,7 +1286,9 @@ class _MapScreenState extends State<MapScreen>
   /// Overpass; «Consigliato» ed etichette si aggiornano senza riordinare.
   /// Se nel frattempo sono cambiati partenza, arrivo, mezzo o percorsi, non
   /// si ridisegna nulla. Se è cambiata solo la velocità (copie con
-  /// [RouteOption.withPace]), avvisi ed etichette passano alle copie.
+  /// [RouteOption.withPace], forse riordinate), gli avvisi passano alle
+  /// copie con gli stessi punti e le etichette si rifanno sull'ordine
+  /// mostrato ([KerbService.copyWarnings]).
   Future<void> _annotateKerbs(
     List<RouteOption> routes,
     LatLng start,
@@ -1305,12 +1308,10 @@ class _MapScreenState extends State<MapScreen>
       if (!identical(shown, routes) && !_sameRoutes(shown, routes)) return;
       setState(() {
         if (identical(shown, routes)) return;
-        for (var i = 0; i < routes.length; i++) {
-          shown[i]
-            ..warnings = routes[i].warnings
-            ..label = routes[i].label
-            ..isRecommended = routes[i].isRecommended;
-        }
+        // Copie (per esempio con un'altra velocità), forse in un altro
+        // ordine: gli avvisi passano per punti e le etichette si rifanno
+        // sull'ordine mostrato.
+        KerbService.copyWarnings(shown, routes);
       });
     } catch (_) {
       // I cordoli sono un avviso in più: senza, i percorsi restano come
@@ -1319,12 +1320,16 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Gli stessi percorsi, anche se copiati (per esempio con un'altra
-  /// velocità): stessi punti e stesso servizio, nello stesso ordine.
+  /// velocità) e riordinati per costo: per ognuno di [a] uno di [b] con gli
+  /// stessi punti e lo stesso servizio.
   static bool _sameRoutes(List<RouteOption> a, List<RouteOption> b) {
     if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!identical(a[i].points, b[i].points) ||
-          a[i].provider != b[i].provider) {
+    for (final route in a) {
+      if (!b.any(
+        (other) =>
+            identical(other.points, route.points) &&
+            other.provider == route.provider,
+      )) {
         return false;
       }
     }
@@ -1564,10 +1569,18 @@ class _MapScreenState extends State<MapScreen>
       // diversi: serve un nuovo percorso.
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
-      // Cambia solo la velocità: si correggono i tempi.
+      // Cambia solo la velocità: si correggono i tempi e, in sedia a rotelle
+      // e in auto, l'ordine per costo; resta scelto lo stesso percorso.
       final ratio = chosen.pace.factor / before.pace.factor;
+      final (paced, selected) = RoutingService.withPaceRanked(
+        _routes,
+        ratio,
+        mode: _travelMode,
+        selected: _selectedRouteIndex,
+      );
       setState(() {
-        _routes = [for (final r in _routes) r.withPace(ratio)];
+        _routes = paced;
+        _selectedRouteIndex = selected < 0 ? 0 : selected;
         _routePoints = _routes[_selectedRouteIndex].points;
       });
     }
@@ -1717,7 +1730,34 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  /// Altezza stimata della scheda dei percorsi.
+  /// Centra la mappa sul tratto peggiore del percorso scelto (N°64), con
+  /// lo stesso spazio per la scheda di [_fitRoute], e lo annuncia al
+  /// lettore di schermo.
+  void _showWorstStretch() {
+    if (_routes.isEmpty) return;
+    final route = _routes[_selectedRouteIndex.clamp(0, _routes.length - 1)];
+    final accessibility = route.accessibility;
+    final stretch = accessibility?.stretch;
+    if (accessibility == null || stretch == null) return;
+    final height = MediaQuery.sizeOf(context).height;
+    final bottom = math.min(_routeSheetHeight + 110, height * 0.62);
+    final top = math.min(200.0, height * 0.25);
+    _animateFit(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints([...stretch.points, stretch.center]),
+        padding: EdgeInsets.fromLTRB(48, top, 48, bottom),
+        maxZoom: 18,
+      ),
+    );
+    _mapAnnouncer.announceNow(
+      worstStretchAnnouncement(
+        worst: accessibility.worst,
+        reason: stretch.reason.label,
+        along: stretch.along,
+      ),
+    );
+  }
+
   /// "Potrebbe essere chiuso quando arrivi", con gli orari della
   /// destinazione presi da OpenStreetMap.
   String? get _arrivalWarning {
@@ -1729,6 +1769,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
+  /// Altezza stimata della scheda dei percorsi.
   double get _routeSheetHeight =>
       404 +
       (_arrivalWarning == null ? 0 : 22) +
@@ -1739,9 +1780,24 @@ class _MapScreenState extends State<MapScreen>
           ? 22
           : 0) +
       _selectedRouteWarningsHeight +
+      _routeScoreExtrasHeight +
       (_stops.isEmpty ? 0 : 44) +
       (_weatherWarning == null ? 0 : 36) +
       _transitInfoHeight;
+
+  /// La riga «+4 min per evitare…» e il chip del tratto peggiore (che può
+  /// andare a capo nella riga dei pulsanti), se ci sono.
+  double get _routeScoreExtrasHeight {
+    if (_routes.isEmpty) return 0;
+    final route = _routes[_selectedRouteIndex.clamp(0, _routes.length - 1)];
+    if (route.usesTransit) return 0;
+    var height = 0.0;
+    if (route.dataLevel != null && costExplanation(route, _routes) != null) {
+      height += 22;
+    }
+    if ((route.accessibility?.worst ?? 100) < 100) height += 40;
+    return height;
+  }
 
   /// Con i mezzi pubblici, l'elenco dei mezzi, l'avviso e il link alle fonti
   /// sotto le schede.
@@ -4315,6 +4371,7 @@ class _MapScreenState extends State<MapScreen>
             onOpenPreferences: _openRoutePreferences,
             preferencesSummary: _routePrefsSummary,
             onShowSteps: _showRouteSteps,
+            onShowWorstStretch: _showWorstStretch,
             offlineProgress: _offlineProgress,
             isSavedOffline: identical(_offlineSavedFor, _routePoints),
             arrivalWarning: _arrivalWarning,

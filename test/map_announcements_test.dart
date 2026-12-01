@@ -117,6 +117,24 @@ void main() {
       );
     });
 
+    test('tratto peggiore', () {
+      expect(
+        worstStretchAnnouncement(
+          worst: 0,
+          reason: 'gradini o scale',
+          along: 490,
+        ),
+        'Tratto peggiore: 0%, gradini o scale, a 490 m dalla partenza',
+      );
+      expect(
+        worstStretchAnnouncement(worst: 20, reason: 'lavori', along: 1234),
+        'Tratto peggiore: 20%, lavori, a 1,2 km dalla partenza',
+      );
+      expect(metersFromStartText(487), '490 m');
+      expect(metersFromStartText(996), '1,0 km');
+      expect(metersFromStartText(-3), '0 m');
+    });
+
     test('partenza, arrivo e segnaposto', () {
       expect(
         endpointAnnouncement(isStart: true, name: 'Via Roma, Brescia'),

@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/models/disabled_parking.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/route_preferences.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/services/geo_utils.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -182,7 +184,10 @@ void main() {
 
         final route = routes.single;
         expect(route.obstacleCount, 1);
-        expect(route.accessibilityScore, 85);
+        // Un pezzo di circa 19 m su 467 m vale 0: media 96, peggiore 0.
+        expect(route.accessibilityScore, 96);
+        expect(route.accessibility!.worst, 0);
+        expect(route.obstaclesOnRoute.single.blocks, isTrue);
         expect(route.obstaclesOnRoute.single.obstacle.id, 'between');
         expect(route.obstaclesOnRoute.single.along, closeTo(235, 3));
       },
@@ -563,6 +568,23 @@ void main() {
       expect(routes.last.isRecommended, isFalse);
     });
 
+    test('dopo il primo, «Evita ostacoli» se ne ha meno che bloccano', () {
+      // Il primo ha un ostacolo che blocca ma dati verificati; il secondo
+      // nessuno ma dati non verificati: costa di più (fascia) e lo dice.
+      final blocked = option(500)..blockingCount = 1;
+      final unverified = option(400)..dataLevel = RouteDataLevel.unverified;
+      final routes = [blocked, unverified];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(blocked.label, 'Consigliato');
+      expect(blocked.isRecommended, isTrue);
+      expect(unverified.label, 'Evita ostacoli');
+      expect(unverified.isRecommended, isFalse);
+      // Senza meno ostacoli il più corto resta «Più corto».
+      final shorter = [option(500), option(400)];
+      RoutingService.labelWheelchairRoutes(shorter);
+      expect(shorter.last.label, 'Più corto');
+    });
+
     test('in auto il primo oltre i limiti non è consigliato', () {
       final routes = [
         option(900, warnings: const [
@@ -733,6 +755,258 @@ void main() {
     });
   });
 
+  group('costo unico', () {
+    /// Un percorso di OpenRouteService sullo stesso tracciato di circa
+    /// 467 m, con distanza, durata e dati sul terreno dati.
+    Map<String, dynamic> feature(
+      double distance,
+      double duration,
+      Map<String, dynamic> extras,
+    ) => {
+      'type': 'Feature',
+      'geometry': {
+        'type': 'LineString',
+        'coordinates': [
+          [10.2200, 45.5400],
+          [10.2230, 45.5400],
+          [10.2260, 45.5400],
+        ],
+      },
+      'properties': {
+        'summary': {'distance': distance, 'duration': duration},
+        'segments': [],
+        'extras': extras,
+      },
+    };
+    Map<String, dynamic> waytype(int code) => {
+      'waytype': {
+        'values': [
+          [0, 2, code],
+        ],
+      },
+    };
+    RoutingService serviceWith(List<Map<String, dynamic>> features) =>
+        RoutingService(
+          client: MockClient(
+            (request) async => http.Response(
+              jsonEncode({'type': 'FeatureCollection', 'features': features}),
+              200,
+            ),
+          ),
+          orsApiKey: 'test-key',
+        );
+
+    test('400 m con lavori battono 3 km senza difficoltà', () async {
+      // Prima: 3 km senza ostacoli vinceva per numero di avvisi gravi.
+      // Adesso: 400 s + 900 s di lavori + 600 s di tratto peggiore (20%)
+      // contro 3000 s.
+      final routes = await serviceWith([
+        feature(3000, 3000, waytype(7)),
+        feature(400, 400, waytype(10)),
+      ]).getRoutes(start, end, []);
+      expect(routes, hasLength(2));
+      expect(routes.first.distance, 400);
+      expect(routes.first.warnings.single.kind, RouteWarningKind.construction);
+      expect(routes.first.cost.total, 1900);
+      expect(routes.first.label, 'Consigliato');
+      expect(routes.first.isRecommended, isTrue);
+      expect(routes.last.distance, 3000);
+      expect(routes.last.cost.total, 3000);
+      expect(routes.last.label, 'Alternativa 2');
+    });
+
+    test('con la velocità lenta l\'ordine segue il costo dopo il passo',
+        () async {
+      // A: 500 s e 467 m di ghiaia (467 s); B: 900 s senza difficoltà.
+      final features = [
+        feature(500, 500, {
+          'surface': {
+            'values': [
+              [0, 2, 10],
+            ],
+          },
+        }),
+        feature(900, 900, waytype(7)),
+      ];
+      final normal = await serviceWith(features).getRoutes(start, end, []);
+      expect(normal.first.distance, 900);
+      expect(normal.first.cost.total, 900);
+      expect(normal.last.cost.total, 967);
+
+      // Con il passo lento i tempi crescono di un terzo, la ghiaia no:
+      // 667 + 467 = 1134 contro 1200.
+      final slow = await serviceWith(features).getRoutes(
+        start,
+        end,
+        [],
+        preferences: const RoutePreferences(pace: TravelPace.slow),
+      );
+      expect(slow.first.distance, 500);
+      expect(slow.first.cost.total, 1134);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.last.distance, 900);
+      expect(slow.last.cost.total, 1200);
+    });
+  });
+
+  group('cambio di velocità', () {
+    const parking = DisabledParking(
+      id: 'node/1',
+      position: LatLng(45.5402, 10.2255),
+    );
+
+    /// A: 500 m in 500 s con 467 m di ghiaia (467 s); B: 900 m in 900 s
+    /// senza difficoltà. Al passo normale B costa 900 e A 967.
+    (RouteOption, RouteOption) pair() {
+      RouteOption make(double meters, List<RouteWarning> warnings) =>
+          RouteOption(
+              points: const [start, end],
+              distance: meters,
+              duration: meters,
+              steps: const [],
+              index: 0,
+            )
+            ..dataLevel = RouteDataLevel.complete
+            ..warnings = warnings;
+      return (
+        make(500, const [RouteWarning(RouteWarningKind.roughSurface, 467)]),
+        make(900, const []),
+      );
+    }
+
+    test('in sedia a rotelle riordina e tiene scelto lo stesso percorso', () {
+      final (a, b) = pair();
+      final routes = [b, a];
+      RoutingService.labelWheelchairRoutes(routes);
+      expect(b.cost.total, 900);
+      expect(a.cost.total, 967);
+
+      // Passo lento: 667 + 467 = 1134 contro 1200.
+      final (slow, selected) = RoutingService.withPaceRanked(
+        routes,
+        0.75,
+        mode: TravelMode.wheelchair,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 0);
+      expect(slow[selected].distance, 500);
+      expect(slow.first.cost.total, 1134);
+      expect(slow.last.cost.total, 1200);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.first.isRecommended, isTrue);
+      expect(slow.last.isRecommended, isFalse);
+    });
+
+    test('un cordolo arrivato dopo non fa scendere il percorso', () {
+      // Come un nuovo calcolo: il costo si confronta senza i cordoli, che
+      // poi tolgono solo «Consigliato» (D6).
+      final (a, b) = pair();
+      a.warnings = const [
+        RouteWarning(RouteWarningKind.roughSurface, 467),
+        RouteWarning(
+          RouteWarningKind.highKerb,
+          0,
+          count: 1,
+          limit: '3 cm',
+          positions: [100],
+        ),
+      ];
+      final kerbWarnings = a.warnings;
+      expect(a.exceedsLimits, isTrue);
+      // Con il cordolo nel costo A sarebbe nella fascia «oltre i limiti».
+      expect(a.withPace(0.75).cost.tier, 1);
+
+      // Passo lento: senza cordoli A 667 + 467 = 1134, B 1200.
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [a, b],
+        0.75,
+        mode: TravelMode.wheelchair,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 1);
+      expect(slow.first.warnings, same(kerbWarnings));
+      expect(slow.first.label, 'Oltre i limiti');
+      expect(slow.first.isRecommended, isFalse);
+      expect(slow.last.label, 'Alternativa 2');
+      expect(slow.last.isRecommended, isFalse);
+    });
+
+    test('«Meno traffico» resta dopo il cambio di velocità', () {
+      RouteOption make(double meters, List<RouteWarning> warnings) =>
+          RouteOption(
+              points: const [start, end],
+              distance: meters,
+              duration: meters,
+              steps: const [],
+              index: 0,
+            )
+            ..dataLevel = RouteDataLevel.complete
+            ..warnings = warnings;
+      // A: 600 s con 4 punti trafficati (180 s); B: 650 s tranquillo. Il
+      // nuovo calcolo ordina A prima di B senza traffico, poi il traffico
+      // mette davanti B («Meno traffico»).
+      final busy = make(600, const [
+        RouteWarning(RouteWarningKind.busyRoad, 0, count: 4),
+      ]);
+      final calm = make(650, const []);
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [calm, busy],
+        0.75,
+        mode: TravelMode.wheelchair,
+      );
+      // Passo lento: A 800 + 180 = 980, B 867.
+      expect(slow.map((r) => r.distance), [650, 600]);
+      expect(selected, 0);
+      expect(slow.first.cost.total, 867);
+      expect(slow.last.cost.total, 980);
+      expect(slow.first.label, 'Meno traffico');
+      expect(slow.first.isRecommended, isTrue);
+      expect(slow.last.label, 'Alternativa');
+      expect(slow.last.isRecommended, isFalse);
+    });
+
+    test('a piedi l\'ordine resta quello di prima', () {
+      final (a, b) = pair();
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [b, a],
+        0.75,
+        mode: TravelMode.walking,
+        selected: 1,
+      );
+      expect(slow.map((r) => r.distance), [900, 500]);
+      expect(selected, 1);
+      expect(slow.first.duration, 1200);
+    });
+
+    test('in auto riordina solo con i parcheggi', () {
+      final (a, b) = pair();
+      a.parking = parking;
+      b.parking = parking;
+      final (slow, selected) = RoutingService.withPaceRanked(
+        [b, a],
+        0.75,
+        mode: TravelMode.car,
+      );
+      expect(slow.map((r) => r.distance), [500, 900]);
+      expect(selected, 1);
+      expect(slow.first.label, 'Consigliato');
+      expect(slow.last.label, 'Altro parcheggio');
+
+      // Senza parcheggi («In auto») niente costo da confrontare.
+      final (c, d) = pair();
+      d.label = 'In auto';
+      c.label = 'Alternativa';
+      final (plain, _) = RoutingService.withPaceRanked(
+        [d, c],
+        0.75,
+        mode: TravelMode.car,
+      );
+      expect(plain.map((r) => r.label), ['In auto', 'Alternativa']);
+    });
+  });
+
   group('tappe intermedie', () {
     RouteStep step(String type, String street) => RouteStep(
           instruction: '$type||$street',
@@ -807,7 +1081,9 @@ void main() {
       expect(route.blockingCount, 0);
       expect(route.obstaclesOnRoute.single.obstacle.id, 's');
       expect(route.label, 'Consigliato');
+      // Un ostacolo «informa» vale 90 su un pezzo di 8 m: media 100.
       expect(route.accessibilityScore, 100);
+      expect(route.accessibility!.worst, 90);
     });
 
     test('con uno «blocca» il percorso lo evita', () async {
@@ -820,7 +1096,8 @@ void main() {
       expect(routes.first.blockingCount, 0);
       expect(routes.first.label, 'Evita ostacoli');
       expect(routes.last.blockingCount, 1);
-      expect(routes.last.accessibilityScore, 85);
+      expect(routes.last.accessibilityScore, 98);
+      expect(routes.last.accessibility!.worst, 0);
     });
 
     test('buche segnalate come «blocca» si evitano', () async {
@@ -858,7 +1135,9 @@ void main() {
       expect(options['profile_params']['restrictions'], isA<Map>());
       expect(route.obstacleCount, 1);
       expect(route.blockingCount, 0);
-      expect(route.accessibilityScore, 100);
+      // Si passa, ma rallenta: 50 su un pezzo di 8 m.
+      expect(route.accessibilityScore, 99);
+      expect(route.accessibility!.worst, 50);
     });
 
     test('le buche si evitano solo se sono nell\'elenco', () async {
@@ -940,6 +1219,39 @@ void main() {
       }
     });
 
+    test('ogni ostacolo sul percorso dice se blocca', () async {
+      final pothole = Obstacle(
+        id: 'p',
+        position: const LatLng(45.5400, 10.2215),
+        type: potholes,
+      );
+      final (client, _) = orsClient();
+      final service = RoutingService(client: client, orsApiKey: 'test-key');
+
+      // In sedia a rotelle: il gradino è nell'elenco predefinito, le buche
+      // no.
+      final routes = await service.getRoutes(start, end, [obstacle, pothole]);
+      final both = routes.singleWhere((r) => r.obstacleCount == 2);
+      final blocks = {
+        for (final hit in both.obstaclesOnRoute) hit.obstacle.id: hit.blocks,
+      };
+      expect(blocks, {'o1': true, 'p': false});
+      expect(both.blockingCount, 1);
+
+      // A piedi blocca solo chi ha gravità «blocca», ma contano tutti.
+      final walk = (await service.getRoutes(
+        start,
+        end,
+        [obstacle, pothole],
+        mode: TravelMode.walking,
+      )).single;
+      final onFoot = {
+        for (final hit in walk.obstaclesOnRoute) hit.obstacle.id: hit.blocks,
+      };
+      expect(onFoot, {'o1': true, 'p': false});
+      expect(walk.blockingCount, 2);
+    });
+
     test('RouteOption.withPace copia gli ostacoli che bloccano', () {
       final route = RouteOption(
         points: const [start, end],
@@ -949,11 +1261,22 @@ void main() {
         index: 0,
       )
         ..obstacleCount = 3
-        ..blockingCount = 2;
+        ..blockingCount = 2
+        ..terrainSpans = const [
+          TerrainSpan(TerrainKind.slope, 0, 100, value: 3),
+        ];
       final slow = route.withPace(0.75);
       expect(slow.obstacleCount, 3);
       expect(slow.blockingCount, 2);
-      expect(slow.accessibilityScore, 65);
+      expect(slow.terrainSpans, same(route.terrainSpans));
+      // Su circa 467 m (24 pezzi da 19,47 m) la salita al 7-10% sui primi
+      // 100 m tocca 6 pezzi (116,8 m) a 65: media 91,25. I due ostacoli
+      // senza posizione tolgono 40 m a 0 (40 × 100 / 467,3 = 8,56): 82,69.
+      expect(slow.accessibilityScore, 83);
+      expect(slow.accessibility!.worst, 0);
+      // Il tempo (e quindi il costo) cambia con la velocità.
+      expect(slow.duration, closeTo(533.3, 0.1));
+      expect(slow.cost.moveSeconds, greaterThan(route.cost.moveSeconds));
     });
   });
 

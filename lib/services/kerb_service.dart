@@ -254,12 +254,16 @@ int _limitCm(MaxKerb limit) => (limit.meters * 100).round();
 
 /// Avviso «cordolo alto» per i cordoli più alti del limite di quel verso
 /// ([up] per salire, [down] per scendere, il più basso se il verso non si
-/// sa); `null` se sono tutti entro i limiti.
+/// sa); `null` se sono tutti entro i limiti. Le posizioni dei cordoli
+/// oltre i limiti ([RouteWarning.positions]) sono quelle di
+/// [KerbOnRoute.along] più [offset] (in auto, i metri prima del tratto a
+/// piedi).
 @visibleForTesting
 RouteWarning? kerbWarning(
   List<KerbOnRoute> kerbs, {
   required MaxKerb up,
   required MaxKerb down,
+  double offset = 0,
 }) {
   final strictest = up.meters <= down.meters ? up : down;
   final over = <(KerbOnRoute, int)>[];
@@ -272,6 +276,7 @@ RouteWarning? kerbWarning(
     if (kerb.heightCm > limit) over.add((kerb, limit));
   }
   if (over.isEmpty) return null;
+  final positions = [for (final (kerb, _) in over) kerb.along + offset];
   if (over.length == 1) {
     final (kerb, limit) = over.single;
     final where = switch (kerb.direction) {
@@ -287,6 +292,7 @@ RouteWarning? kerbWarning(
       count: 1,
       detail: '$where$height',
       limit: '$limit cm',
+      positions: positions,
     );
   }
   var highest = over.first;
@@ -301,6 +307,7 @@ RouteWarning? kerbWarning(
         ? 'fino a ${highest.$1.heightCm} cm'
         : 'anche non ribassati',
     limit: '${highest.$2} cm',
+    positions: positions,
   );
 }
 
@@ -357,6 +364,7 @@ class KerbService {
         kerbsOnRoute(walks[i], kerbs, crossings),
         up: prefs.maxKerbUp,
         down: prefs.maxKerbDown,
+        offset: walkOffset(route),
       );
       final warnings = route.warnings
           .where((w) => w.kind != RouteWarningKind.highKerb)
@@ -381,8 +389,9 @@ class KerbService {
   /// che torna nei limiti torna «Evita ostacoli» se gli altri hanno ostacoli
   /// che non si superano, altrimenti «Consigliato» (in auto sempre
   /// «Consigliato»). [exceededBefore] dice, per i primi percorsi, se
-  /// superavano i limiti prima.
-  @visibleForTesting
+  /// superavano i limiti prima. Si usa anche dopo un cambio di velocità
+  /// ([RoutingService.withPaceRanked]) e per le copie mostrate
+  /// ([copyWarnings]).
   static void relabel(List<RouteOption> routes, List<bool> exceededBefore) {
     for (var i = 0; i < exceededBefore.length && i < routes.length; i++) {
       final route = routes[i];
@@ -405,6 +414,38 @@ class KerbService {
     }
   }
 
+  /// Passa gli avvisi calcolati da [annotate] su [annotated] ai percorsi
+  /// mostrati ([shown]): copie degli stessi percorsi (stessi punti e
+  /// servizio), anche con un'altra velocità e in un altro ordine. Gli
+  /// avvisi vanno al percorso con gli stessi punti; poi [relabel]
+  /// sull'ordine mostrato, così un percorso che ora supera i limiti perde
+  /// «Consigliato» anche se l'ordine è cambiato. `false`, senza toccare
+  /// nulla, se i percorsi non sono gli stessi.
+  static bool copyWarnings(
+    List<RouteOption> shown,
+    List<RouteOption> annotated,
+  ) {
+    if (shown.length != annotated.length) return false;
+    final sources = <RouteOption>[];
+    for (final copy in shown) {
+      final source = annotated
+          .where(
+            (r) =>
+                identical(r.points, copy.points) &&
+                r.provider == copy.provider,
+          )
+          .firstOrNull;
+      if (source == null) return false;
+      sources.add(source);
+    }
+    final exceededBefore = [for (final copy in shown) copy.exceedsLimits];
+    for (var i = 0; i < shown.length; i++) {
+      shown[i].warnings = sources[i].warnings;
+    }
+    relabel(shown, exceededBefore);
+    return true;
+  }
+
   static const Set<RouteWarningKind> _slopeKinds = {
     RouteWarningKind.steps,
     RouteWarningKind.steepUp,
@@ -419,6 +460,14 @@ class KerbService {
     if (start >= route.points.length) return const [];
     return route.points.sublist(start);
   }
+
+  /// Metri dalla partenza del percorso al primo punto di [walkPoints]: in
+  /// auto la lunghezza del tratto in macchina, altrimenti 0. Trasforma le
+  /// posizioni dei cordoli sul tratto a piedi in posizioni sul percorso.
+  @visibleForTesting
+  static double walkOffset(RouteOption route) => route.usesCar
+      ? PolylineMeasure(route.points).alongAtIndex(route.driveEndIndex + 1)
+      : 0;
 
   /// Vertici del percorso a più di 10 m l'uno dall'altro, al massimo
   /// [maxQueryPoints]: con più punti `around` di Overpass segue la linea che

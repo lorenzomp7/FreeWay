@@ -5,8 +5,11 @@ import 'package:flutter/material.dart';
 import '../models/route_option.dart';
 import '../models/transit.dart';
 import '../services/along_route_service.dart';
+import '../services/map_announcements.dart' show metersFromStartText;
 import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
+import '../services/route_cost.dart';
+import '../services/route_cost_tuning.dart';
 import '../services/transit_service.dart' show TransitService;
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -40,6 +43,7 @@ class RouteOptionsSheet extends StatelessWidget {
     this.onOpenPreferences,
     this.preferencesSummary,
     this.onShowSteps,
+    this.onShowWorstStretch,
     this.arrivalWarning,
     this.now,
     this.ignoredPreferencesText = kIgnoredPreferencesText,
@@ -82,6 +86,9 @@ class RouteOptionsSheet extends StatelessWidget {
   /// "Elenco indicazioni" del percorso scelto.
   final VoidCallback? onShowSteps;
 
+  /// Centra la mappa sul tratto peggiore del percorso scelto.
+  final VoidCallback? onShowWorstStretch;
+
   /// "Potrebbe essere chiuso quando arrivi", secondo gli orari della
   /// destinazione.
   final String? arrivalWarning;
@@ -99,6 +106,18 @@ class RouteOptionsSheet extends StatelessWidget {
     final title = routes.length == 1
         ? '1 percorso disponibile'
         : '${routes.length} percorsi disponibili';
+    final selected = selectedIndex < routes.length
+        ? routes[selectedIndex]
+        : null;
+    // Con i mezzi pubblici niente punteggio né costo.
+    final scored = selected != null && !selected.usesTransit ? selected : null;
+    final accessibility = scored?.accessibility;
+    final showWorst = accessibility != null && accessibility.worst < 100;
+    // A piedi (livello dei dati non classificato) i percorsi sono in ordine
+    // di tempo: non c'è un costo da spiegare.
+    final explanation = scored == null || scored.dataLevel == null
+        ? null
+        : costExplanation(scored, routes);
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
@@ -262,6 +281,7 @@ class RouteOptionsSheet extends StatelessWidget {
                   ),
                 ),
               ),
+            if (explanation != null) CostExplanationNote(text: explanation),
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].warnings.isNotEmpty)
               RouteWarningsList(warnings: routes[selectedIndex].warnings),
@@ -359,7 +379,7 @@ class RouteOptionsSheet extends StatelessWidget {
                   ),
                 ),
               ),
-            if (onSaveOffline != null || onShowSteps != null)
+            if (onSaveOffline != null || onShowSteps != null || showWorst)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                 child: Align(
@@ -368,6 +388,11 @@ class RouteOptionsSheet extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
+                      if (accessibility != null && accessibility.worst < 100)
+                        WorstStretchChip(
+                          accessibility: accessibility,
+                          onPressed: onShowWorstStretch,
+                        ),
                       if (onShowSteps != null)
                         ActionChip(
                           avatar: const Icon(
@@ -488,7 +513,7 @@ class RouteCard extends StatelessWidget {
     final colors = AppColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final badge = _obstacleBadge(context, route);
-    final score = route.accessibilityScore;
+    final accessibility = route.accessibility;
     final start = departure;
     final leaves = route.departureTime;
     final arrives = route.arrivalTime;
@@ -596,7 +621,7 @@ class RouteCard extends StatelessWidget {
             ),
             if (route.usesTransit)
               TransitChain(legs: route.transitLegs)
-            else if (score == null)
+            else if (accessibility == null)
               // Senza dati verificati niente punteggio (e niente barra
               // indeterminata, che si animerebbe all'infinito).
               Semantics(
@@ -624,26 +649,7 @@ class RouteCard extends StatelessWidget {
                 ),
               )
             else
-            Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: score / 100,
-                      minHeight: 6,
-                      backgroundColor: colors.surfaceMuted,
-                      valueColor: AlwaysStoppedAnimation(badge.color),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '$score%',
-                  style: textTheme.labelMedium?.copyWith(color: badge.color),
-                ),
-              ],
-            ),
+              AccessibilityBar(accessibility: accessibility),
             Row(
               children: [
                 Icon(badge.icon, color: badge.color, size: 14),
@@ -666,6 +672,168 @@ class RouteCard extends StatelessWidget {
               _TerrainLine(route: route),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Colore di un punteggio di accessibilità: verde da 70, giallo da 30,
+/// rosso sotto (le stesse soglie della linea colorata per tratti).
+Color accessibilityColor(AppColors colors, int score) {
+  if (score >= RouteCostTuning.goodScore) return colors.success;
+  if (score >= RouteCostTuning.worstThreshold) return colors.warning;
+  return colors.danger;
+}
+
+/// Terza riga della scheda: la barra con l'accessibilità media, colorata
+/// secondo il tratto peggiore, e «· peggiore N%» se è più basso della
+/// media. Il testo in più si accorcia con i puntini invece di uscire.
+class AccessibilityBar extends StatelessWidget {
+  const AccessibilityBar({super.key, required this.accessibility});
+
+  final RouteAccessibility accessibility;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    final average = accessibility.average;
+    final worst = accessibility.worst;
+    final color = accessibilityColor(colors, worst);
+    return Semantics(
+      // Il «%» serve anche al controllo nel browser (smoke-browser.sh).
+      label: 'Accessibilità media $average%, tratto peggiore $worst%',
+      excludeSemantics: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: average / 100,
+                  minHeight: 6,
+                  backgroundColor: colors.surfaceMuted,
+                  valueColor: AlwaysStoppedAnimation(color),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$average%',
+              maxLines: 1,
+              softWrap: false,
+              style: textTheme.labelMedium?.copyWith(color: color),
+            ),
+            if (worst < average) ...[
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0.0, constraints.maxWidth / 2),
+                ),
+                child: Text(
+                  '· peggiore $worst%',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sotto le schede: «Media 96% · Tratto peggiore 0%»; il tocco centra la
+/// mappa sul tratto peggiore. Disattivato se il tratto non ha una
+/// posizione (un avviso senza indici) o se non c'è [onPressed].
+class WorstStretchChip extends StatelessWidget {
+  const WorstStretchChip({
+    super.key,
+    required this.accessibility,
+    this.onPressed,
+  });
+
+  final RouteAccessibility accessibility;
+  final VoidCallback? onPressed;
+
+  /// Il testo per il lettore di schermo, con il motivo e la distanza dalla
+  /// partenza.
+  static String semanticsLabel(RouteAccessibility accessibility) {
+    final stretch = accessibility.stretch;
+    final head =
+        'Accessibilità media ${accessibility.average}%. Tratto peggiore '
+        '${accessibility.worst}%';
+    if (stretch == null) {
+      final reason = accessibility.reason;
+      return reason == null
+          ? '$head, posizione non nota'
+          : '$head: ${reason.label}, posizione non nota';
+    }
+    return '$head: ${stretch.reason.label}, a '
+        '${metersFromStartText(stretch.along)} dalla partenza. Mostra sulla '
+        'mappa';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final located = accessibility.stretch != null;
+    final enabled = located && onPressed != null;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: semanticsLabel(accessibility),
+      onTap: enabled ? onPressed : null,
+      excludeSemantics: true,
+      child: ActionChip(
+        avatar: const Icon(Icons.center_focus_strong_rounded, size: 18),
+        label: Text(
+          'Media ${accessibility.average}% · Tratto peggiore '
+          '${accessibility.worst}%',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        tooltip: located
+            ? 'Mostra sulla mappa il tratto peggiore'
+            : 'Posizione del tratto peggiore non nota',
+        onPressed: enabled ? onPressed : null,
+      ),
+    );
+  }
+}
+
+/// Sotto le schede: perché il percorso scelto è più lento del più veloce,
+/// per esempio «+4 min per evitare 2 ostacoli».
+class CostExplanationNote extends StatelessWidget {
+  const CostExplanationNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
+      child: Row(
+        children: [
+          Icon(Icons.alt_route_rounded, size: 13, color: colors.textSecondary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 11.5,
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
