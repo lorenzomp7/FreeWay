@@ -5,6 +5,8 @@ WORKDIR /app
 COPY auth.mjs here.mjs limits.mjs server.mjs worker.mjs ./
 RUN mkdir -p /data && chown node:node /data
 ENV PORT=8787 DATA_DIR=/data NODE_ENV=production
+# file leggibili dall'utente dell'app qualunque sia il loro modo sulla VM (cancello delle chiavi, vm/ di BoatRadar)
+RUN chmod -R a+rX /app
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 \

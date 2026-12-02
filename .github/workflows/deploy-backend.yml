@@ -6,7 +6,8 @@
 # aggiorna solo il server, non il sito).
 #
 # Serve il secret VM_SSH_KEY (chiave privata SSH di deploy di FreeWay). La sua
-# chiave pubblica va in ~/.ssh/authorized_keys della VM: il passo «Chiave SSH»
+# chiave pubblica si autorizza sulla VM solo per FreeWay con deploy-gate-add-key (cancello
+# delle chiavi, vm/ di BoatRadar): il passo «Chiave SSH»
 # la stampa, con il comando da eseguire. Il secret HERE_API_KEY attiva i
 # servizi HERE; TOMTOM_KEY (facoltativo) il traffico TomTom.
 name: Deploy backend
@@ -52,8 +53,10 @@ jobs:
           echo "Chiave pubblica di deploy: $pub"
           printf 'Chiave pubblica di deploy:\n\n```\n%s\n```\n' "$pub" >> "$GITHUB_STEP_SUMMARY"
           ssh-keyscan -T 15 -H "$VM_HOST" >> ~/.ssh/known_hosts
-          if ! ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" true; then
-            echo "::error::GitHub non riesce a entrare nella VM $VM_HOST. Da PowerShell: ssh oracle \"echo '$pub' >> ~/.ssh/authorized_keys\""
+          # la chiave passa dal cancello della VM (vm/ di BoatRadar): risponde solo «check» e «deploy» di questo progetto
+          out="$(ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" check 2>&1)" || true
+          if [ "$out" != "cancello: $APP" ]; then
+            echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\freeway_deploy.pub\" | ssh oracle \"sudo deploy-gate-add-key $APP\""
             exit 1
           fi
       - name: Configurazione del server
@@ -65,15 +68,13 @@ jobs:
           [ -n "$HERE_API_KEY" ] || echo "::warning::Manca il secret HERE_API_KEY: i servizi HERE restano spenti."
           umask 077
           printf 'HERE_API_KEY=%s\nTOMTOM_KEY=%s\n' "$HERE_API_KEY" "$TOMTOM_KEY" > deploy/.env
-          printf '%s {\n\treverse_proxy freeway-api:%s\n}\n' "$API_HOST" "$PORT" > deploy/site.caddy
           echo "API_HOST=$API_HOST" >> "$GITHUB_ENV"
           echo "Indirizzo del server: https://$API_HOST"
       - name: Copia sulla VM e avvia
         run: |
-          SSH="ssh -i $HOME/.ssh/id_vm"
-          $SSH "$VM_USER@$VM_HOST" "sudo mkdir -p /opt/apps/$APP && sudo chown \$USER /opt/apps/$APP && (command -v rsync >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq rsync))"
-          rsync -az --delete -e "$SSH" --include 'tools/' --include 'tools/traffic-worker/***' --include 'deploy/***' --exclude '*' ./ "$VM_USER@$VM_HOST:/opt/apps/$APP/"
-          $SSH "$VM_USER@$VM_HOST" "bash /opt/apps/$APP/deploy/remote-deploy.sh"
+          # pacchetto su stdin al cancello della VM: estrae, controlla deploy/compose.yml, avvia, aggiorna Caddy
+          tar -czf "$RUNNER_TEMP/pacchetto.tgz" --exclude=node_modules tools/traffic-worker deploy
+          ssh -i "$HOME/.ssh/id_vm" -o BatchMode=yes -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" deploy < "$RUNNER_TEMP/pacchetto.tgz"
       - name: Controllo
         run: |
           for i in $(seq 1 20); do
