@@ -86,7 +86,7 @@ In **Settings → Secrets and variables → Actions** del repository:
 | Tipo | Nome | Valore |
 |---|---|---|
 | Secret | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (secret e non variabile: GitHub lo nasconde nei log; mai scritto nella repo). Lo usano deploy, sentinella e i build di sito e APK |
-| Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay, autorizzata sulla VM solo per FreeWay: `Get-Content "$HOME\.ssh\freeway_deploy.pub" \| ssh oracle "sudo deploy-gate-add-key freeway"` (cancello delle chiavi, repo GateVM). Se manca, il passo «Chiave SSH» stampa il comando |
+| Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay, autorizzata sulla VM solo per FreeWay: `Get-Content "$HOME\.ssh\freeway_deploy.pub" \| ssh -i "$HOME\.ssh\oracle-vm.key" ubuntu@<IP della VM> "sudo deploy-gate-add-key freeway"` (cancello delle chiavi, repo GateVM). Se manca, il passo «Chiave SSH» stampa il comando |
 | Secret | `HERE_API_KEY` | la chiave HERE di FreeWay |
 | Secret | `TOMTOM_KEY` | facoltativa: la chiave TomTom (account gratuito su <https://developer.tomtom.com>) |
 
