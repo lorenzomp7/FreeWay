@@ -4,7 +4,9 @@
 # Campi: https://render.com/docs/blueprint-spec
 services:
   - type: web
-    name: freeway-api
+    # stesso nome del servizio su Render («FreeWay», srv-dc7jque1egvs73d17mi0): un Blueprint riconosce il servizio dal
+    # nome, e con un nome diverso ne creerebbe uno nuovo
+    name: FreeWay
     runtime: docker
     plan: free
     region: frankfurt
@@ -35,7 +37,7 @@ services:
         value: "100"
       - key: LIMITE_MESE_SEARCH
         value: "1250"
-      # Segreti: si scrivono nella sezione Environment di Render.
+      # Segreti: li copia dai secret di GitHub il workflow «Chiavi su Render» (.github/workflows/chiavi-render.yml).
       - key: HERE_API_KEY
         sync: false
       - key: TOMTOM_KEY

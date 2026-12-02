@@ -20,7 +20,7 @@ Render, deploy e sentinella sono solo di FreeWay.
 | | Indirizzo | Come si aggiorna |
 |---|---|---|
 | **VM Oracle** (principale) | `https://freeway.ip-della-vm.sslip.io` | workflow **Deploy backend** a ogni push su `main` che tocca il server (container `freeway-api`, cartella `/opt/apps/freeway`, file Caddy `/opt/caddy/sites/freeway.caddy`; configurazione in `deploy/`) |
-| **Render** (riserva, piano Free) | `https://freeway-api-dld9.onrender.com` (servizio `freeway-api`) | da solo a ogni push su `main`, da `render.yaml` |
+| **Render** (riserva, piano Free) | `https://freeway-api-dld9.onrender.com` (servizio «FreeWay», `srv-dc7jque1egvs73d17mi0`; prima si chiamava `freeway-api`) | da solo a ogni push su `main` (deploy automatico del servizio, creato con l'API di Render: `render.yaml` è il riferimento della configurazione, non si applica da solo) |
 
 Sulla VM l'unica cosa in comune con gli altri progetti è il Caddy che fa da
 HTTPS sulle porte 80 e 443 (un solo indirizzo IP non può avere due programmi
@@ -89,8 +89,12 @@ In **Settings → Secrets and variables → Actions** del repository:
 | Secret | `HERE_API_KEY` | la chiave HERE di FreeWay |
 | Secret | `TOMTOM_KEY` | facoltativa: la chiave TomTom (account gratuito su <https://developer.tomtom.com>) |
 
-Su Render, nella sezione **Environment** del servizio `freeway-api`, le stesse
-`HERE_API_KEY` e, se c'è, `TOMTOM_KEY`.
+Su Render le stesse `HERE_API_KEY` e, se c'è, `TOMTOM_KEY` non si scrivono a mano: le copia il workflow
+**Chiavi su Render** (`.github/workflows/chiavi-render.yml`) dai secret di GitHub nell'Environment del servizio
+(«FreeWay», `srv-dc7jque1egvs73d17mi0`: prima di scrivere controlla che il servizio abbia quel nome) e, solo se
+qualcosa è cambiato, avvia un deploy. Serve una volta il secret `RENDER_API_KEY` (Render → Account Settings → API
+Keys). Parte a mano dopo aver cambiato una chiave su GitHub e da solo quando cambia il file su `main`; chiave API e
+valori non passano mai negli argomenti dei comandi né nei log.
 
 ## Prova dal vivo
 
