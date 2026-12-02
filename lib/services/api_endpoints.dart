@@ -3,12 +3,11 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 /// Server API principale di FreeWay: la VM Oracle
-/// (`tools/traffic-worker/`, workflow «Deploy backend»). Si cambia con
-/// `--dart-define=TRAFFIC_URL=...`.
-const String _envPrimary = String.fromEnvironment('TRAFFIC_URL');
-const String kApiUrl = _envPrimary.length > 0
-    ? _envPrimary
-    : 'https://freeway.ip-della-vm.sslip.io';
+/// (`tools/traffic-worker/`, workflow «Deploy backend»). L'indirizzo arriva
+/// con `--dart-define=TRAFFIC_URL=...`: i workflow pages.yml e build-apk.yml lo
+/// costruiscono dal secret VM_HOST, così l'IP della VM non è scritto nella
+/// repo. Vuoto (build locale senza TRAFFIC_URL): traffico e HERE spenti.
+const String kApiUrl = String.fromEnvironment('TRAFFIC_URL');
 
 /// Server di riserva su Render (`render.yaml`), usato quando la VM non
 /// risponde. Si cambia con `--dart-define=API_BACKUP_URL=...`; vuoto: nessuna

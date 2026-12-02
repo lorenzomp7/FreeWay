@@ -9,8 +9,9 @@ const vm = 'https://freeway.vm.example';
 const render = 'https://freeway.render.example';
 
 void main() {
-  test('indirizzi predefiniti: VM Oracle e Render di FreeWay', () {
-    expect(kApiUrl, 'https://freeway.ip-della-vm.sslip.io');
+  test('indirizzi predefiniti: VM solo da TRAFFIC_URL, Render di FreeWay', () {
+    // l'IP della VM non è scritto nell'app: lo dà il build con TRAFFIC_URL
+    expect(kApiUrl, const String.fromEnvironment('TRAFFIC_URL'));
     expect(kApiBackupUrl, startsWith('https://freeway-api'));
     expect(kApiBackupUrl, endsWith('.onrender.com'));
   });

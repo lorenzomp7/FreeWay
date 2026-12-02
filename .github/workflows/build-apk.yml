@@ -49,14 +49,18 @@ jobs:
         env:
           ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
           TRAFFIC_URL: ${{ vars.TRAFFIC_URL }}
+          VM_HOST: ${{ secrets.VM_HOST }}   # IP della VM: secret, mai scritto nella repo
           API_BACKUP_URL: ${{ vars.API_BACKUP_URL }}
           CARTO_KEY: ${{ secrets.CARTO_KEY }}
-        run: >-
-          flutter build apk --release
-          --build-number=${{ github.run_number }}
-          --dart-define=ORS_API_KEY="$ORS_API_KEY"
-          --dart-define=TRAFFIC_URL="$TRAFFIC_URL"
-          --dart-define=API_BACKUP_URL="$API_BACKUP_URL"
+        run: |
+          [ -n "$TRAFFIC_URL$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, l'app avrebbe solo Render"; exit 1; }
+          [ -z "$VM_HOST" ] || echo "::add-mask::${VM_HOST//./-}"
+          TRAFFIC_URL="${TRAFFIC_URL:-https://freeway.${VM_HOST//./-}.sslip.io}"
+          flutter build apk --release \
+          --build-number=${{ github.run_number }} \
+          --dart-define=ORS_API_KEY="$ORS_API_KEY" \
+          --dart-define=TRAFFIC_URL="$TRAFFIC_URL" \
+          --dart-define=API_BACKUP_URL="$API_BACKUP_URL" \
           --dart-define=CARTO_KEY="$CARTO_KEY"
 
       # Blocca la build se l'APK non si chiama «FreeWay» o ha ancora l'icona

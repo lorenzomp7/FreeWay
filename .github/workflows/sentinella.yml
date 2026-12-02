@@ -36,7 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      VM_URL: ${{ vars.API_VM_URL || 'https://freeway.ip-della-vm.sslip.io' }}
+      # IP della VM solo dal secret VM_HOST (mai scritto nella repo): log, riepilogo e issue dicono «freeway (VM)»
+      VM_HOST: ${{ secrets.VM_HOST }}
       RENDER_URL: ${{ vars.API_RENDER_URL || 'https://freeway-api-dld9.onrender.com' }}
       TITLE: "Sentinella: server API sulla VM Oracle non raggiungibile"
       INTERVALLO: ${{ vars.SENTINELLA_INTERVALLO || '180' }}
@@ -45,8 +46,16 @@ jobs:
       GH_REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
     steps:
+      # senza il secret la catena si ferma qui (niente esecuzioni che falliscono una dopo l'altra); riparte col cron
+      - name: Controlla il secret VM_HOST
+        id: segreto
+        run: |
+          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
       - name: Controlli fino alla prossima esecuzione
         run: |
+          ip="${VM_HOST//./-}"
+          echo "::add-mask::$ip"
+          VM_URL="https://freeway.$ip.sslip.io"
           fine=$(( $(date +%s) + DURATA ))
           vm_giu() {
             # due tentativi: un errore isolato non sveglia Render
@@ -54,15 +63,17 @@ jobs:
                || { sleep 15; curl -fsS -o /dev/null --max-time 20 "$VM_URL/health"; }; then
               echo ""
             else
-              echo "$VM_URL"
+              echo "freeway (VM)"
             fi
           }
           stato_server() {
-            local urls="$VM_URL" u
-            [ -n "$1" ] && urls="$urls $RENDER_URL"
-            for u in $urls; do
-              curl -fsS --max-time 20 "$u/health" 2>/dev/null | jq -c --arg u "$u" '. + {indirizzo: $u}' \
-                || echo "{\"indirizzo\":\"$u\",\"stato\":\"non risponde\"}"
+            local nome u
+            {
+              echo "freeway(VM) $VM_URL"
+              [ -n "$1" ] && echo "$RENDER_URL $RENDER_URL"
+            } | while read -r nome u; do
+              curl -fsS --max-time 20 "$u/health" 2>/dev/null | jq -c --arg u "$nome" '. + {server: $u}' \
+                || echo "{\"server\":\"$nome\",\"stato\":\"non risponde\"}"
             done
           }
           issue() {
@@ -71,7 +82,7 @@ jobs:
             local open
             open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty') || return 0
             if [ -n "$1" ] && [ -z "$open" ]; then
-              gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER il server API di FreeWay sulla VM Oracle non risponde: $VM_URL
+              gh issue create --title "$TITLE" --assignee "$OWNER" --body "@$OWNER il server API di FreeWay sulla VM Oracle (freeway) non risponde.
 
           L'app passa da sola a Render ($RENDER_URL), che la sentinella tiene sveglio. Si chiude da sola quando la VM torna." || true
             elif [ -z "$1" ] && [ -n "$open" ]; then
@@ -96,5 +107,5 @@ jobs:
             sleep "$INTERVALLO"
           done
       - name: Avvia la prossima esecuzione
-        if: success() || failure()
+        if: (success() || failure()) && steps.segreto.outcome == 'success'
         run: gh workflow run sentinella.yml --ref "$GITHUB_REF_NAME"

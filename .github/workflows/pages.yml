@@ -26,23 +26,28 @@ jobs:
       - name: Build web for repository URL
         # Chiavi facoltative: ORS_API_KEY attiva i percorsi in sedia a rotelle
         # di OpenRouteService, RECAPTCHA_SITE_KEY attiva Firebase App Check.
-        # TRAFFIC_URL e API_BACKUP_URL (variabili facoltative, indirizzi
-        # pubblici) cambiano i server API di tools/traffic-worker: vuote, si
-        # usano la VM Oracle e Render scritti nell'app. CARTO_KEY
+        # Server API di tools/traffic-worker: la VM Oracle dal secret VM_HOST
+        # (freeway.<IP con i trattini>.sslip.io; mai scritto nella repo) e
+        # Render scritto nell'app; le variabili TRAFFIC_URL e API_BACKUP_URL,
+        # se ci sono, li sostituiscono. CARTO_KEY
         # attiva le tile nitide di CARTO (senza: tile di OpenStreetMap).
         env:
           ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
           RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
           TRAFFIC_URL: ${{ vars.TRAFFIC_URL }}
+          VM_HOST: ${{ secrets.VM_HOST }}   # IP della VM: secret, mai scritto nella repo
           API_BACKUP_URL: ${{ vars.API_BACKUP_URL }}
           CARTO_KEY: ${{ secrets.CARTO_KEY }}
-        run: >-
-          flutter build web --release --pwa-strategy=none
-          --base-href "/${{ github.event.repository.name }}/"
-          --dart-define=ORS_API_KEY="$ORS_API_KEY"
-          --dart-define=RECAPTCHA_SITE_KEY="$RECAPTCHA_SITE_KEY"
-          --dart-define=TRAFFIC_URL="$TRAFFIC_URL"
-          --dart-define=API_BACKUP_URL="$API_BACKUP_URL"
+        run: |
+          [ -n "$TRAFFIC_URL$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, l'app avrebbe solo Render"; exit 1; }
+          [ -z "$VM_HOST" ] || echo "::add-mask::${VM_HOST//./-}"
+          TRAFFIC_URL="${TRAFFIC_URL:-https://freeway.${VM_HOST//./-}.sslip.io}"
+          flutter build web --release --pwa-strategy=none \
+          --base-href "/${{ github.event.repository.name }}/" \
+          --dart-define=ORS_API_KEY="$ORS_API_KEY" \
+          --dart-define=RECAPTCHA_SITE_KEY="$RECAPTCHA_SITE_KEY" \
+          --dart-define=TRAFFIC_URL="$TRAFFIC_URL" \
+          --dart-define=API_BACKUP_URL="$API_BACKUP_URL" \
           --dart-define=CARTO_KEY="$CARTO_KEY"
       - name: Version application entrypoints to prevent stale browser caches
         run: python3 tool/version_entrypoints.py build/web "${{ github.sha }}"

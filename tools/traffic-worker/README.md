@@ -19,7 +19,7 @@ Render, deploy e sentinella sono solo di FreeWay.
 
 | | Indirizzo | Come si aggiorna |
 |---|---|---|
-| **VM Oracle** (principale) | `https://freeway.ip-della-vm.sslip.io` | workflow **Deploy backend** a ogni push su `main` che tocca il server (container `freeway-api`, cartella `/opt/apps/freeway`, file Caddy `/opt/caddy/sites/freeway.caddy`; configurazione in `deploy/`) |
+| **VM Oracle** (principale) | `https://freeway.<IP con i trattini>.sslip.io` (l'IP sta solo nel secret `VM_HOST`) | workflow **Deploy backend** a ogni push su `main` che tocca il server (container `freeway-api`, cartella `/opt/apps/freeway`, file Caddy `/opt/caddy/sites/freeway.caddy`; configurazione in `deploy/`) |
 | **Render** (riserva, piano Free) | `https://freeway-api-dld9.onrender.com` (servizio «FreeWay», `srv-dc7jque1egvs73d17mi0`; prima si chiamava `freeway-api`) | da solo a ogni push su `main` (deploy automatico del servizio, creato con l'API di Render: `render.yaml` è il riferimento della configurazione, non si applica da solo) |
 
 Sulla VM l'unica cosa in comune con gli altri progetti è il Caddy che fa da
@@ -85,7 +85,8 @@ In **Settings → Secrets and variables → Actions** del repository:
 
 | Tipo | Nome | Valore |
 |---|---|---|
-| Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay, autorizzata sulla VM solo per FreeWay: `Get-Content "$HOME\.ssh\freeway_deploy.pub" \| ssh oracle "sudo deploy-gate-add-key freeway"` (cancello delle chiavi, repo VMGate). Se manca, il passo «Chiave SSH» stampa il comando |
+| Secret | `VM_HOST` | IP pubblico della VM, es. `130.61.10.20` (secret e non variabile: GitHub lo nasconde nei log; mai scritto nella repo). Lo usano deploy, sentinella e i build di sito e APK |
+| Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay, autorizzata sulla VM solo per FreeWay: `Get-Content "$HOME\.ssh\freeway_deploy.pub" \| ssh oracle "sudo deploy-gate-add-key freeway"` (cancello delle chiavi, repo GateVM). Se manca, il passo «Chiave SSH» stampa il comando |
 | Secret | `HERE_API_KEY` | la chiave HERE di FreeWay |
 | Secret | `TOMTOM_KEY` | facoltativa: la chiave TomTom (account gratuito su <https://developer.tomtom.com>) |
 
