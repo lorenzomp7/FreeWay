@@ -1,6 +1,6 @@
 # Server API di FreeWay sulla VM Oracle, separato da ogni altro progetto:
 # container, volume e indirizzo propri. Il Caddy della VM lo raggiunge per
-# nome sulla rete Docker "web" (vm/bootstrap.sh di BoatRadar; deploy con il cancello di vm/).
+# nome sulla rete Docker "web" (bootstrap.sh di VMGate; deploy con il cancello di VMGate).
 services:
   freeway-api:
     build: ../tools/traffic-worker
