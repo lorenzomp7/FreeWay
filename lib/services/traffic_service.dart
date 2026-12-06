@@ -210,14 +210,34 @@ bool rankByTraffic(List<RouteOption> routes, {required bool walking}) {
 /// Chiede al Worker il traffico lungo i percorsi a piedi e in sedia a rotelle
 /// e aggiunge l'avviso "strade trafficate".
 class TrafficService {
+  /// Con gli indirizzi predefiniti usa [ApiEndpoints.shared], lo stesso stato
+  /// di HereService; [endpoints] lo sostituisce (test).
   TrafficService({
     String baseUrl = kTrafficUrl,
     http.Client? client,
     TokenProvider token = accountToken,
     String backupUrl = kApiBackupUrl,
-  }) : _endpoints = ApiEndpoints(baseUrl.isEmpty ? const [] : [baseUrl, backupUrl]),
+    this.serverTimeout = TrafficService.defaultServerTimeout,
+    ApiEndpoints? endpoints,
+  }) : _endpoints = endpoints ?? ApiEndpoints.forUrls(baseUrl, backupUrl),
        _client = client ?? http.Client(),
        _token = token;
+
+  /// Tempo massimo di [annotate], che il calcolo del percorso aspetta.
+  static const Duration defaultAnnotateTimeout = Duration(seconds: 6);
+
+  /// Tempo massimo per ogni server in [fetch]. Deve stare dentro
+  /// [defaultAnnotateTimeout], se no con la VM che non risponde Render non si
+  /// proverebbe mai: VM e Render insieme 2 × 2,5 s < 6 s. Con Render forse
+  /// addormentato si aggiunge al più 1,5 s di attesa del risveglio
+  /// ([ApiEndpoints.defaultWakeWait]): se Render non risponde in quel tempo
+  /// si salta (2,5 + 1,5 s < 6 s); se risponde è già sveglio e la richiesta
+  /// vera arriva in fretta. Con la VM in pausa Render risponde dentro
+  /// 1,5 + 2,5 s.
+  static const Duration defaultServerTimeout = Duration(milliseconds: 2500);
+
+  /// Tempo massimo per ogni server in [fetch].
+  final Duration serverTimeout;
 
   final ApiEndpoints _endpoints;
   final http.Client _client;
@@ -229,11 +249,12 @@ class TrafficService {
   static const int maxPoints = 18;
 
   /// Aggiunge gli avvisi ai primi tre percorsi e li riordina. Se il servizio
-  /// è spento, lento o non risponde, i percorsi restano come sono.
+  /// è spento, lento o non risponde entro [timeout], i percorsi restano come
+  /// sono.
   Future<bool> annotate(
     List<RouteOption> routes, {
     required bool walking,
-    Duration timeout = const Duration(seconds: 3),
+    Duration timeout = TrafficService.defaultAnnotateTimeout,
   }) async {
     if (!isEnabled || routes.isEmpty) return false;
     final checked = routes.take(3).toList();
@@ -286,6 +307,7 @@ class TrafficService {
       _client,
       (base) => Uri.parse(base).replace(queryParameters: {'points': query}),
       headers: {'Authorization': 'Bearer $token'},
+      timeout: serverTimeout,
     );
     if (response.statusCode != 200) {
       throw Exception('Traffico non disponibile (${response.statusCode})');

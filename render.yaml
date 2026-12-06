@@ -25,8 +25,12 @@ services:
       - key: FIREBASE_PROJECT_ID
         value: freewayonlineapp
       # Tetti HERE della riserva. Sul piano Free il disco non resta: i
-      # contatori ripartono a ogni riavvio del servizio, per questo sono bassi
-      # e lasciano margine sotto le soglie gratuite anche sommati alla VM.
+      # contatori ripartono a ogni sonno o riavvio del servizio, per questo
+      # sono bassi e lasciano margine sotto le soglie gratuite anche sommati
+      # alla VM. Con la staffetta (VM_HEALTH_URL, sotto) Render usa HERE e
+      # TomTom solo quando la VM non risponde da 1 minuto: con la VM accesa
+      # risponde 503 «Riserva in attesa» senza contare, quindi i tetti si
+      # consumano solo durante i guasti, anche se qualcuno sveglia Render.
       - key: LIMITE_UTENTE_GIORNO
         value: "30"
       - key: LIMITE_MESE_ROUTING
@@ -41,4 +45,13 @@ services:
       - key: HERE_API_KEY
         sync: false
       - key: TOMTOM_KEY
+        sync: false
+      # La /health della VM per la staffetta (tools/traffic-worker/standby.mjs):
+      # contiene l'IP, quindi non sta qui (repo pubblica). La scrive su Render
+      # il workflow «Staffetta HERE su Render» (.github/workflows/
+      # staffetta-render.yml) dal secret VM_HOST; con sync: false il Blueprint
+      # non la tocca. Senza, Render usa HERE anche con la VM accesa. I tempi
+      # (STANDBY_CHECK_MS, STANDBY_DOWN_MS, STANDBY_UP_MS, STANDBY_TIMEOUT_MS)
+      # restano quelli predefiniti di standby.mjs.
+      - key: VM_HEALTH_URL
         sync: false

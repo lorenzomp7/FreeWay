@@ -1,0 +1,106 @@
+# Staffetta HERE su Render: scrive sul servizio Render di riserva di FreeWay la variabile VM_HEALTH_URL (la /health
+# del server sulla VM Oracle) e, se è cambiata, avvia un nuovo deploy. Con la variabile Render diventa la riserva vera
+# (tools/traffic-worker/standby.mjs e server.mjs): controlla la VM ogni 30 s e risponde con HERE e TomTom solo quando
+# la VM non risponde da 1 minuto; altrimenti risponde 503 «Riserva in attesa» e non consuma la quota di HERE (sul piano
+# Free i contatori dei tetti ripartono a ogni sonno di Render, e l'indirizzo di Render è pubblico). Senza la variabile
+# Render usa HERE anche con la VM accesa, come prima.
+#
+# L'indirizzo contiene l'IP della VM, che non sta mai nella repo (pubblica): si ricava qui dal secret VM_HOST come
+# https://freeway.<IP con i trattini>.sslip.io/health, si maschera nei log (::add-mask::) e passa solo da variabili
+# d'ambiente, jq e --data-binary @- (curl -K - per la prova), mai negli argomenti dei comandi. In render.yaml la variabile
+# ha sync: false, così il Blueprint non la tocca.
+#
+# Quando parte: a mano (Actions → «Staffetta HERE su Render» → Run workflow), per esempio dopo un cambio di IP della VM
+# (secret VM_HOST), e da solo quando cambia questo file su main. Servono i secret RENDER_API_KEY e VM_HOST: senza, a
+# mano si ferma con un errore, al push lascia solo un avviso.
+# Sicurezza: come «Chiavi su Render» (chiavi-render.yml), prima di scrivere controlla che il servizio RENDER_SERVICE_ID
+# si chiami RENDER_SERVICE_NAME (una chiave API di Render vale per tutto l'account). Stesso gruppo di concurrency, così
+# i due workflow non scrivono e non rideployano Render insieme. Costo: 0 € (repo pubblica).
+name: Staffetta HERE su Render
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staffetta-render.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chiave-render
+  cancel-in-progress: false
+
+jobs:
+  imposta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RENDER_API: https://api.render.com/v1
+      # servizio «FreeWay» (freeway-api-dld9.onrender.com, Francoforte), come chiavi-render.yml
+      RENDER_SERVICE_ID: "srv-dc7jque1egvs73d17mi0"
+      RENDER_SERVICE_NAME: "FreeWay"
+      EVENTO: ${{ github.event_name }}
+    steps:
+      - name: Scrivi VM_HEALTH_URL su Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+        run: |
+          set -euo pipefail
+          for s in RENDER_API_KEY VM_HOST; do
+            if [ -z "${!s:-}" ]; then
+              if [ "$EVENTO" = workflow_dispatch ]; then
+                echo "::error::Manca il secret $s (RENDER_API_KEY: Render → Account Settings → API Keys; VM_HOST: IP della VM) in Settings → Secrets and variables → Actions → Secrets: aggiungilo e rilancia."
+                exit 1
+              fi
+              echo "::notice::Manca il secret $s: VM_HEALTH_URL non scritta."
+              exit 0
+            fi
+          done
+          ip="${VM_HOST//./-}"
+          echo "::add-mask::$ip"
+          export VM_HEALTH_URL="https://freeway.$ip.sslip.io/health"
+
+          # Prova facoltativa: la VM risponde adesso? Solo il codice HTTP; l'indirizzo passa da stdin (curl -K -).
+          prova="$(printf 'url = "%s"\n' "$VM_HEALTH_URL" | curl -sS -K - -o /dev/null --max-time 20 -w '%{http_code}' 2>/dev/null)" || prova=000
+          if [ "$prova" = 200 ]; then echo "VM: /health risponde (HTTP 200)."; else
+            echo "::warning::La /health della VM ora non risponde (HTTP $prova): la variabile si scrive lo stesso, Render userà HERE finché la VM resta giù."; fi
+
+          cur="$(mktemp)"
+          hdr="$(mktemp)"
+          trap 'rm -f "$cur" "$hdr"' EXIT
+          printf 'Authorization: Bearer %s\n' "$RENDER_API_KEY" > "$hdr"
+          rc=(-sS --max-time 30 --retry 2 -H @"$hdr")
+          svc="$RENDER_API/services/$RENDER_SERVICE_ID"
+          code="$(curl "${rc[@]}" -o "$cur" -w '%{http_code}' -H 'Accept: application/json' "$svc")" || code=000
+          nome="$(jq -r '.name // .service.name // empty' "$cur" 2>/dev/null || true)"
+          if [ "$code" != 200 ] || [ -z "$nome" ] || [ "$nome" != "$RENDER_SERVICE_NAME" ]; then
+            echo "::error::Il servizio $RENDER_SERVICE_ID non risponde come «$RENDER_SERVICE_NAME» (HTTP $code, nome «$nome»): VM_HEALTH_URL non scritta."
+            exit 1
+          fi
+
+          url="$svc/env-vars/VM_HEALTH_URL"
+          : > "$cur"
+          code="$(curl "${rc[@]}" -o "$cur" -w '%{http_code}' -H 'Accept: application/json' "$url")" || code=000
+          if [ "$code" = 200 ] && jq -e '(.value // .envVar.value // null) == env.VM_HEALTH_URL' "$cur" >/dev/null 2>&1; then
+            echo "VM_HEALTH_URL: già uguale su Render: nessun deploy."
+            exit 0
+          fi
+          : > "$cur"
+          code="$(jq -n '{value: env.VM_HEALTH_URL}' \
+            | curl "${rc[@]}" -o "$cur" -w '%{http_code}' -X PUT "$url" -H 'Content-Type: application/json' --data-binary @-)" || code=000
+          if [ "$code" != 200 ]; then
+            if [ "$code" = 000 ]; then echo "::error::VM_HEALTH_URL: Render non ha risposto."; else
+              echo "::error::VM_HEALTH_URL: Render ha rifiutato l'aggiornamento (HTTP $code): $(jq -r '.message // empty' "$cur" 2>/dev/null || true)"; fi
+            exit 1
+          fi
+          echo "VM_HEALTH_URL: aggiornata su Render."
+
+          : > "$cur"
+          # senza --retry: un deploy ripetuto dopo un errore di rete potrebbe partire due volte
+          code="$(curl -sS --max-time 30 -H @"$hdr" -o "$cur" -w '%{http_code}' -X POST "$svc/deploys" -H 'Content-Type: application/json' --data '{}')" || code=000
+          case "$code" in
+            200|201|202) echo "Render: deploy avviato." ;;
+            *) echo "::error::Render: deploy non avviato (HTTP $code): $(jq -r '.message // empty' "$cur" 2>/dev/null || true)"; exit 1 ;;
+          esac

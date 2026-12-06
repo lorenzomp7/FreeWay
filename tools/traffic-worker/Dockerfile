@@ -2,7 +2,7 @@
 # Solo la libreria standard di Node: nessuna dipendenza da installare.
 FROM node:22-alpine
 WORKDIR /app
-COPY auth.mjs here.mjs limits.mjs server.mjs worker.mjs ./
+COPY auth.mjs here.mjs limits.mjs server.mjs standby.mjs worker.mjs ./
 RUN mkdir -p /data && chown node:node /data
 ENV PORT=8787 DATA_DIR=/data NODE_ENV=production
 # file leggibili dall'utente dell'app qualunque sia il loro modo sulla VM (cancello delle chiavi, repo GateVM)

@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/services/api_endpoints.dart';
+import 'package:freeway/services/here_service.dart';
 import 'package:freeway/services/traffic_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -54,6 +57,32 @@ RouteOption route({
     ..warnings = warnings
     ..label = label;
 }
+
+/// Risposta del Worker con una strada trafficata in ogni punto chiesto.
+http.Response busyPoints(http.Request request) {
+  final count = request.url.queryParameters['points']!.split('|').length;
+  return http.Response(
+    jsonEncode({
+      'points': [
+        for (var i = 0; i < count; i++)
+          {
+            'lat': 45.54,
+            'lon': 10.22,
+            'frc': 1,
+            'currentSpeed': 20,
+            'freeFlowSpeed': 60,
+            'confidence': 1,
+            'roadClosure': false,
+            'distance': 4,
+          },
+      ],
+    }),
+    200,
+  );
+}
+
+const vm = 'https://freeway.vm.example';
+const render = 'https://freeway.render.example';
 
 void main() {
   group('trafficLevelOf', () {
@@ -284,5 +313,85 @@ void main() {
       expect(await service.annotate(routes, walking: true), isFalse);
       expect(routes.every((r) => r.warnings.isEmpty), isTrue);
     });
+
+    test('VM che non risponde: Render si prova dentro il tempo di annotate', () async {
+      // Con i tempi predefiniti: la VM non risponde mai, Render sì. Prima il
+      // tempo di annotate (3 s) era più corto di quello della VM (4 s) e
+      // Render non si provava mai.
+      final asked = <String>[];
+      final never = Completer<http.Response>();
+      final service = TrafficService(
+        baseUrl: vm,
+        backupUrl: render,
+        token: () async => 'token-di-prova',
+        client: MockClient((request) async {
+          asked.add(request.url.origin);
+          if (request.url.origin == vm) return never.future;
+          return busyPoints(request);
+        }),
+      );
+      final routes = [route()];
+      final watch = Stopwatch()..start();
+      await service.annotate(routes, walking: true);
+      expect(asked, [vm, render]);
+      expect(routes.first.busyRoadCount, greaterThan(0));
+      expect(watch.elapsed, lessThan(TrafficService.defaultAnnotateTimeout));
+    });
+
+    test('I tempi predefiniti stanno dentro il totale', () {
+      const total = TrafficService.defaultAnnotateTimeout;
+      const server = TrafficService.defaultServerTimeout;
+      expect(total, const Duration(seconds: 6));
+      // VM e Render, ognuno col suo tempo massimo.
+      expect(server * 2, lessThan(total));
+      // VM che non risponde e attesa del risveglio di Render.
+      expect(server + ApiEndpoints.defaultWakeWait, lessThan(total));
+      // VM in pausa: attesa del risveglio e Render.
+      expect(ApiEndpoints.defaultWakeWait + server, lessThan(total));
+      final service = TrafficService();
+      expect(service.serverTimeout, server);
+      service.dispose();
+    });
+
+    test(
+      'Stato condiviso con HereService: la VM fallita per uno è saltata dall\'altro',
+      () async {
+        final asked = <String>[];
+        String? lastPath;
+        final client = MockClient((request) async {
+          asked.add(request.url.origin);
+          lastPath = request.url.path;
+          if (request.url.origin == vm) {
+            throw http.ClientException('Connection refused');
+          }
+          if (request.url.path == '/here/search') {
+            return http.Response(jsonEncode({'places': []}), 200);
+          }
+          return busyPoints(request);
+        });
+        final endpoints = ApiEndpoints([vm, render]);
+        final traffic = TrafficService(
+          token: () async => 'token-di-prova',
+          client: client,
+          endpoints: endpoints,
+        );
+        final here = HereService(
+          token: () async => 'token-di-prova',
+          client: client,
+          endpoints: endpoints,
+        );
+        expect(traffic.isEnabled, isTrue);
+        expect(here.isEnabled, isTrue);
+
+        await traffic.annotate([route()], walking: true);
+        expect(asked, [vm, render]);
+
+        // HereService sa già che la VM è giù: va dritto a Render.
+        asked.clear();
+        await here.search('loggia', const LatLng(45.54, 10.22));
+        expect(asked, [render]);
+        expect(lastPath, '/here/search');
+      },
+    );
   });
 }

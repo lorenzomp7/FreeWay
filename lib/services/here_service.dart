@@ -20,14 +20,16 @@ import 'traffic_service.dart' show kTrafficUrl;
 /// persona e al mese; quando li raggiunge, o se non risponde, qui si
 /// restituisce un risultato vuoto e l'app usa i servizi di sempre.
 class HereService {
+  /// Con gli indirizzi predefiniti usa [ApiEndpoints.shared], lo stesso stato
+  /// di TrafficService (VM giù, Render sveglio); [endpoints] lo sostituisce
+  /// (test).
   HereService({
     String baseUrl = kTrafficUrl,
     String backupUrl = kApiBackupUrl,
     http.Client? client,
     TokenProvider token = accountToken,
-  }) : _endpoints = ApiEndpoints(
-         baseUrl.isEmpty ? const [] : [baseUrl, backupUrl],
-       ),
+    ApiEndpoints? endpoints,
+  }) : _endpoints = endpoints ?? ApiEndpoints.forUrls(baseUrl, backupUrl),
        _client = client ?? http.Client(),
        _token = token;
 

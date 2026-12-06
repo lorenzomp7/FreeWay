@@ -14,6 +14,16 @@
 // ALLOWED_ORIGINS, FIREBASE_PROJECT_ID, LIMITE_* (limits.mjs), i segreti
 // HERE_API_KEY e TOMTOM_KEY e il nome del server SERVER_NAME ("vm" o
 // "render"), mostrato da /health.
+//
+// Staffetta (standby.mjs), solo su Render: VM_HEALTH_URL è l'indirizzo della
+// /health della VM (lo scrive il workflow «Staffetta HERE su Render», mai nella
+// repo). Con questa variabile il server è la riserva: controlla la VM subito
+// all'avvio e poi ogni STANDBY_CHECK_MS, e risponde con HERE e TomTom solo
+// quando la VM non risponde da STANDBY_DOWN_MS; torna in attesa quando la VM
+// risponde di nuovo da STANDBY_UP_MS (ogni controllo dura al massimo
+// STANDBY_TIMEOUT_MS). Il controllo è una richiesta in uscita con un timer
+// .unref(): non tiene sveglio Render, che si addormenta lo stesso dopo 15 min
+// senza richieste in arrivo. Senza VM_HEALTH_URL (la VM) tutto come prima.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -21,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Contatori } from './limits.mjs';
+import { STANDBY_DEFAULTS, Standby } from './standby.mjs';
 import worker from './worker.mjs';
 
 /** Archivio chiave-valore su file (get, put, list, delete), letto da limits.mjs. */
@@ -97,8 +108,11 @@ export class MemoryCache {
   }
 }
 
-/** L'ambiente del Worker dalle variabili del processo, con i contatori su [storage]. */
-export function workerEnv(vars, storage) {
+/**
+ * L'ambiente del Worker dalle variabili del processo, con i contatori su
+ * [storage] e la staffetta [staffetta] (uno Standby, o null senza staffetta).
+ */
+export function workerEnv(vars, storage, staffetta = null) {
   const contatori = new Contatori({ storage });
   // Una richiesta ai contatori alla volta: lettura e scrittura non si mescolano.
   let queue = Promise.resolve();
@@ -113,7 +127,66 @@ export function workerEnv(vars, storage) {
       idFromName: (name) => name,
       get: () => ({ fetch: inFila }),
     },
+    // Dopo ...vars: una variabile d'ambiente con lo stesso nome non la sostituisce.
+    STAFFETTA: staffetta,
   };
+}
+
+/**
+ * Avvia la staffetta se c'è VM_HEALTH_URL; senza restituisce null. Il
+ * controllo della VM parte subito e poi ogni checkMs. Restituisce lo Standby
+ * (per workerEnv) e stop() per fermare i controlli (usato dai test).
+ * L'indirizzo della VM non finisce mai nei log.
+ */
+export function avviaStaffetta(vars, { log = console.log } = {}) {
+  const url = vars.VM_HEALTH_URL?.trim();
+  if (!url) return null;
+  const standby = new Standby({
+    checkMs: vars.STANDBY_CHECK_MS,
+    downMs: vars.STANDBY_DOWN_MS,
+    upMs: vars.STANDBY_UP_MS,
+    timeoutMs: vars.STANDBY_TIMEOUT_MS,
+  });
+  let running = false;
+  const controlla = async () => {
+    // Un controllo lento (fino a timeoutMs) non si sovrappone al successivo.
+    if (running) return;
+    running = true;
+    try {
+      let ok = false;
+      try {
+        const r = await fetch(url, {
+          signal: AbortSignal.timeout(standby.o.timeoutMs),
+          headers: { 'User-Agent': 'FreeWay (server di riserva)' },
+        });
+        // Su solo se risponde come la /health di worker.mjs: un 200 con una
+        // pagina HTML (p.es. un errore del proxy davanti alla VM) è giù.
+        let body = null;
+        if (r.ok) body = await r.json().catch(() => null);
+        else await r.arrayBuffer().catch(() => {});
+        ok = body?.ok === true;
+      } catch {
+        ok = false;
+      }
+      const act = standby.check(ok, Date.now());
+      if (act === 'take') {
+        log(
+          `staffetta: il server principale non risponde da ${Math.round(standby.o.downMs / 1000)} s, ` +
+            'la riserva risponde alle richieste HERE e TomTom',
+        );
+      } else if (act === 'release') {
+        log('staffetta: il server principale risponde di nuovo, la riserva torna in attesa');
+      }
+    } finally {
+      running = false;
+    }
+  };
+  log('staffetta: server di riserva, HERE e TomTom solo se il server principale non risponde');
+  controlla();
+  // STANDBY_CHECK_MS=0 farebbe un controllo dopo l'altro: vale il predefinito.
+  const timer = setInterval(controlla, standby.o.checkMs || STANDBY_DEFAULTS.checkMs);
+  timer.unref();
+  return { standby, stop: () => clearInterval(timer) };
 }
 
 /** Il server HTTP: ogni richiesta passa a worker.mjs. */
@@ -144,7 +217,8 @@ export function createServer(env) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   globalThis.caches = { default: new MemoryCache() };
   const dir = process.env.DATA_DIR ?? path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
-  const env = workerEnv(process.env, new FileStorage(path.join(dir, 'contatori.json')));
+  const staffetta = avviaStaffetta(process.env);
+  const env = workerEnv(process.env, new FileStorage(path.join(dir, 'contatori.json')), staffetta?.standby ?? null);
   const port = Number(process.env.PORT ?? 8787);
   createServer(env).listen(port, () => {
     console.log(`FreeWay API (${process.env.SERVER_NAME ?? 'locale'}) sulla porta ${port}`);

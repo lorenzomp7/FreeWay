@@ -9,8 +9,9 @@ questo piccolo server, che tiene le chiavi come segreti e:
 - offre i servizi HERE e, se c'è la chiave, il traffico TomTom.
 
 Il codice è in questa cartella: `worker.mjs` (indirizzi e controlli),
-`auth.mjs` (accesso), `limits.mjs` (tetti), `here.mjs` (HERE), `server.mjs`
-(il server Node che li esegue) e il `Dockerfile`.
+`auth.mjs` (accesso), `limits.mjs` (tetti), `here.mjs` (HERE), `standby.mjs`
+(staffetta fra VM e Render), `server.mjs` (il server Node che li esegue) e il
+`Dockerfile`.
 
 ## Dove gira: VM Oracle, con Render di riserva
 
@@ -28,12 +29,52 @@ su quelle porte). Il deploy di FreeWay non lo riavvia e non tocca i file degli
 altri: aggiunge il suo file e lo fa entrare solo se la configurazione resta
 valida, altrimenti rimette quella di prima.
 
-**Passaggio a Render.** L'app chiede prima alla VM; se non risponde, ripete la
-richiesta a Render e ci resta per 5 minuti, poi riprova la VM. Il workflow
-**Sentinella API** controlla la VM ogni 5 minuti: se è giù sveglia Render (che
-sul piano Free dorme dopo 15 minuti senza visite e impiega circa un minuto a
-ripartire), lo tiene sveglio e apre una issue, che si chiude da sola quando la
-VM torna. Con la VM in funzione Render dorme e non consuma le ore gratuite.
+**Passaggio a Render.** L'app (`lib/services/api_endpoints.dart`, un solo
+stato per traffico e HERE) chiede prima alla VM; se non risponde (rete, tempo
+scaduto, 500, 502, 504) ripete la richiesta a Render e per 60 secondi non
+riprova la VM a ogni richiesta. Render resta il preferito per 5 minuti solo se
+ha risposto davvero (codice sotto 500): un 503 «Riserva in attesa» no. Render
+Free dorme dopo 15 minuti senza visite e impiega circa un minuto a ripartire:
+se non ha risposto bene negli ultimi 10 minuti l'app manda un solo
+`GET /health` di risveglio alla volta (fino a 60 s) e lo aspetta al massimo
+1,5 s; se Render non è ancora sveglio la richiesta usa subito i servizi
+gratuiti di sempre, e quelle dopo il risveglio vanno a Render. Con la VM che
+risponde l'app non contatta mai Render.
+
+Il workflow **Sentinella API** controlla la VM ogni 3 minuti: se è giù sveglia
+Render, lo tiene sveglio e apre una issue, che si chiude da sola quando la VM
+torna; il riepilogo mostra i campi di `/health` dei due server (con lo stato
+della staffetta). È una catena di esecuzioni da 5 h 40 min, ognuna messa in
+coda dalla precedente appena parte; la **Guardia sentinella**
+(`guardia-sentinella.yml`) la riavvia se un'esecuzione muore prima di farlo.
+Con la VM in funzione Render dorme e non consuma le ore gratuite.
+
+### Staffetta HERE e TomTom
+
+Su Render il disco è temporaneo (i contatori dei tetti ripartono a ogni sonno)
+e l'indirizzo è pubblico: chiunque lo conosca potrebbe svegliarlo e spendere
+la quota di HERE anche con la VM accesa. Per questo Render è una riserva vera,
+come la staffetta di aisstream di BoatRadar (`standby.mjs`):
+
+- con la variabile `VM_HEALTH_URL` (la `/health` della VM; solo su Render)
+  `server.mjs` controlla la VM all'avvio e poi ogni 30 s
+  (`STANDBY_CHECK_MS`, tempo massimo `STANDBY_TIMEOUT_MS`, 10 s). La VM è su
+  solo se risponde 200 con `"ok": true`;
+- finché la VM risponde, le richieste HERE e TomTom ricevono 503 «Riserva in
+  attesa: il server principale risponde», prima della verifica del token: non
+  si contano, non chiamano niente, e l'app passa ai servizi gratuiti;
+- quando la VM non risponde da 1 minuto (`STANDBY_DOWN_MS`) Render risponde
+  come la VM, con i suoi tetti; quando la VM risponde di nuovo da 2 minuti
+  (`STANDBY_UP_MS`) torna in attesa. Ogni passaggio finisce nel log di Render;
+- `/health` mostra `staffetta`: `null` senza `VM_HEALTH_URL` (sulla VM),
+  altrimenti `active`, numero di controlli, orari dell'ultimo controllo e
+  dell'ultimo ok, passaggi. Mai l'indirizzo della VM;
+- il controllo è una richiesta in uscita: non tiene sveglio Render.
+
+Con la VM appena caduta Render risponde 503 per circa un minuto dopo il suo
+risveglio (fino a un minuto e mezzo se era già sveglio: il controllo è ogni
+30 s): in quel tempo l'app usa i servizi gratuiti. Senza `VM_HEALTH_URL` Render usa HERE anche con
+la VM accesa, come prima.
 
 ## Solo con un account
 
@@ -69,8 +110,9 @@ conto suo, quindi le soglie gratuite sono divise tra VM e Render:
 
 Sulla VM i contatori stanno nel volume `freeway-data` e restano fra un deploy
 e l'altro. Su Render Free il disco non resta: i contatori ripartono a ogni
-riavvio del servizio, per questo i tetti di Render sono bassi e lasciano
-margine. Arrivati a un tetto il server smette di chiamare HERE fino al giorno o
+sonno o riavvio del servizio, per questo i tetti di Render sono bassi e
+lasciano margine; con la staffetta, poi, Render conta e chiama HERE solo
+mentre la VM è giù. Arrivati a un tetto il server smette di chiamare HERE fino al giorno o
 al mese dopo (UTC) e l'app usa i servizi di sempre. Le risposte già in memoria
 (2 minuti per cantieri e mezzi, 10 per i percorsi, un giorno per la ricerca)
 non contano. Come seconda rete, nella dashboard di HERE imposta un avviso di
@@ -96,6 +138,14 @@ Su Render le stesse `HERE_API_KEY` e, se c'è, `TOMTOM_KEY` non si scrivono a ma
 qualcosa è cambiato, avvia un deploy. Serve una volta il secret `RENDER_API_KEY` (Render → Account Settings → API
 Keys). Parte a mano dopo aver cambiato una chiave su GitHub e da solo quando cambia il file su `main`; chiave API e
 valori non passano mai negli argomenti dei comandi né nei log.
+
+La variabile `VM_HEALTH_URL` della staffetta la scrive il workflow **Staffetta HERE su Render**
+(`.github/workflows/staffetta-render.yml`) dai secret `VM_HOST` e `RENDER_API_KEY`: stesso controllo del nome del
+servizio, indirizzo mascherato nei log e mai negli argomenti, deploy solo se il valore è cambiato. Parte a mano (una
+volta, e dopo ogni cambio di IP della VM) e da solo quando cambia il file su `main`.
+
+La **Sentinella API** e la **Guardia sentinella** non chiedono altro: usano `VM_HOST` e, se c'è, la variabile
+`API_RENDER_URL` (indirizzo di Render; vuota = quello di sopra). Costo di tutto (Actions, Render Free, sslip.io): 0 €.
 
 ## Prova dal vivo
 

@@ -24,6 +24,10 @@
 //   FIREBASE_PROJECT_ID  progetto Firebase dei token accettati
 //   LIMITE_*             tetti (vedi limits.mjs)
 //   CONTATORI            i contatori dei tetti (server.mjs)
+//   STAFFETTA            solo su Render con VM_HEALTH_URL (server.mjs e
+//                        standby.mjs): finché il server principale (la VM)
+//                        risponde, la riserva non usa HERE né TomTom e
+//                        risponde 503 «Riserva in attesa». Senza, come prima.
 
 import { AuthError, bearerToken, googleKeys, verifyIdToken } from './auth.mjs';
 import * as here from './here.mjs';
@@ -291,6 +295,9 @@ export default {
           here: Boolean(env.HERE_API_KEY),
           tomtom: Boolean(env.TOMTOM_KEY),
           contatori: Boolean(env.CONTATORI),
+          // Stato della staffetta (stats() di standby.mjs): null sulla VM e
+          // ovunque manchi VM_HEALTH_URL. Solo stato e orari, mai l'indirizzo.
+          staffetta: env.STAFFETTA ? env.STAFFETTA.stats() : null,
         }),
         { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },
       );
@@ -308,6 +315,16 @@ export default {
     const url = new URL(request.url);
     const endpoint = HERE_ENDPOINTS[url.pathname];
     if (url.pathname !== '/' && !endpoint) return textResponse(404, 'Indirizzo sconosciuto', origin);
+
+    // Staffetta (standby.mjs, solo su Render con VM_HEALTH_URL): finché il
+    // server principale risponde, la riserva non usa HERE né TomTom. Sta prima
+    // della verifica del token: la richiesta non si conta (i contatori restano
+    // fermi), non scarica le chiavi di Google e non chiama nessun servizio, e
+    // l'app con un 503 passa subito ai servizi gratuiti. Non dice nulla
+    // dell'account di chi chiede, quindi non serve verificarlo prima.
+    if (env.STAFFETTA && !env.STAFFETTA.active) {
+      return textResponse(503, 'Riserva in attesa: il server principale risponde', origin);
+    }
 
     // Solo chi ha un account: niente ospiti, niente account anonimi.
     let uid;

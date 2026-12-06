@@ -260,3 +260,64 @@ test('HERE: senza contatori o senza chiave non chiama HERE', async () => {
   assert.equal((await ask(path, baseEnv({ HERE_API_KEY: undefined }), { auth: await token() })).status, 503);
   assert.equal(asked.length, 0);
 });
+
+/** Staffetta finta: solo quello che worker.mjs legge (active e stats). */
+function staffetta(active) {
+  return { active, stats: () => ({ active, checks: 3, lastCheck: 30, lastOk: active ? null : 30 }) };
+}
+
+test('staffetta in attesa: HERE e TomTom rispondono 503 senza contare, senza chiamare e senza token', async () => {
+  resetKeyCache();
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response('{}', { status: 200 });
+  };
+  const env = baseEnv({ STAFFETTA: staffetta(false) });
+  const paths = [
+    '/?points=45.54,10.22',
+    '/here/route?origin=45.54,10.22&destination=45.55,10.23',
+    '/here/incidents?bbox=10.21,45.53,10.23,45.55',
+    '/here/transit?origin=45.54,10.22&destination=45.6,10.3',
+    '/here/search?q=piazza&at=45.54,10.22',
+  ];
+  for (const p of paths) {
+    for (const auth of [undefined, 'non.un.token']) {
+      const r = await ask(p, env, { auth });
+      assert.equal(r.status, 503, p);
+      assert.equal(await r.text(), 'Riserva in attesa: il server principale risponde');
+      assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+    }
+  }
+  assert.deepEqual(asked, [], 'nessuna chiamata: né HERE, né TomTom, né le chiavi di Google');
+  assert.equal(env.CONTATORI.object.storage.data.size, 0, 'contatori vuoti');
+  // Quello che viene prima resta uguale.
+  assert.equal((await ask('/', env, { method: 'OPTIONS' })).status, 204);
+  assert.equal((await ask('/', env, { method: 'POST' })).status, 405);
+  assert.equal((await ask('/here/altro', env)).status, 404);
+  assert.equal((await ask('/', env, { origin: 'https://altro.example' })).status, 403);
+});
+
+test('staffetta attiva: HERE servito e contato come senza staffetta', async () => {
+  resetKeyCache();
+  const asked = [];
+  fakeFetch(asked, { results: [] });
+  const env = baseEnv({ STAFFETTA: staffetta(true), LIMITE_UTENTE_GIORNO: '1' });
+  const mine = await token({ sub: 'una-persona' });
+  assert.equal((await ask('/here/incidents?bbox=10.21,45.53,10.23,45.55', env, { auth: mine })).status, 200);
+  assert.equal((await ask('/here/incidents?bbox=10.22,45.53,10.23,45.55', env, { auth: mine })).status, 429);
+  assert.equal((await ask('/here/incidents?bbox=10.22,45.53,10.23,45.55', env)).status, 401);
+  assert.equal(asked.length, 1);
+});
+
+test('/health mostra la staffetta', async () => {
+  const health = async (env) => (await worker.fetch(new Request('https://api.example/health'), env, {})).json();
+  assert.equal((await health(baseEnv())).staffetta, null);
+  assert.deepEqual((await health(baseEnv({ STAFFETTA: staffetta(false) }))).staffetta, {
+    active: false,
+    checks: 3,
+    lastCheck: 30,
+    lastOk: 30,
+  });
+  assert.equal((await health(baseEnv({ STAFFETTA: staffetta(true) }))).staffetta.active, true);
+});
