@@ -38,8 +38,11 @@ provano nessun server; poi parte da sola, in sottofondo, una prova
 la prova va bene si riparte da capo; se fallisce (o se fallisce prima una
 richiesta vera) è il secondo errore: per 60 secondi la VM non si riprova a ogni
 richiesta, le richieste vanno a Render e Render comincia subito a svegliarsi,
-così chi torna all'app anche dopo minuti lo trova sveglio. Gli errori di
-richieste partite prima del primo errore non contano. Un Render già sveglio (ha risposto bene da meno
+così chi torna all'app anche dopo minuti lo trova sveglio; se però Render
+risponde 503 (per la sua staffetta la VM è su: per esempio il telefono era
+offline durante la prova) la pausa finisce e la richiesta dopo riprova la VM.
+Prova e risvegli usano un client HTTP proprio, non quello delle schermate. Gli
+errori di richieste partite prima del primo errore non contano. Un Render già sveglio (ha risposto bene da meno
 di 10 minuti) si usa anche al primo errore: non c'è niente da svegliare e la
 staffetta, qui sotto, decide se usare HERE. Render resta il preferito per 5
 minuti solo se ha risposto davvero (codice sotto 500); se risponde 503 (per

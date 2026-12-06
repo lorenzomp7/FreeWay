@@ -323,6 +323,14 @@ void main() {
         var now = DateTime(2026, 12, 6, 10);
         final asked = <String>[];
         final never = Completer<http.Response>();
+        final client = MockClient((request) async {
+          asked.add('${request.url.origin}${request.url.path}');
+          if (request.url.origin == vm) return never.future;
+          if (request.url.path == '/health') {
+            return http.Response('{"ok":true}', 200);
+          }
+          return busyPoints(request);
+        });
         final endpoints = ApiEndpoints(
           [vm, render],
           // Orologio finto e conferma lunga: il secondo errore arriva con la
@@ -331,18 +339,12 @@ void main() {
           confirm: const Duration(seconds: 30),
           wakeTimeout: ApiEndpoints.defaultWakeTimeout,
           clock: () => now,
+          probeClient: client,
         );
         final service = TrafficService(
           token: () async => 'token-di-prova',
           endpoints: endpoints,
-          client: MockClient((request) async {
-            asked.add('${request.url.origin}${request.url.path}');
-            if (request.url.origin == vm) return never.future;
-            if (request.url.path == '/health') {
-              return http.Response('{"ok":true}', 200);
-            }
-            return busyPoints(request);
-          }),
+          client: client,
         );
 
         // Primo errore della VM: niente Render, i percorsi restano come sono.
@@ -390,7 +392,11 @@ void main() {
           return http.Response('Riserva in attesa', 503);
         });
         var now = DateTime(2026, 12, 6, 10);
-        final endpoints = ApiEndpoints([vm, render], clock: () => now);
+        final endpoints = ApiEndpoints(
+          [vm, render],
+          clock: () => now,
+          probeClient: client,
+        );
         final traffic = TrafficService(
           token: () async => 'token-di-prova',
           client: client,

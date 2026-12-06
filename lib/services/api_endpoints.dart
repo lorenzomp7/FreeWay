@@ -46,7 +46,9 @@ const String kApiBackupUrl = _envBackup.length > 0
 /// - **Pausa della VM**: dopo il secondo colpo, per [primaryRetry] la VM non
 ///   si riprova a ogni richiesta: si va dritti alle riserve (e quelle
 ///   addormentate cominciano subito a svegliarsi) e, se nessuna è
-///   utilizzabile, l'errore arriva subito, senza attese. Poi si riprova.
+///   utilizzabile, l'errore arriva subito, senza attese. Poi si riprova. Se
+///   intanto una riserva risponde 503 (per la staffetta di Render la VM è
+///   su) la pausa finisce subito.
 /// - **Preferenza**: una riserva che risponde davvero (codice sotto 500) resta
 ///   la prima per [stick], poi si riprova il principale. Se invece risponde
 ///   503 (staffetta di Render in attesa perché la VM è tornata, tetto del
@@ -79,7 +81,9 @@ class ApiEndpoints {
     this.wakeWait = ApiEndpoints.defaultWakeWait,
     this.awakeFor = ApiEndpoints.defaultAwakeFor,
     DateTime Function()? clock,
-  }) : urls = [
+    http.Client? probeClient,
+  }) : _probeClient = probeClient,
+       urls = [
          for (final u in urls)
            if (u.isNotEmpty) u,
        ],
@@ -93,11 +97,18 @@ class ApiEndpoints {
   );
 
   /// [shared] per gli indirizzi predefiniti; per altri indirizzi (i test)
-  /// un'istanza nuova, senza risveglio.
-  factory ApiEndpoints.forUrls(String baseUrl, String backupUrl) =>
-      baseUrl == kApiUrl && backupUrl == kApiBackupUrl
+  /// un'istanza nuova, senza risveglio, che fa la prova della VM con
+  /// [probeClient] (il client finto del test). [shared] usa sempre il suo.
+  factory ApiEndpoints.forUrls(
+    String baseUrl,
+    String backupUrl, {
+    http.Client? probeClient,
+  }) => baseUrl == kApiUrl && backupUrl == kApiBackupUrl
       ? shared
-      : ApiEndpoints(baseUrl.isEmpty ? const [] : [baseUrl, backupUrl]);
+      : ApiEndpoints(
+          baseUrl.isEmpty ? const [] : [baseUrl, backupUrl],
+          probeClient: probeClient,
+        );
 
   /// Dopo il primo errore della VM, quanto si aspetta prima di riprovarla
   /// (confirmMs di BoatRadar).
@@ -143,6 +154,13 @@ class ApiEndpoints {
   /// Per quanto una riserva resta sveglia dopo una risposta riuscita.
   final Duration awakeFor;
   final DateTime Function() _clock;
+
+  /// Client della prova della VM e dei risvegli: di ApiEndpoints, non della
+  /// richiesta, così il dispose di una schermata (che chiude il client del
+  /// suo servizio) non fa fallire la prova e non fa contare la VM come giù.
+  /// Si crea alla prima prova o al primo risveglio; i test passano il loro.
+  http.Client? _probeClient;
+  http.Client get _ownClient => _probeClient ??= http.Client();
 
   int _preferred = 0;
   DateTime? _until;
@@ -192,9 +210,8 @@ class ApiEndpoints {
   /// Un errore della VM in una richiesta partita all'ora [started].
   /// Restituisce true se si usano solo le riserve già sveglie (primo colpo,
   /// o errore che non conta), false se è il secondo colpo (pausa della VM,
-  /// riserve con risveglio). [client] serve alla prova in sottofondo e ai
-  /// risvegli.
-  bool _primaryFailed(DateTime started, http.Client client) {
+  /// riserve con risveglio).
+  bool _primaryFailed(DateTime started) {
     final now = _clock();
     // VM già in pausa: errore di una richiesta partita prima.
     if (_primaryPaused(now)) return false;
@@ -208,32 +225,32 @@ class ApiEndpoints {
       if (started.isBefore(strike) || now.isBefore(strike.add(confirm))) {
         return true;
       }
-      _secondStrike(client);
+      _secondStrike();
       return false;
     }
     _firstStrikeAt = now;
-    _scheduleProbe(client);
+    _scheduleProbe();
     return true;
   }
 
   /// Secondo colpo: pausa della VM e risveglio subito delle riserve
   /// addormentate (gli stessi risvegli, uno per riserva, che le richieste
   /// aspettano al massimo [wakeWait]).
-  void _secondStrike(http.Client client) {
+  void _secondStrike() {
     _cancelProbe();
     _firstStrikeAt = null;
     _primaryFailedAt = _clock();
     if (wakeTimeout == null) return;
     for (final url in urls.skip(1)) {
-      if (!_isAwake(url)) _wakes[url] ??= _wake(client, url);
+      if (!_isAwake(url)) _wakes[url] ??= _wake(url);
     }
   }
 
   /// La prova in sottofondo parte [confirm] dopo il primo colpo.
-  void _scheduleProbe(http.Client client) {
+  void _scheduleProbe() {
     if (_probing) return;
     _cancelProbe();
-    _probeTimer = Timer(confirm, () => _probe(client));
+    _probeTimer = Timer(confirm, _probe);
   }
 
   void _cancelProbe() {
@@ -241,19 +258,21 @@ class ApiEndpoints {
     _probeTimer = null;
   }
 
-  /// Un `GET <vm>/health` in sottofondo, con il client della richiesta che
-  /// ha fatto il primo colpo (se intanto è stato chiuso la prova fallisce e
-  /// conta come secondo colpo, come farebbe la richiesta dopo). Il risultato
-  /// vale solo se il colpo è ancora quello: una richiesta vera può aver già
-  /// deciso. Nessun errore esce da qui.
-  void _probe(http.Client client) {
+  /// Un `GET <vm>/health` in sottofondo, con il client proprio
+  /// ([_ownClient]). Il risultato vale solo se il colpo è ancora quello: una
+  /// richiesta vera può aver già deciso. Nessun errore esce da qui.
+  void _probe() {
     _probeTimer = null;
     final strike = _firstStrikeAt;
     if (strike == null || _primaryPaused(_clock())) return;
+    // Indirizzo e client prima di segnare la prova in corso: se qui qualcosa
+    // lanciasse, _probing non resterebbe true per sempre.
+    final uri = _healthUri(urls.first);
+    final client = _ownClient;
     _probing = true;
     unawaited(
       client
-          .get(_healthUri(urls.first))
+          .get(uri)
           .timeout(primaryTimeout)
           .then(_healthOk, onError: (Object _) => false)
           .then((ok) {
@@ -262,13 +281,13 @@ class ApiEndpoints {
             if (current != strike) {
               // Deciso intanto da una richiesta vera; un colpo nuovo arrivato
               // durante la prova (non ne aveva una sua) ha la sua prova.
-              if (current != null) _scheduleProbe(client);
+              if (current != null) _scheduleProbe();
               return;
             }
             if (ok) {
               _primaryAnswered();
             } else {
-              _secondStrike(client);
+              _secondStrike();
             }
           })
           .catchError((Object _) {
@@ -354,7 +373,7 @@ class ApiEndpoints {
       if (!isPrimary) {
         if (onlyAwake) {
           if (!_isAwake(url)) continue;
-        } else if (!await _ready(client, url)) {
+        } else if (!await _ready(url)) {
           continue;
         }
       }
@@ -366,7 +385,7 @@ class ApiEndpoints {
             .timeout(wait);
         final status = response.statusCode;
         if (isServerDown(status)) {
-          if (isPrimary) onlyAwake = _primaryFailed(now, client);
+          if (isPrimary) onlyAwake = _primaryFailed(now);
           if (!last) {
             error = http.ClientException('HTTP $status');
             continue;
@@ -380,6 +399,10 @@ class ApiEndpoints {
           // niente preferenza, e la VM si prova se è ancora in lista.
           _preferred = 0;
           _until = null;
+          // VM esclusa da questa richiesta (in pausa o in conferma): per
+          // Render è su (per esempio il telefono era offline durante la
+          // prova), quindi via pausa e colpi, e la richiesta dopo la riprova.
+          if (skipPrimary) _primaryAnswered();
           if (!last) {
             error = http.ClientException('HTTP $status');
             continue;
@@ -388,7 +411,7 @@ class ApiEndpoints {
         if (status < 500) succeeded(url);
         return response;
       } catch (e) {
-        if (isPrimary) onlyAwake = _primaryFailed(now, client);
+        if (isPrimary) onlyAwake = _primaryFailed(now);
         error = e;
       }
     }
@@ -398,22 +421,22 @@ class ApiEndpoints {
   /// La riserva [url] si può usare adesso: senza risveglio sempre; se è
   /// sveglia subito; altrimenti aspetta al massimo [wakeWait] il risveglio in
   /// corso (avviandolo se non c'è).
-  Future<bool> _ready(http.Client client, String url) {
+  Future<bool> _ready(String url) {
     if (wakeTimeout == null || _isAwake(url)) return Future.value(true);
-    return _wakes[url] ??= _wake(client, url);
+    return _wakes[url] ??= _wake(url);
   }
 
-  /// Un `GET <url>/health` di risveglio con tempo massimo [wakeTimeout].
-  /// Usa il client della richiesta che l'ha avviato: se viene chiuso (dispose)
-  /// il risveglio fallisce e la richiesta dopo ne avvia un altro.
+  /// Un `GET <url>/health` di risveglio con tempo massimo [wakeTimeout], con
+  /// il client proprio ([_ownClient]): il dispose di una schermata non lo
+  /// interrompe. Se fallisce, la richiesta dopo ne avvia un altro.
   ///
   /// Il risultato si aspetta al massimo [wakeWait] da quando il risveglio
   /// parte, e quel risultato vale per tutti: chi arriva quando l'attesa è già
   /// finita trova false e salta la riserva subito. Il risveglio intanto
   /// continua; quando finisce si toglie da [_wakes]: se è riuscito la riserva
   /// è sveglia, se è fallito la richiesta dopo ne avvia un altro.
-  Future<bool> _wake(http.Client client, String url) {
-    final inner = client
+  Future<bool> _wake(String url) {
+    final inner = _ownClient
         .get(_healthUri(url))
         .timeout(wakeTimeout!)
         .then((r) => r.statusCode == 200, onError: (Object _) => false)

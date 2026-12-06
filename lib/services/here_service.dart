@@ -29,7 +29,9 @@ class HereService {
     http.Client? client,
     TokenProvider token = accountToken,
     ApiEndpoints? endpoints,
-  }) : _endpoints = endpoints ?? ApiEndpoints.forUrls(baseUrl, backupUrl),
+  }) : _endpoints =
+           endpoints ??
+           ApiEndpoints.forUrls(baseUrl, backupUrl, probeClient: client),
        _client = client ?? http.Client(),
        _token = token;
 

@@ -22,11 +22,11 @@ void main() {
 
   test('con la VM che risponde Render non si chiama', () async {
     final asked = <String>[];
-    final endpoints = ApiEndpoints([vm, render]);
     final client = MockClient((r) async {
       asked.add(r.url.origin);
       return http.Response('ok', 200);
     });
+    final endpoints = ApiEndpoints([vm, render], probeClient: client);
     final response = await endpoints.get(client, (b) => Uri.parse('$b/health'));
     expect(response.statusCode, 200);
     expect(asked, [vm]);
@@ -38,7 +38,6 @@ void main() {
       var now = DateTime(2026, 12, 1, 10);
       final asked = <String>[];
       var vmDown = true;
-      final endpoints = ApiEndpoints([vm, render], clock: () => now);
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         if (r.url.origin == vm && vmDown) {
@@ -46,6 +45,7 @@ void main() {
         }
         return http.Response('ok', 200);
       });
+      final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route')));
 
@@ -82,11 +82,6 @@ void main() {
     () async {
       var now = DateTime(2026, 12, 1, 10);
       final asked = <String>[];
-      final endpoints = ApiEndpoints(
-        [vm, render],
-        primaryTimeout: const Duration(milliseconds: 50),
-        clock: () => now,
-      );
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         if (r.url.origin == vm) {
@@ -94,6 +89,12 @@ void main() {
         }
         return http.Response('ok', 200);
       });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        primaryTimeout: const Duration(milliseconds: 50),
+        clock: () => now,
+        probeClient: client,
+      );
       expect(
         await outcome(endpoints.get(client, (b) => Uri.parse(b))),
         isA<TimeoutException>(),
@@ -104,11 +105,11 @@ void main() {
       expect(asked, [vm, vm, render]);
 
       var refusedNow = DateTime(2026, 12, 1, 10);
-      final refused = ApiEndpoints([vm, render], clock: () => refusedNow);
       final failing = MockClient((r) async {
         if (r.url.origin == vm) throw http.ClientException('Connection refused');
         return http.Response('ok', 200);
       });
+      final refused = ApiEndpoints([vm, render], clock: () => refusedNow, probeClient: failing);
       expect(
         await outcome(refused.get(failing, (b) => Uri.parse(b))),
         isA<http.ClientException>(),
@@ -121,11 +122,11 @@ void main() {
   test('rifiuti veri (accesso, tetti) non passano a Render', () async {
     for (final code in [400, 401, 403, 429, 503]) {
       final asked = <String>[];
-      final endpoints = ApiEndpoints([vm, render]);
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         return http.Response('no', code);
       });
+      final endpoints = ApiEndpoints([vm, render], probeClient: client);
       final response = await endpoints.get(client, (b) => Uri.parse(b));
       expect(response.statusCode, code);
       expect(asked, [vm], reason: 'HTTP $code');
@@ -134,8 +135,8 @@ void main() {
 
   test('nessuno risponde: errore; senza indirizzi: spento', () async {
     var now = DateTime(2026, 12, 1, 10);
-    final endpoints = ApiEndpoints([vm, render], clock: () => now);
     final client = MockClient((_) async => throw http.ClientException('giù'));
+    final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
     for (var i = 0; i < 2; i++) {
       await expectLater(
         endpoints.get(client, (b) => Uri.parse(b)),
@@ -147,8 +148,8 @@ void main() {
     // Entrambi 500: al secondo errore della VM si restituisce quello di
     // Render, l'ultimo server.
     var both500Now = DateTime(2026, 12, 1, 10);
-    final both500 = ApiEndpoints([vm, render], clock: () => both500Now);
     final down = MockClient((_) async => http.Response('x', 500));
+    final both500 = ApiEndpoints([vm, render], clock: () => both500Now, probeClient: down);
     expect(
       await outcome(both500.get(down, (b) => Uri.parse(b))),
       isA<http.ClientException>(),
@@ -161,7 +162,6 @@ void main() {
     var now = DateTime(2026, 12, 6, 10);
     final asked = <String>[];
     var vmDown = true;
-    final endpoints = ApiEndpoints([vm, render], clock: () => now);
     final client = MockClient((r) async {
       asked.add(r.url.origin);
       if (r.url.origin == vm && vmDown) {
@@ -169,6 +169,7 @@ void main() {
       }
       return http.Response('ok', 200);
     });
+    final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -210,11 +211,6 @@ void main() {
     var now = DateTime(2026, 12, 6, 10);
     final asked = <String>[];
     var vmDown = true;
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-      clock: () => now,
-    );
     final client = MockClient((r) async {
       asked.add('${r.url.origin}${r.url.path}');
       if (r.url.origin == vm && vmDown) {
@@ -222,6 +218,12 @@ void main() {
       }
       return http.Response('{"ok":true}', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      clock: () => now,
+      probeClient: client,
+    );
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -250,12 +252,12 @@ void main() {
   test('Render che risponde 503 non diventa il server preferito', () async {
     var now = DateTime(2026, 12, 6, 10);
     final asked = <String>[];
-    final endpoints = ApiEndpoints([vm, render], clock: () => now);
     final client = MockClient((r) async {
       asked.add(r.url.origin);
       if (r.url.origin == vm) return http.Response('Bad Gateway', 502);
       return http.Response('Riserva in attesa', 503);
     });
+    final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse(b)));
 
@@ -278,7 +280,6 @@ void main() {
       final asked = <String>[];
       var vmDown = true;
       var renderWaiting = false;
-      final endpoints = ApiEndpoints([vm, render], clock: () => now);
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         if (r.url.origin == vm) {
@@ -290,6 +291,7 @@ void main() {
             ? http.Response('Riserva in attesa', 503)
             : http.Response('ok', 200);
       });
+      final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse(b)));
 
@@ -320,31 +322,33 @@ void main() {
       var now = DateTime(2026, 12, 6, 10);
       final asked = <String>[];
       var vmDown = true;
-      final endpoints = ApiEndpoints([vm, render], clock: () => now);
-      // Render risponde 503 (staffetta in attesa): nessuna preferenza, così
-      // si vede solo la pausa della VM.
+      // Render risponde 500: nessuna preferenza e nessuna fine della pausa
+      // (che un suo 503 darebbe), così si vede solo la pausa della VM.
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         if (r.url.origin == vm) {
           if (vmDown) throw http.ClientException('Connection refused');
           return http.Response('ok', 200);
         }
-        return http.Response('Riserva in attesa', 503);
+        return http.Response('Errore', 500);
       });
+      final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse(b)));
 
       expect(await ask(), isA<http.ClientException>());
       now = now.add(const Duration(seconds: 4));
-      expect(await ask(), 503);
+      expect(await ask(), 500);
       expect(asked, [vm, vm, render]);
 
       // Nei 60 s dopo il secondo errore la VM non si prova.
       asked.clear();
-      now = now.add(const Duration(seconds: 59));
+      now = now.add(const Duration(seconds: 30));
+      expect(await ask(), 500);
+      now = now.add(const Duration(seconds: 29));
       vmDown = false;
-      expect(await ask(), 503);
-      expect(asked, [render]);
+      expect(await ask(), 500);
+      expect(asked, [render, render]);
 
       // Poi si riprova e, se risponde, si torna lì.
       asked.clear();
@@ -354,14 +358,93 @@ void main() {
     },
   );
 
+  test(
+    'Render che risponde 503 con la VM in pausa: la pausa finisce e la richiesta dopo riprova la VM',
+    () async {
+      var now = DateTime(2026, 12, 6, 10);
+      final asked = <String>[];
+      var vmDown = true;
+      final client = MockClient((r) async {
+        asked.add(r.url.origin);
+        if (r.url.origin == vm) {
+          if (vmDown) throw http.ClientException('Connection refused');
+          return http.Response('ok', 200);
+        }
+        return http.Response('Riserva in attesa', 503);
+      });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        clock: () => now,
+        probeClient: client,
+      );
+      Future<Object?> ask() =>
+          outcome(endpoints.get(client, (b) => Uri.parse(b)));
+
+      // Due errori della VM: pausa. Nella stessa richiesta la VM è stata
+      // provata, quindi il 503 di Render non toglie la pausa.
+      expect(await ask(), isA<http.ClientException>());
+      now = now.add(const Duration(seconds: 4));
+      expect(await ask(), 503);
+
+      // VM in pausa e telefono di nuovo in rete: Render, che vede la VM su,
+      // risponde 503. La pausa finisce.
+      asked.clear();
+      vmDown = false;
+      now = now.add(const Duration(seconds: 10));
+      expect(await ask(), 503);
+      expect(asked, [render]);
+
+      // La richiesta dopo (ancora dentro i 60 s) riprova la VM.
+      asked.clear();
+      now = now.add(const Duration(seconds: 1));
+      expect(await ask(), 200);
+      expect(asked, [vm]);
+    },
+  );
+
+  test(
+    'Prova e risvegli usano il client proprio, non quello della richiesta',
+    () async {
+      final asked = <String>[];
+      final probed = <String>[];
+      // Il client della richiesta (quello di una schermata) dà solo errori,
+      // come dopo un dispose; quello della prova raggiunge la VM.
+      final client = MockClient((r) async {
+        asked.add('${r.url.origin}${r.url.path}');
+        throw http.ClientException('Client is already closed');
+      });
+      final probe = MockClient((r) async {
+        probed.add('${r.url.origin}${r.url.path}');
+        return http.Response('{"ok":true}', 200);
+      });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        confirm: const Duration(milliseconds: 50),
+        primaryTimeout: const Duration(milliseconds: 200),
+        wakeTimeout: const Duration(seconds: 5),
+        probeClient: probe,
+      );
+      expect(
+        await outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route'))),
+        isA<http.ClientException>(),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // La prova è passata dal client proprio e la VM risponde: niente
+      // pausa, niente risveglio di Render.
+      expect(probed, ['$vm/health']);
+      expect(asked, ['$vm/here/route']);
+      expect(endpoints.order, [vm, render]);
+    },
+  );
+
   test('Senza riserve utilizzabili l\'errore arriva subito', () async {
     var now = DateTime(2026, 12, 6, 10);
     var calls = 0;
-    final endpoints = ApiEndpoints([vm], clock: () => now);
     final client = MockClient((_) async {
       calls++;
       throw http.ClientException('Connection refused');
     });
+    final endpoints = ApiEndpoints([vm], clock: () => now, probeClient: client);
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse(b)));
 
@@ -387,14 +470,15 @@ void main() {
 
   test('Con la VM che risponde Render non si sveglia mai', () async {
     final asked = <String>[];
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-    );
     final client = MockClient((r) async {
       asked.add('${r.url.origin}${r.url.path}');
       return http.Response('ok', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      probeClient: client,
+    );
     for (var i = 0; i < 3; i++) {
       await endpoints.get(client, (b) => Uri.parse('$b/here/route'));
     }
@@ -403,15 +487,16 @@ void main() {
 
   test('Primo errore della VM: la richiesta non sveglia Render', () async {
     final asked = <String>[];
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-    );
     final client = MockClient((r) async {
       asked.add('${r.url.origin}${r.url.path}');
       if (r.url.origin == vm) throw http.ClientException('Connection reset');
       return http.Response('{"ok":true}', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      probeClient: client,
+    );
     expect(
       await outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route'))),
       isA<http.ClientException>(),
@@ -429,18 +514,19 @@ void main() {
       var now = DateTime(2026, 12, 6, 10);
       final wake = Completer<http.Response>();
       final asked = <String>[];
-      final endpoints = ApiEndpoints(
-        [vm, render],
-        wakeTimeout: const Duration(seconds: 5),
-        wakeWait: const Duration(milliseconds: 50),
-        clock: () => now,
-      );
       final client = MockClient((r) async {
         asked.add('${r.url.origin}${r.url.path}');
         if (r.url.origin == vm) throw http.ClientException('Connection refused');
         if (r.url.path == '/health') return wake.future;
         return http.Response('ok', 200);
       });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        wakeTimeout: const Duration(seconds: 5),
+        wakeWait: const Duration(milliseconds: 50),
+        clock: () => now,
+        probeClient: client,
+      );
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route')));
 
@@ -470,16 +556,17 @@ void main() {
     () async {
       var now = DateTime(2026, 12, 6, 10);
       final asked = <String>[];
-      final endpoints = ApiEndpoints(
-        [vm, render],
-        wakeTimeout: const Duration(seconds: 5),
-        clock: () => now,
-      );
       final client = MockClient((r) async {
         asked.add('${r.url.origin}${r.url.path}');
         if (r.url.origin == vm) return http.Response('Bad Gateway', 502);
         return http.Response('{"ok":true}', 200);
       });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        wakeTimeout: const Duration(seconds: 5),
+        clock: () => now,
+        probeClient: client,
+      );
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route')));
 
@@ -500,12 +587,6 @@ void main() {
     final wake = Completer<http.Response>();
     var health = 0;
     var served = 0;
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-      wakeWait: const Duration(milliseconds: 300),
-      clock: () => now,
-    );
     final client = MockClient((r) async {
       if (r.url.origin == vm) throw http.ClientException('Connection refused');
       if (r.url.path == '/health') {
@@ -515,6 +596,13 @@ void main() {
       served++;
       return http.Response('ok', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      wakeWait: const Duration(milliseconds: 300),
+      clock: () => now,
+      probeClient: client,
+    );
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -548,12 +636,6 @@ void main() {
     var now = DateTime(2026, 12, 6, 10);
     var health = 0;
     var renderAwake = false;
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-      wakeWait: const Duration(milliseconds: 200),
-      clock: () => now,
-    );
     final client = MockClient((r) async {
       if (r.url.origin == vm) throw http.ClientException('Connection refused');
       if (r.url.path == '/health') {
@@ -562,6 +644,13 @@ void main() {
       }
       return http.Response('{"ok":true}', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      wakeWait: const Duration(milliseconds: 200),
+      clock: () => now,
+      probeClient: client,
+    );
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -582,16 +671,17 @@ void main() {
   test('Sveglia per 10 minuti, rinnovata da ogni risposta riuscita', () async {
     var now = DateTime(2026, 12, 6, 10);
     var health = 0;
-    final endpoints = ApiEndpoints(
-      [vm, render],
-      wakeTimeout: const Duration(seconds: 5),
-      clock: () => now,
-    );
     final client = MockClient((r) async {
       if (r.url.origin == vm) throw http.ClientException('Connection refused');
       if (r.url.path == '/health') health++;
       return http.Response('{"ok":true}', 200);
     });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      wakeTimeout: const Duration(seconds: 5),
+      clock: () => now,
+      probeClient: client,
+    );
     Future<Object?> ask() =>
         outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -625,13 +715,6 @@ void main() {
     () async {
       final wake = Completer<http.Response>();
       final asked = <String>[];
-      final endpoints = ApiEndpoints(
-        [vm, render],
-        confirm: const Duration(milliseconds: 50),
-        primaryTimeout: const Duration(milliseconds: 200),
-        wakeTimeout: const Duration(seconds: 5),
-        wakeWait: const Duration(milliseconds: 50),
-      );
       final client = MockClient((r) async {
         asked.add('${r.url.origin}${r.url.path}');
         if (r.url.origin == vm) {
@@ -644,6 +727,14 @@ void main() {
         if (r.url.path == '/health') return wake.future;
         return http.Response('{"ok":true}', 200);
       });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        confirm: const Duration(milliseconds: 50),
+        primaryTimeout: const Duration(milliseconds: 200),
+        wakeTimeout: const Duration(seconds: 5),
+        wakeWait: const Duration(milliseconds: 50),
+        probeClient: client,
+      );
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -668,12 +759,6 @@ void main() {
     'Prova in sottofondo che riesce: colpi azzerati e Render mai contattato',
     () async {
       final asked = <String>[];
-      final endpoints = ApiEndpoints(
-        [vm, render],
-        confirm: const Duration(milliseconds: 50),
-        primaryTimeout: const Duration(milliseconds: 200),
-        wakeTimeout: const Duration(seconds: 5),
-      );
       final client = MockClient((r) async {
         asked.add('${r.url.origin}${r.url.path}');
         if (r.url.origin == vm && r.url.path == '/health') {
@@ -682,6 +767,13 @@ void main() {
         if (r.url.origin == vm) throw http.ClientException('Connection reset');
         return http.Response('{"ok":true}', 200);
       });
+      final endpoints = ApiEndpoints(
+        [vm, render],
+        confirm: const Duration(milliseconds: 50),
+        primaryTimeout: const Duration(milliseconds: 200),
+        wakeTimeout: const Duration(seconds: 5),
+        probeClient: client,
+      );
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/search')));
 
@@ -708,18 +800,19 @@ void main() {
     () async {
       var now = DateTime(2026, 12, 6, 10);
       final asked = <String>[];
+      final client = MockClient((r) async {
+        asked.add('${r.url.origin}${r.url.path}');
+        if (r.url.origin == vm) throw http.ClientException('Connection refused');
+        return http.Response('{"ok":true}', 200);
+      });
       final endpoints = ApiEndpoints(
         [vm, render],
         confirm: const Duration(milliseconds: 50),
         primaryTimeout: const Duration(milliseconds: 200),
         wakeTimeout: const Duration(seconds: 5),
         clock: () => now,
+        probeClient: client,
       );
-      final client = MockClient((r) async {
-        asked.add('${r.url.origin}${r.url.path}');
-        if (r.url.origin == vm) throw http.ClientException('Connection refused');
-        return http.Response('{"ok":true}', 200);
-      });
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse('$b/here/route')));
 
@@ -745,7 +838,6 @@ void main() {
       final slow = Completer<http.Response>();
       var vmCalls = 0;
       var vmUp = false;
-      final endpoints = ApiEndpoints([vm, render], clock: () => now);
       final client = MockClient((r) async {
         asked.add(r.url.origin);
         if (r.url.origin == vm) {
@@ -756,6 +848,7 @@ void main() {
         }
         return http.Response('Riserva in attesa', 503);
       });
+      final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
       Future<Object?> ask() =>
           outcome(endpoints.get(client, (b) => Uri.parse(b)));
 
