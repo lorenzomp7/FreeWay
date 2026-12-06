@@ -320,13 +320,17 @@ void main() {
         // Con i tempi predefiniti di TrafficService e il risveglio acceso: la
         // VM non risponde mai, Render sì. Prima il tempo di annotate (3 s) era
         // più corto di quello della VM (4 s) e Render non si provava mai.
+        var now = DateTime(2026, 12, 6, 10);
         final asked = <String>[];
         final never = Completer<http.Response>();
         final endpoints = ApiEndpoints(
           [vm, render],
-          // Il secondo errore subito, senza aspettare i 3 s di conferma.
-          confirm: Duration.zero,
+          // Orologio finto e conferma lunga: il secondo errore arriva con la
+          // seconda annotate, e la prova in sottofondo (timer vero di 30 s)
+          // non parte: si annulla al secondo colpo.
+          confirm: const Duration(seconds: 30),
           wakeTimeout: ApiEndpoints.defaultWakeTimeout,
+          clock: () => now,
         );
         final service = TrafficService(
           token: () async => 'token-di-prova',
@@ -349,6 +353,7 @@ void main() {
 
         // Secondo errore: VM (2 s), risveglio di Render, Render.
         asked.clear();
+        now = now.add(const Duration(seconds: 31));
         final routes = [route()];
         final watch = Stopwatch()..start();
         await service.annotate(routes, walking: true);
@@ -384,7 +389,8 @@ void main() {
           }
           return http.Response('Riserva in attesa', 503);
         });
-        final endpoints = ApiEndpoints([vm, render], confirm: Duration.zero);
+        var now = DateTime(2026, 12, 6, 10);
+        final endpoints = ApiEndpoints([vm, render], clock: () => now);
         final traffic = TrafficService(
           token: () async => 'token-di-prova',
           client: client,
@@ -402,10 +408,11 @@ void main() {
         await traffic.annotate([route()], walking: true);
         expect(asked, [vm]);
 
-        // Secondo errore, da HereService: è di fila solo perché lo stato è
-        // condiviso (con un'istanza sua sarebbe il primo e Render non si
-        // proverebbe).
+        // Secondo errore, da HereService dopo i 3 s di conferma: è di fila
+        // solo perché lo stato è condiviso (con un'istanza sua sarebbe il
+        // primo e Render non si proverebbe).
         asked.clear();
+        now = now.add(const Duration(seconds: 4));
         expect(await here.search('loggia', const LatLng(45.54, 10.22)), isEmpty);
         expect(asked, [vm, render]);
 

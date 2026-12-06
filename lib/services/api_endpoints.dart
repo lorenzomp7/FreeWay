@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
@@ -28,16 +29,23 @@ const String kApiBackupUrl = _envBackup.length > 0
 ///   lascia solo al secondo errore di fila. Al primo la richiesta non va a
 ///   Render (né lo sveglia) e fallisce: l'app usa i servizi gratuiti di
 ///   sempre. Per [confirm] dopo il primo colpo le richieste non provano né la
-///   VM né Render e falliscono subito; poi la VM si riprova: se risponde i
-///   colpi si azzerano, se sbaglia ancora entro [primaryRetry] dal primo colpo
-///   si passa alla riserva. Più errori insieme (richieste partite prima del
-///   primo colpo) contano una volta sola. Eccezione: una riserva già sveglia
-///   (ha risposto bene da meno di [awakeFor]) si usa anche al primo colpo,
+///   VM né Render e falliscono subito. Allo scadere di [confirm] parte in
+///   sottofondo una sola prova `GET <vm>/health` (tempo massimo
+///   [primaryTimeout], come il giro automatico di BoatRadar): se la VM
+///   risponde 200 con `"ok": true` i colpi si azzerano; altrimenti è il
+///   secondo colpo, e l'utente che torna (anche dopo minuti) trova la VM già
+///   in pausa e Render già sveglio o in risveglio. Anche una richiesta vera
+///   che sbaglia dopo [confirm] è il secondo colpo (entro [primaryRetry] dal
+///   primo: oltre, se la prova non ha deciso, l'errore torna isolato). Gli
+///   errori di richieste partite prima del primo colpo, o arrivati nella sua
+///   stessa ondata, non contano. Eccezione: una riserva già sveglia (ha
+///   risposto bene da meno di [awakeFor]) si usa anche al primo colpo,
 ///   perché non c'è niente da svegliare e la staffetta di Render
 ///   (tools/traffic-worker/standby.mjs) le fa usare HERE solo se anche lei
 ///   vede la VM giù.
 /// - **Pausa della VM**: dopo il secondo colpo, per [primaryRetry] la VM non
-///   si riprova a ogni richiesta: si va dritti alle riserve e, se nessuna è
+///   si riprova a ogni richiesta: si va dritti alle riserve (e quelle
+///   addormentate cominciano subito a svegliarsi) e, se nessuna è
 ///   utilizzabile, l'errore arriva subito, senza attese. Poi si riprova.
 /// - **Preferenza**: una riserva che risponde davvero (codice sotto 500) resta
 ///   la prima per [stick], poi si riprova il principale. Se invece risponde
@@ -114,10 +122,12 @@ class ApiEndpoints {
   /// Quanto resta in uso la riserva dopo che ha risposto.
   final Duration stick;
 
-  /// Tempo massimo per il principale quando c'è una riserva da provare.
+  /// Tempo massimo per il principale quando c'è una riserva da provare, e
+  /// della prova della VM in sottofondo.
   final Duration primaryTimeout;
 
-  /// Dopo il primo errore della VM, per quanto non si prova nessun server.
+  /// Dopo il primo errore della VM, per quanto non si prova nessun server;
+  /// allo scadere parte la prova della VM in sottofondo.
   final Duration confirm;
 
   /// Dopo il secondo errore della VM, per quanto si va dritti alle riserve.
@@ -149,6 +159,11 @@ class ApiEndpoints {
   /// Risvegli in corso, uno per riserva.
   final Map<String, Future<bool>> _wakes = {};
 
+  /// Prova della VM in sottofondo dopo il primo colpo: in attesa di
+  /// [confirm] ([_probeTimer]) o in corso ([_probing]). Una alla volta.
+  Timer? _probeTimer;
+  bool _probing = false;
+
   bool get isEnabled => urls.isNotEmpty;
 
   /// I server nell'ordine in cui provarli adesso.
@@ -174,29 +189,114 @@ class ApiEndpoints {
     return awakeUntil != null && _clock().isBefore(awakeUntil);
   }
 
-  /// Un errore della VM. Restituisce true se è il primo colpo (allora si
-  /// usano solo le riserve già sveglie), false se è il secondo (pausa della
-  /// VM, riserve con risveglio).
-  bool _primaryFailed() {
+  /// Un errore della VM in una richiesta partita all'ora [started].
+  /// Restituisce true se si usano solo le riserve già sveglie (primo colpo,
+  /// o errore che non conta), false se è il secondo colpo (pausa della VM,
+  /// riserve con risveglio). [client] serve alla prova in sottofondo e ai
+  /// risvegli.
+  bool _primaryFailed(DateTime started, http.Client client) {
     final now = _clock();
     // VM già in pausa: errore di una richiesta partita prima.
     if (_primaryPaused(now)) return false;
     final strike = _firstStrikeAt;
-    if (strike != null) {
-      // Partita prima del primo colpo: conta una volta sola.
-      if (now.isBefore(strike.add(confirm))) return true;
-      if (now.isBefore(strike.add(primaryRetry))) {
-        _firstStrikeAt = null;
-        _primaryFailedAt = now;
-        return false;
+    // Il vincolo di [primaryRetry] resta solo per le richieste vere: di
+    // solito la prova in sottofondo decide pochi secondi dopo il primo colpo,
+    // ma se non ci è riuscita (timer fermo con l'app in background) un colpo
+    // vecchio non deve rendere «di fila» un errore isolato.
+    if (strike != null && now.isBefore(strike.add(primaryRetry))) {
+      // Partita prima del primo colpo, o nella sua stessa ondata: non conta.
+      if (started.isBefore(strike) || now.isBefore(strike.add(confirm))) {
+        return true;
       }
+      _secondStrike(client);
+      return false;
     }
     _firstStrikeAt = now;
+    _scheduleProbe(client);
     return true;
   }
 
-  /// La VM ha risposto: niente colpi, niente pausa.
+  /// Secondo colpo: pausa della VM e risveglio subito delle riserve
+  /// addormentate (gli stessi risvegli, uno per riserva, che le richieste
+  /// aspettano al massimo [wakeWait]).
+  void _secondStrike(http.Client client) {
+    _cancelProbe();
+    _firstStrikeAt = null;
+    _primaryFailedAt = _clock();
+    if (wakeTimeout == null) return;
+    for (final url in urls.skip(1)) {
+      if (!_isAwake(url)) _wakes[url] ??= _wake(client, url);
+    }
+  }
+
+  /// La prova in sottofondo parte [confirm] dopo il primo colpo.
+  void _scheduleProbe(http.Client client) {
+    if (_probing) return;
+    _cancelProbe();
+    _probeTimer = Timer(confirm, () => _probe(client));
+  }
+
+  void _cancelProbe() {
+    _probeTimer?.cancel();
+    _probeTimer = null;
+  }
+
+  /// Un `GET <vm>/health` in sottofondo, con il client della richiesta che
+  /// ha fatto il primo colpo (se intanto è stato chiuso la prova fallisce e
+  /// conta come secondo colpo, come farebbe la richiesta dopo). Il risultato
+  /// vale solo se il colpo è ancora quello: una richiesta vera può aver già
+  /// deciso. Nessun errore esce da qui.
+  void _probe(http.Client client) {
+    _probeTimer = null;
+    final strike = _firstStrikeAt;
+    if (strike == null || _primaryPaused(_clock())) return;
+    _probing = true;
+    unawaited(
+      client
+          .get(_healthUri(urls.first))
+          .timeout(primaryTimeout)
+          .then(_healthOk, onError: (Object _) => false)
+          .then((ok) {
+            _probing = false;
+            final current = _firstStrikeAt;
+            if (current != strike) {
+              // Deciso intanto da una richiesta vera; un colpo nuovo arrivato
+              // durante la prova (non ne aveva una sua) ha la sua prova.
+              if (current != null) _scheduleProbe(client);
+              return;
+            }
+            if (ok) {
+              _primaryAnswered();
+            } else {
+              _secondStrike(client);
+            }
+          })
+          .catchError((Object _) {
+            _probing = false;
+          }),
+    );
+  }
+
+  /// La /health di un server: `/health` al posto del percorso dell'indirizzo.
+  static Uri _healthUri(String base) =>
+      Uri.parse(base).replace(path: '/health');
+
+  /// La VM è su solo se /health risponde 200 con `"ok": true`, come per la
+  /// staffetta di Render e la sentinella: una pagina di errore del proxy con
+  /// 200 conta come giù.
+  static bool _healthOk(http.Response response) {
+    if (response.statusCode != 200) return false;
+    try {
+      final data = jsonDecode(response.body);
+      return data is Map && data['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// La VM ha risposto: niente colpi, niente pausa, nessuna prova in attesa.
   void _primaryAnswered() {
+    _cancelProbe();
     _firstStrikeAt = null;
     _primaryFailedAt = null;
   }
@@ -266,7 +366,7 @@ class ApiEndpoints {
             .timeout(wait);
         final status = response.statusCode;
         if (isServerDown(status)) {
-          if (isPrimary) onlyAwake = _primaryFailed();
+          if (isPrimary) onlyAwake = _primaryFailed(now, client);
           if (!last) {
             error = http.ClientException('HTTP $status');
             continue;
@@ -288,7 +388,7 @@ class ApiEndpoints {
         if (status < 500) succeeded(url);
         return response;
       } catch (e) {
-        if (isPrimary) onlyAwake = _primaryFailed();
+        if (isPrimary) onlyAwake = _primaryFailed(now, client);
         error = e;
       }
     }
@@ -314,7 +414,7 @@ class ApiEndpoints {
   /// è sveglia, se è fallito la richiesta dopo ne avvia un altro.
   Future<bool> _wake(http.Client client, String url) {
     final inner = client
-        .get(Uri.parse('$url/health'))
+        .get(_healthUri(url))
         .timeout(wakeTimeout!)
         .then((r) => r.statusCode == 200, onError: (Object _) => false)
         .then((ok) {

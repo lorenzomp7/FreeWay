@@ -32,10 +32,14 @@ valida, altrimenti rimette quella di prima.
 **Passaggio a Render.** L'app (`lib/services/api_endpoints.dart`, un solo
 stato per traffico e HERE) chiede prima alla VM e la lascia solo al secondo
 errore di fila (rete, tempo scaduto, 500, 502, 504), come BoatRadar: al primo
-la richiesta usa i servizi gratuiti di sempre, per 3 secondi le richieste non
-provano nessun server, poi la VM si riprova. Se sbaglia ancora entro 60
-secondi dal primo errore la richiesta va a Render e per 60 secondi la VM non
-si riprova a ogni richiesta. Un Render già sveglio (ha risposto bene da meno
+la richiesta usa i servizi gratuiti di sempre e per 3 secondi le richieste non
+provano nessun server; poi parte da sola, in sottofondo, una prova
+`GET /health` della VM (la VM è su solo se risponde 200 con `"ok": true`). Se
+la prova va bene si riparte da capo; se fallisce (o se fallisce prima una
+richiesta vera) è il secondo errore: per 60 secondi la VM non si riprova a ogni
+richiesta, le richieste vanno a Render e Render comincia subito a svegliarsi,
+così chi torna all'app anche dopo minuti lo trova sveglio. Gli errori di
+richieste partite prima del primo errore non contano. Un Render già sveglio (ha risposto bene da meno
 di 10 minuti) si usa anche al primo errore: non c'è niente da svegliare e la
 staffetta, qui sotto, decide se usare HERE. Render resta il preferito per 5
 minuti solo se ha risposto davvero (codice sotto 500); se risponde 503 (per
