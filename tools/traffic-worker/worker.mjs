@@ -258,13 +258,17 @@ async function handleHere(endpoint, url, env, ctx, uid, origin) {
       : textResponse(503, 'Tetto mensile raggiunto', origin);
   }
 
+  // Errori di HERE: 503, non 502. Per l'app 500, 502 e 504 vogliono dire
+  // «server giù» (proxy o container fermi) e la fanno passare alla riserva,
+  // che però chiederebbe allo stesso HERE; un 503 è un rifiuto vero e l'app
+  // usa i servizi gratuiti di sempre.
   let body;
   try {
     const response = await fetch(request.url(env.HERE_API_KEY));
-    if (!response.ok) return textResponse(502, `HERE non disponibile (${response.status})`, origin);
+    if (!response.ok) return textResponse(503, `HERE non disponibile (${response.status})`, origin);
     body = endpoint.parse(await response.json());
   } catch {
-    return textResponse(502, 'HERE non disponibile', origin);
+    return textResponse(503, 'HERE non disponibile', origin);
   }
   if (cache) {
     const stored = new Response(JSON.stringify(body), {
@@ -285,8 +289,11 @@ async function handleTomTom(url, env, ctx, origin) {
 
 export default {
   async fetch(request, env, ctx) {
-    // Salute del server, per la sentinella: senza accesso, nessun dato e
-    // nessuna chiave, solo quali servizi sono configurati.
+    // Salute del server, per la sentinella e per il risveglio di Render
+    // dall'app: senza accesso, nessun dato e nessuna chiave, solo quali
+    // servizi sono configurati. Leggibile da qualunque sito (CORS «*»): nel
+    // browser, senza questa intestazione, il GET /health di risveglio
+    // (lib/services/api_endpoints.dart) fallirebbe sempre. Niente credenziali.
     if (new URL(request.url).pathname === '/health') {
       return new Response(
         JSON.stringify({
@@ -299,7 +306,13 @@ export default {
           // ovunque manchi VM_HEALTH_URL. Solo stato e orari, mai l'indirizzo.
           staffetta: env.STAFFETTA ? env.STAFFETTA.stats() : null,
         }),
-        { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*',
+          },
+        },
       );
     }
     // I browser mandano il sito di provenienza: solo quelli ammessi. L'app

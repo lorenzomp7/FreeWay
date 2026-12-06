@@ -310,6 +310,35 @@ test('staffetta attiva: HERE servito e contato come senza staffetta', async () =
   assert.equal(asked.length, 1);
 });
 
+test('/health si legge da qualunque sito (CORS), anche da uno non ammesso', async () => {
+  for (const origin of ['https://lorenzomp7.github.io', 'https://altro.example', undefined]) {
+    const headers = origin ? { Origin: origin } : {};
+    const r = await worker.fetch(new Request('https://api.example/health', { headers }), baseEnv(), {});
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(r.headers.get('Access-Control-Allow-Credentials'), null);
+    assert.equal((await r.json()).ok, true);
+  }
+});
+
+test('HERE che sbaglia: 503 (rifiuto vero), mai 502 come un server giù', async () => {
+  resetKeyCache();
+  const auth = await token();
+  const env = baseEnv();
+  globalThis.fetch = async (url) => jwksResponse(url) ?? new Response('errore', { status: 500 });
+  const bad = await ask('/here/search?q=piazza&at=45.54,10.22', env, { auth });
+  assert.equal(bad.status, 503);
+  assert.equal(await bad.text(), 'HERE non disponibile (500)');
+  globalThis.fetch = async (url) => {
+    const keys = jwksResponse(url);
+    if (keys) return keys;
+    throw new TypeError('fetch failed');
+  };
+  const down = await ask('/here/search?q=loggia&at=45.54,10.22', env, { auth });
+  assert.equal(down.status, 503);
+  assert.equal(await down.text(), 'HERE non disponibile');
+});
+
 test('/health mostra la staffetta', async () => {
   const health = async (env) => (await worker.fetch(new Request('https://api.example/health'), env, {})).json();
   assert.equal((await health(baseEnv())).staffetta, null);

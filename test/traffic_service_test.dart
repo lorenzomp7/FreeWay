@@ -314,62 +314,77 @@ void main() {
       expect(routes.every((r) => r.warnings.isEmpty), isTrue);
     });
 
-    test('VM che non risponde: Render si prova dentro il tempo di annotate', () async {
-      // Con i tempi predefiniti: la VM non risponde mai, Render sì. Prima il
-      // tempo di annotate (3 s) era più corto di quello della VM (4 s) e
-      // Render non si provava mai.
-      final asked = <String>[];
-      final never = Completer<http.Response>();
-      final service = TrafficService(
-        baseUrl: vm,
-        backupUrl: render,
-        token: () async => 'token-di-prova',
-        client: MockClient((request) async {
-          asked.add(request.url.origin);
-          if (request.url.origin == vm) return never.future;
-          return busyPoints(request);
-        }),
-      );
-      final routes = [route()];
-      final watch = Stopwatch()..start();
-      await service.annotate(routes, walking: true);
-      expect(asked, [vm, render]);
-      expect(routes.first.busyRoadCount, greaterThan(0));
-      expect(watch.elapsed, lessThan(TrafficService.defaultAnnotateTimeout));
-    });
+    test(
+      'VM che non risponde: Render si prova dentro il tempo di annotate',
+      () async {
+        // Con i tempi predefiniti di TrafficService e il risveglio acceso: la
+        // VM non risponde mai, Render sì. Prima il tempo di annotate (3 s) era
+        // più corto di quello della VM (4 s) e Render non si provava mai.
+        final asked = <String>[];
+        final never = Completer<http.Response>();
+        final endpoints = ApiEndpoints(
+          [vm, render],
+          // Il secondo errore subito, senza aspettare i 3 s di conferma.
+          confirm: Duration.zero,
+          wakeTimeout: ApiEndpoints.defaultWakeTimeout,
+        );
+        final service = TrafficService(
+          token: () async => 'token-di-prova',
+          endpoints: endpoints,
+          client: MockClient((request) async {
+            asked.add('${request.url.origin}${request.url.path}');
+            if (request.url.origin == vm) return never.future;
+            if (request.url.path == '/health') {
+              return http.Response('{"ok":true}', 200);
+            }
+            return busyPoints(request);
+          }),
+        );
+
+        // Primo errore della VM: niente Render, i percorsi restano come sono.
+        final first = [route()];
+        expect(await service.annotate(first, walking: true), isFalse);
+        expect(first.first.warnings, isEmpty);
+        expect(asked, [vm]);
+
+        // Secondo errore: VM (2 s), risveglio di Render, Render.
+        asked.clear();
+        final routes = [route()];
+        final watch = Stopwatch()..start();
+        await service.annotate(routes, walking: true);
+        expect(asked, [vm, '$render/health', render]);
+        expect(routes.first.busyRoadCount, greaterThan(0));
+        expect(watch.elapsed, lessThan(TrafficService.defaultAnnotateTimeout));
+      },
+    );
 
     test('I tempi predefiniti stanno dentro il totale', () {
       const total = TrafficService.defaultAnnotateTimeout;
       const server = TrafficService.defaultServerTimeout;
       expect(total, const Duration(seconds: 6));
-      // VM e Render, ognuno col suo tempo massimo.
-      expect(server * 2, lessThan(total));
-      // VM che non risponde e attesa del risveglio di Render.
-      expect(server + ApiEndpoints.defaultWakeWait, lessThan(total));
-      // VM in pausa: attesa del risveglio e Render.
-      expect(ApiEndpoints.defaultWakeWait + server, lessThan(total));
+      expect(server, const Duration(seconds: 2));
+      // Caso peggiore: VM che non risponde, attesa del risveglio di Render e
+      // Render, ognuno col suo tempo massimo: 2 + 1,5 + 2 = 5,5 s.
+      expect(server + ApiEndpoints.defaultWakeWait + server, lessThan(total));
       final service = TrafficService();
       expect(service.serverTimeout, server);
       service.dispose();
     });
 
     test(
-      'Stato condiviso con HereService: la VM fallita per uno è saltata dall\'altro',
+      'Stato condiviso con HereService: il secondo errore della VM vale per tutti e due',
       () async {
+        // Render risponde sempre 503 (staffetta in attesa): nessuna
+        // preferenza e nessuna sveglia, conta solo lo stato della VM.
         final asked = <String>[];
-        String? lastPath;
         final client = MockClient((request) async {
           asked.add(request.url.origin);
-          lastPath = request.url.path;
           if (request.url.origin == vm) {
             throw http.ClientException('Connection refused');
           }
-          if (request.url.path == '/here/search') {
-            return http.Response(jsonEncode({'places': []}), 200);
-          }
-          return busyPoints(request);
+          return http.Response('Riserva in attesa', 503);
         });
-        final endpoints = ApiEndpoints([vm, render]);
+        final endpoints = ApiEndpoints([vm, render], confirm: Duration.zero);
         final traffic = TrafficService(
           token: () async => 'token-di-prova',
           client: client,
@@ -383,14 +398,21 @@ void main() {
         expect(traffic.isEnabled, isTrue);
         expect(here.isEnabled, isTrue);
 
+        // Primo errore della VM, dal traffico: niente Render.
         await traffic.annotate([route()], walking: true);
+        expect(asked, [vm]);
+
+        // Secondo errore, da HereService: è di fila solo perché lo stato è
+        // condiviso (con un'istanza sua sarebbe il primo e Render non si
+        // proverebbe).
+        asked.clear();
+        expect(await here.search('loggia', const LatLng(45.54, 10.22)), isEmpty);
         expect(asked, [vm, render]);
 
-        // HereService sa già che la VM è giù: va dritto a Render.
+        // Il traffico sa che la VM è in pausa: va dritto a Render.
         asked.clear();
-        await here.search('loggia', const LatLng(45.54, 10.22));
+        await traffic.annotate([route()], walking: true);
         expect(asked, [render]);
-        expect(lastPath, '/here/search');
       },
     );
   });

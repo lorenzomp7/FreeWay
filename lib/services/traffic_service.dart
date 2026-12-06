@@ -228,13 +228,10 @@ class TrafficService {
 
   /// Tempo massimo per ogni server in [fetch]. Deve stare dentro
   /// [defaultAnnotateTimeout], se no con la VM che non risponde Render non si
-  /// proverebbe mai: VM e Render insieme 2 × 2,5 s < 6 s. Con Render forse
-  /// addormentato si aggiunge al più 1,5 s di attesa del risveglio
-  /// ([ApiEndpoints.defaultWakeWait]): se Render non risponde in quel tempo
-  /// si salta (2,5 + 1,5 s < 6 s); se risponde è già sveglio e la richiesta
-  /// vera arriva in fretta. Con la VM in pausa Render risponde dentro
-  /// 1,5 + 2,5 s.
-  static const Duration defaultServerTimeout = Duration(milliseconds: 2500);
+  /// proverebbe mai. Caso peggiore: VM che non risponde (2 s), attesa del
+  /// risveglio di Render ([ApiEndpoints.defaultWakeWait], 1,5 s) e Render
+  /// (2 s): 5,5 s < 6 s.
+  static const Duration defaultServerTimeout = Duration(seconds: 2);
 
   /// Tempo massimo per ogni server in [fetch].
   final Duration serverTimeout;

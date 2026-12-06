@@ -19,18 +19,31 @@ const String kApiBackupUrl = _envBackup.length > 0
 
 /// Server principale e riserva, nell'ordine in cui provarli.
 ///
-/// Se il principale (la VM) non risponde (errore di rete, tempo scaduto, 500,
-/// 502, 504) la stessa richiesta va al successivo. I rifiuti veri (accesso
-/// mancante, tetti raggiunti, parametri sbagliati, 503 della staffetta) non
-/// passano alla riserva: lì la risposta sarebbe la stessa e consumerebbe la
-/// sua quota.
+/// La VM non risponde quando dà errore di rete, tempo scaduto, 500, 502 o 504.
+/// Le altre risposte sono rifiuti veri (accesso mancante, tetti raggiunti,
+/// parametri sbagliati, HERE non disponibile: 4xx e 503) e non passano alla
+/// riserva: lì la risposta sarebbe la stessa e consumerebbe la sua quota.
 ///
-/// - **Pausa della VM**: dopo un errore della VM, per [primaryRetry] non la si
-///   riprova a ogni richiesta: si va dritti alle riserve e, se nessuna è
+/// - **Due colpi** (come createFailover di BoatRadar, confirmMs): la VM si
+///   lascia solo al secondo errore di fila. Al primo la richiesta non va a
+///   Render (né lo sveglia) e fallisce: l'app usa i servizi gratuiti di
+///   sempre. Per [confirm] dopo il primo colpo le richieste non provano né la
+///   VM né Render e falliscono subito; poi la VM si riprova: se risponde i
+///   colpi si azzerano, se sbaglia ancora entro [primaryRetry] dal primo colpo
+///   si passa alla riserva. Più errori insieme (richieste partite prima del
+///   primo colpo) contano una volta sola. Eccezione: una riserva già sveglia
+///   (ha risposto bene da meno di [awakeFor]) si usa anche al primo colpo,
+///   perché non c'è niente da svegliare e la staffetta di Render
+///   (tools/traffic-worker/standby.mjs) le fa usare HERE solo se anche lei
+///   vede la VM giù.
+/// - **Pausa della VM**: dopo il secondo colpo, per [primaryRetry] la VM non
+///   si riprova a ogni richiesta: si va dritti alle riserve e, se nessuna è
 ///   utilizzabile, l'errore arriva subito, senza attese. Poi si riprova.
 /// - **Preferenza**: una riserva che risponde davvero (codice sotto 500) resta
-///   la prima per [stick], poi si riprova il principale. Un 503 di Render
-///   (staffetta in attesa, tetto del mese) non la fa preferire.
+///   la prima per [stick], poi si riprova il principale. Se invece risponde
+///   503 (staffetta di Render in attesa perché la VM è tornata, tetto del
+///   mese, HERE non disponibile) la preferenza finisce e la stessa richiesta
+///   prova la VM, se è ancora da provare.
 /// - **Risveglio** (solo con [wakeTimeout], come WAKE_TIMEOUT_MS di BoatRadar):
 ///   Render Free dorme dopo 15 minuti senza richieste e si sveglia in circa un
 ///   minuto. Una riserva che non ha risposto bene negli ultimi [awakeFor] è
@@ -40,16 +53,19 @@ const String kApiBackupUrl = _envBackup.length > 0
 ///   salta la riserva subito (l'app usa i servizi gratuiti di sempre) mentre
 ///   il risveglio continua in sottofondo. Riuscito il risveglio, la riserva è
 ///   sveglia per [awakeFor], rinnovati da ogni risposta riuscita. Con la VM
-///   che risponde Render non si contatta mai, nemmeno la /health.
+///   che risponde Render non si contatta mai, nemmeno la /health (che il
+///   server rende leggibile dal browser con CORS «*»).
 ///
 /// [shared] è l'istanza unica per gli indirizzi predefiniti, usata sia da
-/// TrafficService sia da HereService ([ApiEndpoints.forUrls]): la VM giù o
-/// Render sveglio, scoperti da uno, valgono anche per l'altro.
+/// TrafficService sia da HereService ([ApiEndpoints.forUrls]): i colpi e la
+/// pausa della VM e Render sveglio, scoperti da uno, valgono anche per
+/// l'altro.
 class ApiEndpoints {
   ApiEndpoints(
     Iterable<String> urls, {
     this.stick = const Duration(minutes: 5),
     this.primaryTimeout = const Duration(seconds: 4),
+    this.confirm = ApiEndpoints.defaultConfirm,
     this.primaryRetry = ApiEndpoints.defaultPrimaryRetry,
     this.wakeTimeout,
     this.wakeWait = ApiEndpoints.defaultWakeWait,
@@ -69,13 +85,18 @@ class ApiEndpoints {
   );
 
   /// [shared] per gli indirizzi predefiniti; per altri indirizzi (i test)
-  /// un'istanza nuova, senza risveglio, come prima.
+  /// un'istanza nuova, senza risveglio.
   factory ApiEndpoints.forUrls(String baseUrl, String backupUrl) =>
       baseUrl == kApiUrl && backupUrl == kApiBackupUrl
       ? shared
       : ApiEndpoints(baseUrl.isEmpty ? const [] : [baseUrl, backupUrl]);
 
-  /// Quanto si lascia stare la VM dopo un suo errore.
+  /// Dopo il primo errore della VM, quanto si aspetta prima di riprovarla
+  /// (confirmMs di BoatRadar).
+  static const Duration defaultConfirm = Duration(seconds: 3);
+
+  /// Quanto si lascia stare la VM dopo il secondo errore; è anche il tempo
+  /// entro cui un secondo errore conta come «di fila».
   static const Duration defaultPrimaryRetry = Duration(seconds: 60);
 
   /// Tempo massimo del risveglio di Render (si sveglia in circa un minuto).
@@ -96,11 +117,14 @@ class ApiEndpoints {
   /// Tempo massimo per il principale quando c'è una riserva da provare.
   final Duration primaryTimeout;
 
-  /// Dopo un errore della VM, per quanto si va dritti alle riserve.
+  /// Dopo il primo errore della VM, per quanto non si prova nessun server.
+  final Duration confirm;
+
+  /// Dopo il secondo errore della VM, per quanto si va dritti alle riserve.
   final Duration primaryRetry;
 
   /// Tempo massimo del `GET /health` di risveglio; null = nessun risveglio
-  /// (le riserve si usano subito, come prima).
+  /// (le riserve si usano subito).
   final Duration? wakeTimeout;
 
   /// Quanto una richiesta aspetta un risveglio in corso.
@@ -113,7 +137,10 @@ class ApiEndpoints {
   int _preferred = 0;
   DateTime? _until;
 
-  /// Ora dell'ultimo errore della VM; null quando la VM ha risposto.
+  /// Ora del primo errore della VM (primo colpo); null senza colpi.
+  DateTime? _firstStrikeAt;
+
+  /// Ora del secondo errore della VM (inizio della pausa); null senza pausa.
   DateTime? _primaryFailedAt;
 
   /// Fino a quando ogni riserva si considera sveglia.
@@ -135,10 +162,43 @@ class ApiEndpoints {
     return [urls[_preferred], for (final u in urls) if (u != urls[_preferred]) u];
   }
 
-  /// La VM ha sbagliato da meno di [primaryRetry].
-  bool get _primaryPaused {
+  /// La VM è in pausa all'ora [now] (secondo colpo da meno di [primaryRetry]).
+  bool _primaryPaused(DateTime now) {
     final failedAt = _primaryFailedAt;
-    return failedAt != null && _clock().isBefore(failedAt.add(primaryRetry));
+    return failedAt != null && now.isBefore(failedAt.add(primaryRetry));
+  }
+
+  /// La riserva [url] ha risposto bene da meno di [awakeFor].
+  bool _isAwake(String url) {
+    final awakeUntil = _awakeUntil[url];
+    return awakeUntil != null && _clock().isBefore(awakeUntil);
+  }
+
+  /// Un errore della VM. Restituisce true se è il primo colpo (allora si
+  /// usano solo le riserve già sveglie), false se è il secondo (pausa della
+  /// VM, riserve con risveglio).
+  bool _primaryFailed() {
+    final now = _clock();
+    // VM già in pausa: errore di una richiesta partita prima.
+    if (_primaryPaused(now)) return false;
+    final strike = _firstStrikeAt;
+    if (strike != null) {
+      // Partita prima del primo colpo: conta una volta sola.
+      if (now.isBefore(strike.add(confirm))) return true;
+      if (now.isBefore(strike.add(primaryRetry))) {
+        _firstStrikeAt = null;
+        _primaryFailedAt = now;
+        return false;
+      }
+    }
+    _firstStrikeAt = now;
+    return true;
+  }
+
+  /// La VM ha risposto: niente colpi, niente pausa.
+  void _primaryAnswered() {
+    _firstStrikeAt = null;
+    _primaryFailedAt = null;
   }
 
   /// Il server che ha risposto davvero. Il passaggio alla riserva dura
@@ -150,7 +210,7 @@ class ApiEndpoints {
     if (i <= 0) {
       _preferred = 0;
       _until = null;
-      if (i == 0) _primaryFailedAt = null;
+      if (i == 0) _primaryAnswered();
       return;
     }
     _awakeUntil[url] = _clock().add(awakeFor);
@@ -175,35 +235,60 @@ class ApiEndpoints {
   }) async {
     if (urls.isEmpty) throw StateError('Nessun server API');
     final primary = urls.first;
-    final paused = _primaryPaused;
+    final now = _clock();
+    final strike = _firstStrikeAt;
+    final paused = _primaryPaused(now);
+    // Subito dopo il primo colpo: niente VM e solo riserve già sveglie.
+    final confirming =
+        !paused && strike != null && now.isBefore(strike.add(confirm));
+    final skipPrimary = confirming || paused;
+    var onlyAwake = confirming;
     final servers = [
       for (final u in order)
-        if (!paused || u != primary) u,
+        if (!skipPrimary || u != primary) u,
     ];
     Object error = StateError('Server API non disponibili per ora');
     for (var i = 0; i < servers.length; i++) {
       final url = servers[i];
       final isPrimary = url == primary;
-      if (!isPrimary && !await _ready(client, url)) continue;
+      if (!isPrimary) {
+        if (onlyAwake) {
+          if (!_isAwake(url)) continue;
+        } else if (!await _ready(client, url)) {
+          continue;
+        }
+      }
       final last = i == servers.length - 1;
       final wait = !last && primaryTimeout < timeout ? primaryTimeout : timeout;
       try {
         final response = await client
             .get(build(url), headers: headers)
             .timeout(wait);
-        if (isServerDown(response.statusCode)) {
-          if (isPrimary) _primaryFailedAt = _clock();
+        final status = response.statusCode;
+        if (isServerDown(status)) {
+          if (isPrimary) onlyAwake = _primaryFailed();
           if (!last) {
-            error = http.ClientException('HTTP ${response.statusCode}');
+            error = http.ClientException('HTTP $status');
             continue;
           }
           return response;
         }
-        if (isPrimary) _primaryFailedAt = null;
-        if (response.statusCode < 500) succeeded(url);
+        if (isPrimary) {
+          _primaryAnswered();
+        } else if (status == 503) {
+          // Riserva che rifiuta (staffetta in attesa: la VM per lei è su):
+          // niente preferenza, e la VM si prova se è ancora in lista.
+          _preferred = 0;
+          _until = null;
+          if (!last) {
+            error = http.ClientException('HTTP $status');
+            continue;
+          }
+        }
+        if (status < 500) succeeded(url);
         return response;
       } catch (e) {
-        if (isPrimary) _primaryFailedAt = _clock();
+        if (isPrimary) onlyAwake = _primaryFailed();
         error = e;
       }
     }
@@ -214,11 +299,7 @@ class ApiEndpoints {
   /// sveglia subito; altrimenti aspetta al massimo [wakeWait] il risveglio in
   /// corso (avviandolo se non c'è).
   Future<bool> _ready(http.Client client, String url) {
-    if (wakeTimeout == null) return Future.value(true);
-    final awakeUntil = _awakeUntil[url];
-    if (awakeUntil != null && _clock().isBefore(awakeUntil)) {
-      return Future.value(true);
-    }
+    if (wakeTimeout == null || _isAwake(url)) return Future.value(true);
     return _wakes[url] ??= _wake(client, url);
   }
 

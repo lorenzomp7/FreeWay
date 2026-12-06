@@ -98,10 +98,14 @@ jobs:
           echo "::add-mask::$ip"
           VM_URL="https://freeway.$ip.sslip.io"
           fine=$(( $(date +%s) + DURATA ))
+          # su solo con 200 e {"ok": true}, come la staffetta di Render (server.mjs): una pagina di errore del proxy
+          # con un 2xx conta come giù. Dentro un if: -e e pipefail non fermano il passo se curl o jq falliscono.
+          vm_su() {
+            curl -fsS --max-time 20 "$VM_URL/health" 2>/dev/null | jq -e '.ok == true' >/dev/null 2>&1
+          }
           vm_giu() {
             # due tentativi: un errore isolato non sveglia Render
-            if curl -fsS -o /dev/null --max-time 20 "$VM_URL/health" \
-               || { sleep 15; curl -fsS -o /dev/null --max-time 20 "$VM_URL/health"; }; then
+            if vm_su || { sleep 15; vm_su; }; then
               echo ""
             else
               echo "freeway (VM)"

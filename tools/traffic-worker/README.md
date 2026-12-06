@@ -30,18 +30,30 @@ altri: aggiunge il suo file e lo fa entrare solo se la configurazione resta
 valida, altrimenti rimette quella di prima.
 
 **Passaggio a Render.** L'app (`lib/services/api_endpoints.dart`, un solo
-stato per traffico e HERE) chiede prima alla VM; se non risponde (rete, tempo
-scaduto, 500, 502, 504) ripete la richiesta a Render e per 60 secondi non
-riprova la VM a ogni richiesta. Render resta il preferito per 5 minuti solo se
-ha risposto davvero (codice sotto 500): un 503 «Riserva in attesa» no. Render
-Free dorme dopo 15 minuti senza visite e impiega circa un minuto a ripartire:
-se non ha risposto bene negli ultimi 10 minuti l'app manda un solo
-`GET /health` di risveglio alla volta (fino a 60 s) e lo aspetta al massimo
-1,5 s; se Render non è ancora sveglio la richiesta usa subito i servizi
-gratuiti di sempre, e quelle dopo il risveglio vanno a Render. Con la VM che
-risponde l'app non contatta mai Render.
+stato per traffico e HERE) chiede prima alla VM e la lascia solo al secondo
+errore di fila (rete, tempo scaduto, 500, 502, 504), come BoatRadar: al primo
+la richiesta usa i servizi gratuiti di sempre, per 3 secondi le richieste non
+provano nessun server, poi la VM si riprova. Se sbaglia ancora entro 60
+secondi dal primo errore la richiesta va a Render e per 60 secondi la VM non
+si riprova a ogni richiesta. Un Render già sveglio (ha risposto bene da meno
+di 10 minuti) si usa anche al primo errore: non c'è niente da svegliare e la
+staffetta, qui sotto, decide se usare HERE. Render resta il preferito per 5
+minuti solo se ha risposto davvero (codice sotto 500); se risponde 503 (per
+esempio «Riserva in attesa» perché la VM è tornata) la preferenza finisce e la
+stessa richiesta va alla VM. Render Free dorme dopo 15 minuti senza visite e
+impiega circa un minuto a ripartire: se non ha risposto bene negli ultimi 10
+minuti l'app manda un solo `GET /health` di risveglio alla volta (fino a 60 s)
+e lo aspetta al massimo 1,5 s; se Render non è ancora sveglio la richiesta usa
+subito i servizi gratuiti, e quelle dopo il risveglio vanno a Render. Con la
+VM che risponde l'app non contatta mai Render.
 
-Il workflow **Sentinella API** controlla la VM ogni 3 minuti: se è giù sveglia
+Il server distingue i due tipi di errore: 500, 502 e 504 vogliono dire «server
+giù» (proxy o container fermi); quando è HERE a non rispondere il server dà
+503 «HERE non disponibile», un rifiuto vero che non fa passare a Render (che
+chiederebbe allo stesso HERE).
+
+Il workflow **Sentinella API** controlla la VM ogni 3 minuti (su solo se
+`/health` risponde con `"ok": true`, come per la staffetta): se è giù sveglia
 Render, lo tiene sveglio e apre una issue, che si chiude da sola quando la VM
 torna; il riepilogo mostra i campi di `/health` dei due server (con lo stato
 della staffetta). È una catena di esecuzioni da 5 h 40 min, ognuna messa in
@@ -82,7 +94,9 @@ L'app manda il token di Firebase Authentication di chi ha fatto l'accesso; il
 server ne controlla firma, progetto (`FIREBASE_PROJECT_ID`) e scadenza. L'ospite
 senza account e i vecchi account anonimi ricevono 401 o 403 e nessuna
 richiesta parte verso HERE o TomTom. `/health` (stato del server, per la
-sentinella) è l'unico indirizzo senza accesso e non contiene dati.
+sentinella e per il risveglio di Render dall'app) è l'unico indirizzo senza
+accesso, non contiene dati e si legge da qualunque sito (CORS `*`, senza
+credenziali): senza, nel browser il risveglio fallirebbe sempre.
 
 ## Servizi
 
