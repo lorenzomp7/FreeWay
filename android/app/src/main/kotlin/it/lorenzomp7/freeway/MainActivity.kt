@@ -1,4 +1,4 @@
-package com.example.osm_routing_app
+package it.lorenzomp7.freeway
 
 import io.flutter.embedding.android.FlutterActivity
 

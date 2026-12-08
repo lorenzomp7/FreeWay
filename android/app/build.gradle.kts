@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.osm_routing_app"
+    namespace = "it.lorenzomp7.freeway"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "27.0.12077973" // flutter.ndkVersion
 
@@ -15,8 +15,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.osm_routing_app"
+        // Identificativo di FreeWay su Android: se cambia, il telefono la vede come un'app diversa.
+        applicationId = "it.lorenzomp7.freeway"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
