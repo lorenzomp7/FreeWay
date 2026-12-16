@@ -500,12 +500,11 @@ service cloud.firestore {
       // dell'amministratore.
       allow update: if signedIn() && validReportUpdate(reportId);
 
-      // Le segnalazioni non si cancellano più dall'app: la rimozione è lo
-      // stato 'rimossa' e "Elimina account e dati" lascia una traccia anonima
-      // (validRemoval, validTombstone). Resta solo la cancellazione di una
-      // propria segnalazione, per i telefoni con regole più vecchie.
-      allow delete: if signedIn()
-        && resource.data.get('userId', '') == request.auth.uid;
+      // Le segnalazioni non si cancellano mai: la rimozione è lo stato
+      // 'rimossa' e "Elimina account e dati" lascia una traccia anonima
+      // (validRemoval, validTombstone). La moderazione non cancella
+      // segnalazioni.
+      allow delete: if false;
     }
 
     // Foto di una segnalazione, compressa dall'app (JPEG in base64, meno di

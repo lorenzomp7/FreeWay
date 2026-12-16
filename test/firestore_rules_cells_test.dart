@@ -69,4 +69,14 @@ void main() {
     final photo = rules.substring(rules.indexOf('match /foto/'));
     expect(photo, contains("getAfter(reportPath(reportId)).data.get('stato', '') == 'rimossa'"));
   });
+
+  test('le segnalazioni non si cancellano e la rimozione propria non chiede limiti', () {
+    final block = rules.substring(rules.indexOf('match /segnalazioni/'));
+    expect(block, contains('allow delete: if false;'));
+    final removal = rules.substring(rules.indexOf('function validRemoval()'));
+    expect(
+      removal.substring(0, removal.indexOf('}')),
+      contains("resource.data.get('userId', '') == request.auth.uid"),
+    );
+  });
 }

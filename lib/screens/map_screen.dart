@@ -375,6 +375,9 @@ class _MapScreenState extends State<MapScreen>
   /// Sotto lo zoom minimo (o con troppe celle in vista) la mappa mostra il
   /// numero di segnalazioni per cella al posto dei singoli ostacoli.
   bool _showCellCounts = false;
+
+  /// L'avviso «Avvicina la mappa…» si dà una volta per sessione di mappa.
+  bool _cellHintShown = false;
   Map<String, int> _cellCounts = {};
   Timer? _obstacleCellsDebounce;
   int _cellCountRequest = 0;
@@ -1523,9 +1526,10 @@ class _MapScreenState extends State<MapScreen>
     }
     final cells = service.listenArea(camera.visibleBounds, camera.zoom);
     if (cells == null) {
-      final entering = !_showCellCounts;
+      final entering = !_showCellCounts && !_cellHintShown;
       setState(() => _showCellCounts = true);
       if (entering) {
+        _cellHintShown = true;
         _showSnack(
           'Avvicina la mappa per vedere le segnalazioni.',
           icon: Icons.zoom_in_rounded,
@@ -1572,13 +1576,13 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Ascolta anche le celle del percorso [route] (`null` = nessun
-  /// percorso). Aspetta (al massimo 6 secondi) che le celle appena aperte
+  /// percorso). Aspetta (al massimo 1,5 secondi) che le celle appena aperte
   /// abbiano letto, così il calcolo di un percorso vede gli ostacoli.
   Future<void> _loadRouteCells(List<LatLng>? route) async {
     final service = _obstacleService;
     if (service == null) return;
     try {
-      await service.listenRoute(route).timeout(const Duration(seconds: 6));
+      await service.listenRoute(route).timeout(const Duration(milliseconds: 1500));
     } catch (_) {
       // Senza le celle del percorso restano quelle già caricate.
     }

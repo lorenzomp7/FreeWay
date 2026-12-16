@@ -762,26 +762,22 @@ class ObstacleService {
     }
   }
 
-  /// Rimuove una segnalazione aggiornando `limiti/{uid}`: non si cancella ma
-  /// diventa `rimossa` (con `aggiornatoIl`), così i telefoni con una copia
-  /// della cella se ne accorgono; la foto, se c'è, si cancella. Con regole
-  /// più vecchie che non conoscono `stato` e `limiti` ripiega sulla sola
-  /// cancellazione.
+  /// I campi di una rimozione: stato `rimossa` e `aggiornatoIl`. [updatedAt]
+  /// serve ai test.
+  @visibleForTesting
+  static Map<String, Object?> removalFields({Object? updatedAt}) =>
+      withUpdatedAt({'stato': 'rimossa'}, updatedAt: updatedAt);
+
+  /// Rimuove una propria segnalazione: non si cancella mai, diventa `rimossa`
+  /// (con `aggiornatoIl`), così i telefoni con una copia della cella se ne
+  /// accorgono; la foto, se c'è, si cancella nella stessa scrittura. Non
+  /// tocca `limiti/{uid}` (al proprietario le regole non chiedono attese):
+  /// più rimozioni ravvicinate riescono tutte.
   Future<void> remove(String id, String userId, {bool hasPhoto = false}) async {
     final batch = _firestore.batch()
-      ..update(_collection.doc(id), withUpdatedAt({'stato': 'rimossa'}))
-      ..set(
-        _limits(userId),
-        {'lastRemovalAt': FieldValue.serverTimestamp()},
-        SetOptions(merge: true),
-      );
+      ..update(_collection.doc(id), removalFields());
     if (hasPhoto) batch.delete(_photos.doc(id));
-    try {
-      await batch.commit();
-    } on FirebaseException catch (error) {
-      if (error.code != 'permission-denied') rethrow;
-      await _collection.doc(id).delete();
-    }
+    await batch.commit();
     await _refresh([id]);
   }
 

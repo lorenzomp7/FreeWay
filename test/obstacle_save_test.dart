@@ -211,6 +211,18 @@ void main() {
       expect(data['cella'], geohash(41.9028, 12.4964));
     });
 
+    test('la rimozione è solo stato rimossa e aggiornatoIl, mai limiti', () {
+      expect(ObstacleService.removalFields(updatedAt: 5), {
+        'stato': 'rimossa',
+        'aggiornatoIl': 5,
+      });
+      // Due rimozioni di fila scrivono gli stessi campi: nessuna attesa.
+      expect(
+        ObstacleService.removalFields(updatedAt: 1).keys,
+        ObstacleService.removalFields(updatedAt: 2).keys,
+      );
+    });
+
     test('ogni aggiornamento aggiunge aggiornatoIl', () {
       expect(withUpdatedAt({'stato': 'rimossa'}, updatedAt: 3), {
         'stato': 'rimossa',

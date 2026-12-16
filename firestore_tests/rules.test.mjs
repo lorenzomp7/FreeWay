@@ -268,7 +268,7 @@ await seed('e1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId
 await seed('e2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
 await seed('e3', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
 const frank = ctx('frank', 'anonymous');
-await check('la cancellazione di una propria segnalazione resta ammessa (regole vecchie)', (async () => { await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e2'))); await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e3'))); })());
+await check('nessuno cancella una segnalazione, nemmeno la propria', (async () => { await assertFails(deleteDoc(doc(frank, 'segnalazioni/e2'))); await assertFails(deleteDoc(doc(frank, 'segnalazioni/e3'))); })());
 await check('ritiro della propria conferma', assertSucceeds(upd(frank, 'segnalazioni/e1', { confirmedBy: arrayRemove('frank') })));
 await check('ritiro del proprio voto', assertSucceeds(upd(frank, 'segnalazioni/e1', { notThereBy: arrayRemove('frank') })));
 await check('ritiro della conferma di un altro rifiutato', assertFails(upd(frank, 'segnalazioni/e1', { confirmedBy: arrayRemove('erin2') })));
@@ -513,6 +513,12 @@ await check('foto cancellata solo con la segnalazione rimossa', (async () => {
   await age('alice', 'lastRemovalAt', 11);
   b.set(doc(alice, 'limiti/alice'), { lastRemovalAt: serverTimestamp() }, { merge: true });
   await assertSucceeds(b.commit());
+})());
+await check('due rimozioni proprie a meno di 10 s restano entrambe rimosse, senza limiti', (async () => {
+  await seed('rr1', base('guest2')); await seed('rr2', base('guest2'));
+  await assertSucceeds(upd(guest2, 'segnalazioni/rr1', { stato: 'rimossa' }));
+  await assertSucceeds(upd(guest2, 'segnalazioni/rr2', { stato: 'rimossa' }));
+  if ((await raw('rr1')).stato !== 'rimossa' || (await raw('rr2')).stato !== 'rimossa') throw new Error('stato');
 })());
 await check('altri non cancellano più le segnalazioni altrui', assertFails(deleteDoc(doc(dan, 'segnalazioni/rm4'))));
 

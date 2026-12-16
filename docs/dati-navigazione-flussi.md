@@ -37,6 +37,14 @@ resta da decidere.
   stato `rimossa`, non una cancellazione. Indici in `firestore.indexes.json`
   (da pubblicare a mano: `firebase deploy --only firestore:indexes`); le
   segnalazioni esistenti si migrano con `tools/migrazione-celle/`.
+- **Limiti noti di celle e copia locale** (voci 109 e 110, non corretti):
+  - Più di 300 segnalazioni attive in una cella: la prima apertura ne legge 300 senza un ordine preciso (`limit(300)` senza `orderBy`), le altre non si vedono.
+  - Punti, «grazie» e resoconto settimanale si calcolano sulle proprie segnalazioni (ascolto a parte, A1); i voti e le conferme dati alle segnalazioni degli altri contano solo nelle zone caricate. Il resoconto settimanale parte appena arrivano le proprie segnalazioni, prima che le celle della vista siano caricate.
+  - Il percorso ascolta al massimo 12 celle, dalla partenza: gli ostacoli oltre non arrivano.
+  - «Da controllare» (amministratore) legge al massimo 300 documenti di moderazione.
+  - Una segnalazione rimossa resta leggibile da tutti con `userId` e posizione (solo «Elimina account e dati» la riduce a traccia anonima); la pagina privacy (`info_page.dart`) non è stata aggiornata e va rivista.
+  - Le app vecchie (APK installati, PWA non ricaricata) non possono più creare né votare: le regole chiedono i campi nuovi.
+  - Il ripiego `delete()` è stato tolto: le segnalazioni non si cancellano mai (`allow delete: if false`).
 - **Segnalazioni di contenuti** (punti 33 e 59): collezione `moderazione`,
   un documento per segnalazione e persona con motivo, ora, uid e se è un
   ospite; nella segnalazione gli elenchi `photoFlaggedBy` e `unreliableBy` e
