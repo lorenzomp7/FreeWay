@@ -192,8 +192,9 @@ class ObstacleService {
           // al limite, non a una cancellazione: la rimozione è uno stato.
           final changed = <(String, Map<String, dynamic>)>[
             for (final change in snapshot.docChanges)
-              if (change.type != DocumentChangeType.removed)
-                (change.doc.id, change.doc.data()),
+              if (change.type != DocumentChangeType.removed &&
+                  change.doc.data() != null)
+                (change.doc.id, change.doc.data()!),
           ];
           if (changed.isNotEmpty) _ingest(listener, changed);
           if (snapshot.docs.length >= kCellLimit) _listen(listener);
