@@ -732,9 +732,8 @@ class ObstacleService {
   /// "L'ostacolo non c'è più": le segnalazioni del tipo principale (in un
   /// gruppo, vedi [voteTargets]) diventano risolte e spariscono dalla mappa, ma restano salvate e chi le
   /// ha fatte tiene i punti. Aggiorna anche `limiti/{uid}` (le regole lo
-  /// chiedono sulle segnalazioni altrui). Se le regole pubblicate non
-  /// conoscono ancora le segnalazioni risolte, una segnalazione singola si
-  /// rimuove come prima.
+  /// chiedono sulle segnalazioni altrui). Senza ripiego: se le regole rifiutano,
+  /// l'errore arriva a chi chiama.
   Future<void> resolve(Obstacle obstacle, String userId) async {
     final targets = voteTargets(obstacle, userId, VoteKind.resolve);
     if (targets.isEmpty) return;
@@ -753,13 +752,8 @@ class ObstacleService {
       {'lastRemovalAt': FieldValue.serverTimestamp()},
       SetOptions(merge: true),
     );
-    try {
-      await batch.commit();
-      await _refresh(targets);
-    } on FirebaseException catch (error) {
-      if (error.code != 'permission-denied' || obstacle.isGroup) rethrow;
-      await remove(obstacle.id, userId, hasPhoto: obstacle.hasPhoto);
-    }
+    await batch.commit();
+    await _refresh(targets);
   }
 
   /// I campi di una rimozione: stato `rimossa` e `aggiornatoIl`. [updatedAt]
