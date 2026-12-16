@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeway/models/mobility_profile.dart';
 import 'package:freeway/models/travel_mode.dart';
 import 'package:freeway/widgets/search_panel.dart';
 
@@ -25,47 +26,76 @@ class Harness {
     String? noResultsForEnd,
     bool hasEndPoint = false,
     TravelMode mode = TravelMode.wheelchair,
+    MobilitySelection? mobility,
+    ValueChanged<List<MobilityProfile>>? onMobilityChanged,
+    bool canCalculate = false,
   }) {
     return MaterialApp(
       home: Scaffold(
-        body: SearchPanel(
-          stage: phase,
-          startController: start,
-          endController: end,
-          startFocus: startFocus,
-          endFocus: endFocus,
-          startItems: const [],
+        body: panel(
+          phase: phase,
           endItems: endItems,
-          recentPlaces: recents,
-          noResultsForStart: null,
+          recents: recents,
           noResultsForEnd: noResultsForEnd,
-          userLocation: null,
-          isLocatingStart: false,
-          isLocatingEnd: false,
-          isCalculating: false,
-          canCalculate: false,
-          hasStartPoint: false,
           hasEndPoint: hasEndPoint,
-          travelMode: mode,
-          onStartChanged: (_) {},
-          onEndChanged: (_) {},
-          onSubmitted: (isStart) => actions.add('submit $isStart'),
-          onSelectSuggestion: (place, isStart) =>
-              actions.add('select ${place['name']} $isStart'),
-          onRemoveRecent: (place) => actions.add('remove ${place['name']}'),
-          onUseMyLocation: ({required isStart}) =>
-              actions.add('my location $isStart'),
-          onChooseOnMap: ({required isStart}) => actions.add('map $isStart'),
-          onPaste: ({required isStart}) => actions.add('paste $isStart'),
-          onClear: ({required isStart}) => actions.add('clear $isStart'),
-          onSwap: () => actions.add('swap'),
-          onCalculate: () => actions.add('calculate'),
-          onTravelModeChanged: (mode) => actions.add('mode ${mode.name}'),
-          onOpenDirections: () => actions.add('directions'),
-          onCloseDirections: () => actions.add('close directions'),
-          onClosePlace: () => actions.add('close place'),
+          mode: mode,
+          mobility: mobility,
+          onMobilityChanged: onMobilityChanged,
+          canCalculate: canCalculate,
         ),
       ),
+    );
+  }
+
+  Widget panel({
+    SearchPhase phase = SearchPhase.search,
+    List<SearchItem> endItems = const [],
+    List<Map<String, dynamic>> recents = const [],
+    String? noResultsForEnd,
+    bool hasEndPoint = false,
+    TravelMode mode = TravelMode.wheelchair,
+    MobilitySelection? mobility,
+    ValueChanged<List<MobilityProfile>>? onMobilityChanged,
+    bool canCalculate = false,
+  }) {
+    return SearchPanel(
+      stage: phase,
+      startController: start,
+      endController: end,
+      startFocus: startFocus,
+      endFocus: endFocus,
+      startItems: const [],
+      endItems: endItems,
+      recentPlaces: recents,
+      noResultsForStart: null,
+      noResultsForEnd: noResultsForEnd,
+      userLocation: null,
+      isLocatingStart: false,
+      isLocatingEnd: false,
+      isCalculating: false,
+      canCalculate: canCalculate,
+      mobility: mobility,
+      onMobilityChanged: onMobilityChanged,
+      hasStartPoint: false,
+      hasEndPoint: hasEndPoint,
+      travelMode: mode,
+      onStartChanged: (_) {},
+      onEndChanged: (_) {},
+      onSubmitted: (isStart) => actions.add('submit $isStart'),
+      onSelectSuggestion: (place, isStart) =>
+          actions.add('select ${place['name']} $isStart'),
+      onRemoveRecent: (place) => actions.add('remove ${place['name']}'),
+      onUseMyLocation: ({required isStart}) =>
+          actions.add('my location $isStart'),
+      onChooseOnMap: ({required isStart}) => actions.add('map $isStart'),
+      onPaste: ({required isStart}) => actions.add('paste $isStart'),
+      onClear: ({required isStart}) => actions.add('clear $isStart'),
+      onSwap: () => actions.add('swap'),
+      onCalculate: () => actions.add('calculate'),
+      onTravelModeChanged: (mode) => actions.add('mode ${mode.name}'),
+      onOpenDirections: () => actions.add('directions'),
+      onCloseDirections: () => actions.add('close directions'),
+      onClosePlace: () => actions.add('close place'),
     );
   }
 }
@@ -160,5 +190,96 @@ void main() {
     await tester.tap(find.byTooltip('Torna alla ricerca'));
     await tester.tap(find.byTooltip('Indicazioni'));
     expect(h.actions, ['close place', 'directions']);
+  });
+
+  testWidgets('i profili di mobilità cambiano la riga dei vincoli', (
+    tester,
+  ) async {
+    final h = Harness();
+    var selection = const MobilitySelection([MobilityProfile.manualWheelchair]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => h.panel(
+              phase: SearchPhase.directions,
+              canCalculate: true,
+              mobility: selection,
+              onMobilityChanged: (profiles) =>
+                  setState(() => selection = MobilitySelection(profiles)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final line = find.byKey(const Key('mobility-constraints'));
+    expect(line, findsOneWidget);
+    expect(
+      find.descendant(of: line, matching: find.textContaining('Salita max 7%')),
+      findsOneWidget,
+    );
+    // La riga sta sopra «Calcola percorso».
+    expect(
+      tester.getBottomLeft(line).dy,
+      lessThan(tester.getTopLeft(find.text('Calcola percorso')).dy),
+    );
+    expect(
+      tester
+          .widget<Semantics>(
+            find.descendant(of: line, matching: find.byType(Semantics)).first,
+          )
+          .properties
+          .liveRegion,
+      isTrue,
+    );
+
+    // Etichette per i lettori di schermo, senza aprire «Opzioni».
+    final handle = tester.ensureSemantics();
+    expect(
+      find.bySemanticsLabel('Carrozzina manuale, selezionato, priorità 1'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Passeggino, non selezionato'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Passeggino'));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel('Passeggino, selezionato, priorità 2'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: line,
+        matching: find.textContaining('Salita max 7% · discesa max 10%'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: line, matching: find.textContaining('evita scale')),
+      findsOneWidget,
+    );
+
+    // Si toglie il primo: resta il passeggino, con i suoi limiti.
+    await tester.tap(find.text('Carrozzina manuale'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: line,
+        matching: find.textContaining('Salita max 10%'),
+      ),
+      findsOneWidget,
+    );
+    // L'ultimo profilo non si può togliere.
+    await tester.tap(find.text('Passeggino'));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel('Passeggino, selezionato, priorità 1'),
+      findsOneWidget,
+    );
+    handle.dispose();
   });
 }
