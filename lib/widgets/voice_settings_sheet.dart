@@ -12,6 +12,7 @@ Future<void> showVoiceSettingsSheet(
   required String language,
   required ValueChanged<String> onLanguageChanged,
   required ValueChanged<bool> onMutedChanged,
+  String? voiceSetBy,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -23,6 +24,7 @@ Future<void> showVoiceSettingsSheet(
       initialLanguage: language,
       onLanguageChanged: onLanguageChanged,
       onMutedChanged: onMutedChanged,
+      voiceSetBy: voiceSetBy,
     ),
   );
 }
@@ -34,12 +36,16 @@ class VoiceSettingsSheet extends StatefulWidget {
     required this.initialLanguage,
     required this.onLanguageChanged,
     required this.onMutedChanged,
+    this.voiceSetBy,
   });
 
   final TtsService tts;
   final String initialLanguage;
   final ValueChanged<String> onLanguageChanged;
   final ValueChanged<bool> onMutedChanged;
+
+  /// Nome del profilo che impone gli annunci a voce, se ce n'è uno.
+  final String? voiceSetBy;
 
   @override
   State<VoiceSettingsSheet> createState() => _VoiceSettingsSheetState();
@@ -99,6 +105,14 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                 tts.saveSettings();
               },
             ),
+            if (widget.voiceSetBy != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Impostata dal profilo ${widget.voiceSetBy}',
+                  style: textTheme.bodySmall,
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
