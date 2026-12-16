@@ -28,6 +28,15 @@ resta da decidere.
   (punto 32): i voti dati da lontano stanno in elenchi a parte
   (`confirmedRemoteBy`, `notThereRemoteBy`, `pass*RemoteBy`) e le
   segnalazioni fatte da lontano hanno `remote: true`.
+- **Celle e copia locale** (voci 109 e 110): ogni segnalazione ha `cella` (geohash
+  di 5 caratteri, non cambia), `stato` (`attiva` o `rimossa`) e `aggiornatoIl`
+  (ora del server di ogni modifica). La mappa ascolta solo le celle che vede
+  (al massimo 12, più quelle del percorso) e tiene una copia per cella sul
+  dispositivo (`shared_preferences`, anche nel browser): all'apertura chiede
+  solo le segnalazioni cambiate dopo l'ultima ora vista. Una rimozione è lo
+  stato `rimossa`, non una cancellazione. Indici in `firestore.indexes.json`
+  (da pubblicare a mano: `firebase deploy --only firestore:indexes`); le
+  segnalazioni esistenti si migrano con `tools/migrazione-celle/`.
 - **Segnalazioni di contenuti** (punti 33 e 59): collezione `moderazione`,
   un documento per segnalazione e persona con motivo, ora, uid e se è un
   ospite; nella segnalazione gli elenchi `photoFlaggedBy` e `unreliableBy` e
@@ -98,8 +107,9 @@ Alternative valutate:
     voti e "grazie" dati (sul posto e da lontano), segnalazioni di contenuti
     (`segnalazioniDiContenuti`), risposte sugli ingressi, viaggi condivisi,
     limiti e dati del dispositivo (artt. 15 e 20, accesso e portabilità).
-  - *Elimina account e dati*: cancella le proprie segnalazioni con le foto,
-    ritira il proprio uid da conferme, voti, "grazie", risposte sul
+  - *Elimina account e dati*: riduce ogni propria segnalazione a una traccia
+    anonima (solo `cella`, `stato: rimossa` e `aggiornatoIl`, senza autore,
+    posizione, testo, foto e voti) e cancella le foto, ritira il proprio uid da conferme, voti, "grazie", risposte sul
     passaggio (anche da lontano) e segnalazioni di contenuti, cancella i
     propri documenti di moderazione, risposte sugli ingressi, viaggi
     condivisi, limiti,
@@ -107,7 +117,8 @@ Alternative valutate:
     l'app lo dice: si esce, si rientra e si ripete.
 - **Regole di Firestore** (264 test in tutto, punti 9, 32, 33 e 59
   compresi):
-  - le proprie segnalazioni si cancellano sempre, anche tutte insieme;
+  - le proprie segnalazioni si rimuovono (stato `rimossa`) o si riducono a una
+    traccia anonima, anche tutte insieme; ogni modifica mette `aggiornatoIl`;
   - ognuno può ritirare il proprio uid da `confirmedBy`, `notThereBy`,
     `thankedBy`, `passYesBy`, `passHardBy`, `passNoBy`, dagli stessi elenchi
     da lontano (`*RemoteBy`), da `photoFlaggedBy` e da `unreliableBy` (il
