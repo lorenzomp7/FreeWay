@@ -4,8 +4,13 @@
   <img src="assets/banner.png" alt="FreeWay" width="360">
 </p>
 
-FreeWay è una web app Flutter per trovare percorsi pedonali accessibili e
-segnalare barriere architettoniche. È un progetto di Enactus UniBs 2024 / 2025.
+[English version](README.en.md)
+
+FreeWay è un'app Flutter (sito web e app Android) per spostarsi da un posto
+all'altro: è per tutti e in particolare per le persone con disabilità. Calcola
+percorsi accessibili in sedia a rotelle, a piedi, in auto e con i mezzi
+pubblici, e raccoglie le segnalazioni di barriere architettoniche fatte dalla
+comunità. È un progetto di Enactus UniBs 2024 / 2025.
 
 ## Prova nel browser
 
@@ -21,6 +26,15 @@ push sul branch `main`. La pagina verifica la versione pubblicata prima
 di avviare l’app. Ricontrolla quando si torna sulla scheda e ogni minuto
 mentre la scheda è visibile. Se è disponibile una versione più recente,
 la pagina si ricarica. I file di avvio sono identificati dal commit.
+
+## App Android
+
+L'app Android ha identificativo `it.lorenzomp7.freeway` e usa lo stesso codice
+Flutter del sito. Il workflow `.github/workflows/build-apk.yml` la compila a
+ogni modifica; sui push su `main` pubblica l'APK `FreeWay.apk` nella release
+«Ultima build», da scaricare dalla pagina Releases della repo. Su `main_claude`
+e nelle pull request compila soltanto. Usa le stesse chiavi facoltative del
+sito (`ORS_API_KEY`, `CARTO_KEY`) e lo stesso server API.
 
 ## Funzionalità
 
@@ -222,8 +236,8 @@ la pagina si ricarica. I file di avvio sono identificati dal commit.
   sicuro" chiude senza salvare nulla.
   Si chiede una volta per ostacolo e la domanda sparisce dopo 45 secondi o
   quando ci si allontana.
-- "Non c'è più" anche per gli ospiti: chi non può rimuovere una segnalazione
-  altrui vota, e quando almeno due persone hanno detto che l'ostacolo non c'è
+- "Non c'è più" anche per chi non può rimuovere una segnalazione altrui (i
+  vecchi account anonimi): vota, e quando almeno due persone hanno detto che l'ostacolo non c'è
   più (dopo l'ultima conferma) l'app smette di mostrarlo e di usarlo nei
   percorsi. Una conferma successiva lo fa ricomparire.
 - Voti pesati sulla distanza (punto 32): entro 150 m più la precisione del
@@ -463,16 +477,22 @@ lib/
   firebase_options.dart     configurazione Firebase (web)
   theme/app_theme.dart      colori e tema chiaro/scuro
   models/                   ostacoli, percorsi, schede informative
-  services/                 posizione, percorsi (OpenRouteService e OSRM),
-                            Photon, Nominatim, Firestore, navigazione, sintesi vocale
+  services/                 posizione, percorsi (OpenRouteService, Valhalla e
+                            OSRM), mezzi pubblici, Photon, Nominatim, Overpass,
+                            Firestore, server API, navigazione, sintesi vocale
   screens/                  login e mappa
   widgets/                  componenti dell'interfaccia
 web/                        pagina HTML, manifest e icone dell'app web
 assets/                     immagini del progetto
 test/                       test Flutter per servizi e interfaccia
+firestore.rules             regole di sicurezza di Cloud Firestore
 firestore_tests/            test delle regole Firestore
 tool/                       script per preparare la pubblicazione
-.github/workflows/          verifiche e pubblicazione su GitHub Pages
+tools/traffic-worker/       server API (HERE, TomTom) su VM Oracle e Render
+tools/agents/               test nel browser con Playwright
+deploy/, render.yaml        configurazione del server su VM Oracle e Render
+docs/                       Firebase, dati e flussi, strumenti per agenti
+.github/workflows/          verifiche, sito, APK, server, sentinella
 android/, ios/              configurazione Flutter per dispositivi mobili
 linux/, macos/, windows/    configurazione Flutter per desktop
 ```
@@ -527,22 +547,39 @@ l'app resta sulle tile di OpenStreetMap.
 Come quella di OpenRouteService, la chiave finisce nel JavaScript pubblicato:
 è pensata per i browser, ma usa un account dedicato al progetto.
 
-### Traffico in tempo reale (TomTom, facoltativo)
+### Server API: servizi HERE e traffico (TomTom)
 
-Con il traffico attivo, i percorsi a piedi e in sedia a rotelle avvisano delle
-strade principali trafficate e, se c'è un'alternativa più tranquilla che non
-allunga di oltre il 15%, la propongono per prima ("Meno traffico"). La chiave
-di TomTom resta in un piccolo Cloudflare Worker (`tools/traffic-worker/`),
-pubblicato da GitHub Actions (workflow "Worker del traffico"), senza
-installare nulla in locale. La guida, tutta da browser, è in
-[tools/traffic-worker/README.md](tools/traffic-worker/README.md). Senza
-`TRAFFIC_URL` il traffico è spento.
+Le chiavi dei servizi a pagamento non possono stare nell'app, perché finirebbero
+nel codice pubblico. Restano in un piccolo server Node (`tools/traffic-worker/`)
+che risponde solo a chi ha fatto l'accesso con un account (l'ospite senza
+account non lo usa), tiene i tetti che fanno restare HERE nelle soglie gratuite
+e offre:
+
+- i servizi HERE: percorso a piedi in più, cantieri e chiusure, mezzi pubblici
+  accessibili e ricerca quando le fonti gratuite non trovano nulla;
+- il traffico in tempo reale di TomTom (solo con `TOMTOM_KEY`): i percorsi a
+  piedi e in sedia a rotelle avvisano delle strade principali trafficate e, se
+  c'è un'alternativa più tranquilla che non allunga di oltre il 15%, la
+  propongono per prima ("Meno traffico").
+
+Il server gira su una VM Oracle Cloud (principale) con un servizio Render di
+riserva; l'app passa da sola alla riserva se la VM non risponde. Il deploy è
+fatto dal workflow «Deploy backend», il controllo continuo dal workflow
+«Sentinella API», e il codice è provato dal workflow «Server API». L'indirizzo
+della VM sta solo nel secret `VM_HOST`; in alternativa `TRAFFIC_URL` e
+`API_BACKUP_URL` come variabili del repository. La guida completa è in
+[tools/traffic-worker/README.md](tools/traffic-worker/README.md). Senza server
+raggiungibile l'app usa i servizi gratuiti di sempre.
 
 ## Regole di sicurezza di Firestore
 
 `firestore.rules` stabilisce chi può leggere e scrivere le segnalazioni:
 
-- solo gli utenti che hanno fatto accesso (anche come ospiti) le vedono;
+- segnalazioni, risposte sugli ingressi e viaggi condivisi si leggono senza
+  account (anche dall'ospite, che non ha nessuna autenticazione Firebase);
+  scrivere, votare o confermare richiede un account. L'accesso anonimo di
+  Firebase è disattivato: le regole trattano ancora come «ospiti» i vecchi
+  account anonimi, ma non se ne creano più;
 - una segnalazione si crea solo a proprio nome, con l'ora del server e con i
   soli campi `lat`, `lng`, `type`, `category` (facoltativo), `timestamp`,
   `userId`, `hasPhoto` (facoltativo), `impact` (facoltativo, `blocca` o
@@ -586,8 +623,8 @@ installare nulla in locale. La guida, tutta da browser, è in
   `photoFlagRegistered`. Ogni modifica di una segnalazione si controlla con
   una sola famiglia di regole, scelta dai campi che cambia (resta lontana dal
   limite di 1000 espressioni); una scrittura che non cambia niente è ammessa
-  solo all'amministratore. I test delle regole sono 264
-  (`firestore_tests/rules.test.mjs`). I documenti di moderazione li leggono e
+  solo all'amministratore. I test delle regole
+  sono in `firestore_tests/rules.test.mjs`. I documenti di moderazione li leggono e
   cancellano solo chi li ha
   scritti e l'amministratore (`amministratori/{uid}`, creato a mano dalla
   console), che può anche rimettere visibile o eliminare la foto e togliere
@@ -622,8 +659,10 @@ push su `main` e in ogni pull request.
 
 ## Pubblicazione
 
-Il sito sta solo su GitHub Pages (vedi sopra). Firebase serve unicamente per
-login e segnalazioni (Authentication e Firestore).
+Il sito sta su GitHub Pages (vedi sopra) e l'app Android è nella release «Ultima
+build» (vedi «App Android»). Firebase serve per login e segnalazioni
+(Authentication e Firestore); i servizi HERE e il traffico passano dal server
+API su VM Oracle con Render di riserva (vedi «Server API»).
 [Come creare e impostare il progetto Firebase](docs/firebase-setup.md).
 
 Senza un progetto Firebase in `lib/firebase_options.dart` il sito resta online
