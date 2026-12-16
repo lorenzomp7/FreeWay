@@ -120,4 +120,48 @@ void main() {
     expect(text, contains('Valhalla'));
     expect(text, contains('non vengono salvati'));
   });
+  group('«Elimina account e dati»: traccia anonima (A3)', () {
+    test('della segnalazione restano solo cella, stato e aggiornatoIl', () {
+      final trace = AccountDataService.tombstone({
+        'lat': 45.54,
+        'lng': 10.22,
+        'type': 'Gradino',
+        'userId': 'io',
+        'hasPhoto': true,
+        'confirmedBy': ['x'],
+        'cella': 'u0p70',
+        'stato': 'attiva',
+      }, updatedAt: 0);
+      expect(trace, {'cella': 'u0p70', 'stato': 'rimossa', 'aggiornatoIl': 0});
+      for (final personal in ['userId', 'lat', 'lng', 'type', 'hasPhoto']) {
+        expect(trace.containsKey(personal), isFalse, reason: personal);
+      }
+    });
+
+    test('senza cella salvata la calcola dal punto', () {
+      final trace = AccountDataService.tombstone({
+        'lat': 45.54,
+        'lng': 10.22,
+        'userId': 'io',
+      }, updatedAt: 0);
+      expect(trace['cella'], 'u0p70');
+    });
+
+    test('di norma aggiornatoIl è l\'ora del server', () {
+      final trace = AccountDataService.tombstone({'cella': 'u0p70'});
+      expect(trace['aggiornatoIl'], isA<FieldValue>());
+    });
+
+    test('l\'esportazione resta per autore e comprende le proprie rimosse', () {
+      final json = AccountDataService.buildExport(
+        account: {'uid': 'u1'},
+        ownReports: [
+          {'id': 'r1', 'stato': 'rimossa', 'cella': 'u0p70', 'userId': 'u1'},
+        ],
+        votes: {},
+      );
+      final data = jsonDecode(json) as Map<String, dynamic>;
+      expect((data['segnalazioni'] as List).single['stato'], 'rimossa');
+    });
+  });
 }

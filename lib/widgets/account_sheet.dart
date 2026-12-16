@@ -70,9 +70,12 @@ class _AccountSheetState extends State<AccountSheet> {
       builder: (context) => AlertDialog(
         title: const Text('Eliminare account e dati?'),
         content: const Text(
-          'Verranno cancellati per sempre: le tue segnalazioni con le foto, '
+          'Verranno cancellati per sempre: le foto delle tue segnalazioni, '
           'le conferme e i voti che hai dato, le ricerche e i luoghi salvati '
-          'su questo dispositivo e il tuo account. Non si può annullare.',
+          'su questo dispositivo e il tuo account. Delle tue segnalazioni '
+          'resta solo una traccia anonima (la zona, lo stato «rimossa» e '
+          "l'ora), senza il tuo nome, il punto, il testo, le foto e i voti. "
+          'Non si può annullare.',
         ),
         actions: [
           TextButton(

@@ -80,6 +80,8 @@ class Contributions {
     var passGiven = 0;
     var thanksGiven = 0;
     for (final o in obstacles) {
+      // Una segnalazione eliminata non conta più nei punti.
+      if (o.isRemoved) continue;
       if (o.isReportedBy(userId)) {
         mine.add(o);
         confirmationsReceived += o.confirmedBy

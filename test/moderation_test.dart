@@ -15,6 +15,7 @@ Obstacle photoReport({
   bool registered = false,
   String? review,
   List<String> unreliable = const [],
+  String? status,
 }) => Obstacle(
   id: id,
   position: const LatLng(45.54, 10.22),
@@ -26,6 +27,7 @@ Obstacle photoReport({
   photoFlagRegistered: registered,
   photoReview: review,
   unreliableBy: unreliable,
+  status: status,
 );
 
 /// Gli elenchi tra apici di [function] in firestore.rules dopo [marker].
@@ -286,5 +288,37 @@ void main() {
       photoReport(id: 'nascosta', hidden: true, flaggedBy: ['a']),
     ]);
     expect(list.map((r) => r.id), ['nascosta', 'due-false', 'segnalata']);
+  });
+  test('«Da controllare» salta le segnalazioni rimosse', () {
+    final list = ModerationService.toReview([
+      photoReport(id: 'rimossa', hidden: true, flaggedBy: ['a'], status: 'rimossa'),
+      photoReport(id: 'attiva', flaggedBy: ['a']),
+    ]);
+    expect(list.map((r) => r.id), ['attiva']);
+  });
+
+  test('la lista parte dai documenti di moderazione, un id una volta sola', () {
+    expect(
+      ModerationService.reportIdsOf([
+        {'reportId': 'r2', 'userId': 'a'},
+        {'reportId': 'r1', 'userId': 'b'},
+        {'reportId': 'r2', 'userId': 'c'},
+        {'userId': 'senza-id'},
+        {'reportId': '', 'userId': 'vuoto'},
+        {'reportId': 7},
+      ]),
+      ['r2', 'r1'],
+    );
+    expect(ModerationService.reportIdsOf(const []), isEmpty);
+  });
+
+  test('le regole fanno leggere tutta la moderazione solo all\'amministratore', () {
+    final rules = File('firestore.rules').readAsStringSync();
+    final block = rules.substring(rules.indexOf('match /moderazione/'));
+    final read = block.substring(
+      block.indexOf('allow read'),
+      block.indexOf('allow delete'),
+    );
+    expect(read, contains('isAdmin()'));
   });
 }

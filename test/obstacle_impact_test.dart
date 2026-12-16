@@ -145,7 +145,17 @@ void main() {
           withCategory: false,
           timestamp: 0,
         ).keys,
-        unorderedEquals(['lat', 'lng', 'type', 'timestamp', 'userId']),
+        // Anche nel formato originale: cella, stato e aggiornatoIl.
+        unorderedEquals([
+          'lat',
+          'lng',
+          'type',
+          'timestamp',
+          'userId',
+          'cella',
+          'stato',
+          'aggiornatoIl',
+        ]),
       );
     });
 

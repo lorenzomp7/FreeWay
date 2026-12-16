@@ -4,10 +4,14 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter_map/flutter_map.dart' show LatLngBounds;
 import 'package:latlong2/latlong.dart';
 
 import '../models/obstacle.dart';
+import 'along_route_service.dart';
 import 'geo_utils.dart';
+import 'obstacle_cell_store.dart';
+import 'obstacle_cells.dart';
 import 'vote_band.dart';
 
 /// Un tentativo di salvataggio di una segnalazione: con o senza foto, con
@@ -17,24 +21,316 @@ typedef SaveAttempt = ({bool photo, bool impact, bool remote});
 /// Tipo di voto su una segnalazione.
 enum VoteKind { confirm, notThere, pass, thank, resolve }
 
+/// I campi [fields] di un aggiornamento di una segnalazione con
+/// `aggiornatoIl`: l'ora del server di ogni modifica (voto, conferma,
+/// risoluzione, rimozione), che le regole impongono uguale a `request.time`
+/// e da cui la copia locale capisce cosa è cambiato. [updatedAt] serve ai
+/// test: di norma è l'ora del server.
+Map<String, Object?> withUpdatedAt(
+  Map<String, Object?> fields, {
+  Object? updatedAt,
+}) => {...fields, 'aggiornatoIl': updatedAt ?? FieldValue.serverTimestamp()};
+
+/// Una cella ascoltata: la copia locale, le segnalazioni attive e l'ascolto
+/// delle novità.
+class _CellListener {
+  _CellListener(this.cell);
+
+  final String cell;
+  CellCopy? copy;
+  final Map<String, Obstacle> obstacles = {};
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subscription;
+  bool closed = false;
+
+  void close() {
+    closed = true;
+    subscription?.cancel();
+    subscription = null;
+  }
+}
+
 /// Lettura e scrittura delle segnalazioni condivise su Firestore.
+///
+/// La mappa non legge tutta la raccolta: ascolta una cella per volta (vedi
+/// `obstacle_cells.dart`), parte dalla copia salvata sul dispositivo e
+/// chiede solo le segnalazioni cambiate dopo l'ultima ora vista (vedi
+/// `obstacle_cell_store.dart`).
 class ObstacleService {
-  ObstacleService(this._firestore);
+  ObstacleService(this._firestore, {ObstacleCellStore? store})
+    : _store = store ?? PrefsObstacleCellStore();
 
   final FirebaseFirestore _firestore;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
+  final ObstacleCellStore _store;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ownSubscription;
+  final Map<String, _CellListener> _cells = {};
+  Set<String> _viewCells = {};
+  Set<String> _routeCells = {};
+  void Function(List<Obstacle> obstacles)? _onChanged;
+  bool _emitQueued = false;
+  bool _disposed = false;
 
   CollectionReference<Map<String, dynamic>> get _collection =>
       _firestore.collection('segnalazioni');
 
-  /// Ascolta in tempo reale le segnalazioni, dalla più recente.
-  void listen(void Function(List<Obstacle> obstacles) onChanged) {
-    _subscription = _collection
-        .orderBy('timestamp', descending: true)
+  /// Riceve ogni volta l'unione delle segnalazioni delle celle ascoltate
+  /// ([listenArea] e [listenRoute]), senza quelle rimosse. Cancella anche le
+  /// copie di celle non aperte da più di 30 giorni.
+  void start(void Function(List<Obstacle> obstacles) onChanged) {
+    _onChanged = onChanged;
+    unawaited(_store.purge(DateTime.now()).catchError((_) {}));
+    _emit();
+  }
+
+  /// Ascolta le celle visibili in [bounds] (al massimo [kMaxAreaCells]) e
+  /// stacca quelle uscite dalla vista. Restituisce le celle ascoltate, o
+  /// `null` se la mappa deve mostrare i conteggi per cella invece dei singoli
+  /// ostacoli ([showsCellCounts]): in quel caso non si ascolta nessuna cella
+  /// della vista.
+  List<String>? listenArea(LatLngBounds bounds, double zoom) {
+    final cells = cellsInBounds(
+      bounds.southWest.latitude,
+      bounds.southWest.longitude,
+      bounds.northEast.latitude,
+      bounds.northEast.longitude,
+    );
+    final counts = showsCellCounts(zoom, cells);
+    _viewCells = counts ? <String>{} : {...?cells};
+    _syncCells();
+    return counts ? null : cells;
+  }
+
+  /// Ascolta anche le celle attraversate da [route] (al massimo
+  /// [kMaxAreaCells], dalla partenza): gli ostacoli del percorso arrivano
+  /// anche fuori dalla vista. Con `null` si smette.
+  void listenRoute(List<LatLng>? route) {
+    _routeCells = route == null || route.isEmpty
+        ? <String>{}
+        : AlongRouteService.obstacleCells(route).toSet();
+    _syncCells();
+  }
+
+  /// Apre le celle volute (vista e percorso) che non lo sono già e chiude
+  /// le altre.
+  void _syncCells() {
+    if (_disposed) return;
+    final diff = diffCells(_cells.keys.toSet(), {..._viewCells, ..._routeCells});
+    for (final cell in diff.drop) {
+      _cells.remove(cell)?.close();
+    }
+    for (final cell in diff.add) {
+      unawaited(_open(cell));
+    }
+    if (diff.drop.isNotEmpty) _emit();
+  }
+
+  /// Apre una cella: mostra subito la copia salvata; alla prima apertura
+  /// chiede solo le segnalazioni attive, poi ascolta quelle cambiate dopo
+  /// l'ultima ora vista.
+  Future<void> _open(String cell) async {
+    final listener = _CellListener(cell);
+    _cells[cell] = listener;
+    CellCopy? copy;
+    try {
+      copy = await _store.read(cell);
+    } catch (_) {
+      copy = null;
+    }
+    if (listener.closed) return;
+    final now = DateTime.now();
+    if (copy != null) {
+      listener.copy = copy;
+      for (final entry in copy.docs.entries) {
+        try {
+          listener.obstacles[entry.key] = Obstacle.fromMap(
+            entry.key,
+            decodeDoc(entry.value),
+          );
+        } catch (_) {
+          // Una voce rovinata della copia si salta.
+        }
+      }
+      // La data di apertura si aggiorna al massimo una volta al giorno.
+      if (now.difference(copy.lastOpened) > const Duration(days: 1)) {
+        listener.copy = copy.opened(now);
+        unawaited(_store.write(cell, listener.copy!).catchError((_) {}));
+      }
+      _emit();
+    }
+    if (planQuery(cell, copy) is ActiveQuery) {
+      try {
+        final snapshot = await _collection
+            .where('cella', isEqualTo: cell)
+            .where('stato', isEqualTo: 'attiva')
+            .limit(kCellLimit)
+            .get();
+        if (listener.closed) return;
+        _ingest(listener, [for (final d in snapshot.docs) (d.id, d.data())]);
+      } catch (_) {
+        // Senza rete resta la copia: le novità arrivano con l'ascolto.
+      }
+    }
+    if (!listener.closed) _listen(listener);
+  }
+
+  /// Ascolta le segnalazioni della cella cambiate dopo l'ultima ora vista
+  /// (rimosse comprese). Se ne arrivano [kCellLimit] ce ne possono essere
+  /// altre: si riapre l'ascolto dall'ultima ora vista.
+  void _listen(_CellListener listener) {
+    listener.subscription?.cancel();
+    final since =
+        listener.copy?.lastSeen ?? Timestamp.fromMillisecondsSinceEpoch(0);
+    listener.subscription = _collection
+        .where('cella', isEqualTo: listener.cell)
+        .where('aggiornatoIl', isGreaterThan: since)
+        .orderBy('aggiornatoIl')
+        .limit(kCellLimit)
         .snapshots()
         .listen((snapshot) {
-      onChanged(snapshot.docs.map(Obstacle.fromDoc).toList());
+          if (listener.closed) return;
+          // Le uscite dal risultato (DocumentChangeType.removed) sono dovute
+          // al limite, non a una cancellazione: la rimozione è uno stato.
+          final changed = <(String, Map<String, dynamic>)>[
+            for (final change in snapshot.docChanges)
+              if (change.type != DocumentChangeType.removed)
+                (change.doc.id, change.doc.data()),
+          ];
+          if (changed.isNotEmpty) _ingest(listener, changed);
+          if (snapshot.docs.length >= kCellLimit) _listen(listener);
+        }, onError: (_) {});
+  }
+
+  /// Registra le segnalazioni [changed] nella cella: copia locale (salvata)
+  /// e segnalazioni mostrate.
+  void _ingest(
+    _CellListener listener,
+    List<(String, Map<String, dynamic>)> changed,
+  ) {
+    final copy = CellCopy.applyChanges(listener.copy, changed, DateTime.now());
+    listener.copy = copy;
+    for (final (id, data) in changed) {
+      // Come la copia: senza `aggiornatoIl` la scrittura è ancora in attesa.
+      if (data['aggiornatoIl'] is! Timestamp) continue;
+      if (data['stato'] == 'rimossa') {
+        listener.obstacles.remove(id);
+        continue;
+      }
+      try {
+        listener.obstacles[id] = Obstacle.fromMap(id, data);
+      } catch (_) {
+        // Un documento che non si legge si salta.
+      }
+    }
+    unawaited(_store.write(listener.cell, copy).catchError((_) {}));
+    _emit();
+  }
+
+  /// Le segnalazioni di tutte le celle ascoltate, una sola volta ciascuna,
+  /// dalla più recente.
+  @visibleForTesting
+  static List<Obstacle> unite(Iterable<Iterable<Obstacle>> lists) {
+    final byId = <String, Obstacle>{
+      for (final list in lists)
+        for (final obstacle in list) obstacle.id: obstacle,
+    };
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+    return byId.values.toList()..sort((a, b) {
+      final byTime = (b.reportedAt ?? epoch).compareTo(a.reportedAt ?? epoch);
+      return byTime != 0 ? byTime : a.id.compareTo(b.id);
     });
+  }
+
+  /// Avvisa chi ascolta, una sola volta per ogni raffica di aggiornamenti.
+  void _emit() {
+    if (_emitQueued || _disposed || _onChanged == null) return;
+    _emitQueued = true;
+    scheduleMicrotask(() {
+      _emitQueued = false;
+      if (_disposed) return;
+      _onChanged?.call(unite([for (final l in _cells.values) l.obstacles.values]));
+    });
+  }
+
+  /// Rilegge dal server le segnalazioni [ids] appena scritte, così la mappa
+  /// (e i punti) le vedono subito, senza aspettare l'ascolto.
+  Future<void> _refresh(Iterable<String> ids) async {
+    for (final id in ids) {
+      try {
+        final data = (await _collection.doc(id).get()).data();
+        if (data == null) {
+          _forget(id);
+          continue;
+        }
+        final cell = data['cella'];
+        final listener = cell is String ? _cells[cell] : null;
+        if (listener != null && !listener.closed) _ingest(listener, [(id, data)]);
+      } catch (_) {
+        // L'ascolto la porterà comunque.
+      }
+    }
+  }
+
+  /// La segnalazione [id] non esiste più (cancellata con le regole vecchie).
+  void _forget(String id) {
+    for (final listener in _cells.values) {
+      if (listener.obstacles.remove(id) == null) continue;
+      final copy = listener.copy;
+      if (copy != null) {
+        listener.copy = CellCopy(
+          docs: {...copy.docs}..remove(id),
+          lastSeen: copy.lastSeen,
+          lastOpened: copy.lastOpened,
+        );
+        unawaited(_store.write(listener.cell, listener.copy!).catchError((_) {}));
+      }
+      _emit();
+    }
+  }
+
+  /// Quante segnalazioni attive ha ogni cella di [cells] (al massimo
+  /// [kMaxAreaCells]), con `count()`: una lettura ogni 1000 voci di indice,
+  /// senza scaricare le segnalazioni. Per il conteggio sotto lo zoom minimo.
+  Future<Map<String, int>> countCells(List<String> cells) async {
+    final counts = <String, int>{};
+    for (final cell in cells.take(kMaxAreaCells)) {
+      try {
+        final result = await _collection
+            .where('cella', isEqualTo: cell)
+            .where('stato', isEqualTo: 'attiva')
+            .count()
+            .get();
+        final Object? count = result.count;
+        counts[cell] = count is int ? count : 0;
+      } catch (_) {
+        // Una cella senza numero: la mappa non la mostra.
+      }
+    }
+    return counts;
+  }
+
+  /// Ascolta le segnalazioni di [userId] ovunque siano: servono ai punti, a
+  /// «Le tue segnalazioni», ai «grazie» e al resoconto della settimana, che
+  /// non devono dipendere dalla zona caricata. Costa tante letture quante
+  /// sono le sue segnalazioni, al primo avvio. Quelle rimosse non contano.
+  void listenOwn(
+    String userId,
+    void Function(List<Obstacle> obstacles) onChanged,
+  ) {
+    _ownSubscription?.cancel();
+    _ownSubscription = _collection
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .listen((snapshot) {
+          final own = <Obstacle>[];
+          for (final doc in snapshot.docs) {
+            try {
+              final obstacle = Obstacle.fromDoc(doc);
+              if (!obstacle.isRemoved) own.add(obstacle);
+            } catch (_) {
+              // Un documento che non si legge si salta.
+            }
+          }
+          onChanged(own);
+        }, onError: (_) {});
   }
 
   /// Documento con l'ora dell'ultima segnalazione e rimozione dell'utente,
@@ -67,7 +363,9 @@ class ObstacleService {
   /// facoltativa di chi segnala a «Si passa?» (solo `'blocca'` o
   /// `'rallenta'`); [withCategory] e [withPhoto] aggiungono `category` e
   /// `hasPhoto`; [remote] aggiunge `remote: true` (segnalata da lontano).
-  /// [timestamp] serve ai test: di norma è l'ora del server.
+  /// Scrive sempre `cella` (geohash del punto, non cambia più), `stato`
+  /// `attiva` e `aggiornatoIl`. [timestamp] e [updatedAt] servono ai test: di
+  /// norma sono l'ora del server.
   @visibleForTesting
   static Map<String, Object?> reportData(
     LatLng position,
@@ -78,12 +376,16 @@ class ObstacleService {
     bool withPhoto = false,
     bool remote = false,
     Object? timestamp,
+    Object? updatedAt,
   }) => {
     'lat': position.latitude,
     'lng': position.longitude,
     'type': type,
     'timestamp': timestamp ?? FieldValue.serverTimestamp(),
     'userId': userId,
+    'cella': geohash(position.latitude, position.longitude),
+    'stato': 'attiva',
+    'aggiornatoIl': updatedAt ?? FieldValue.serverTimestamp(),
     if (withCategory) 'category': obstacleCategoryOf(type),
     if (withPhoto) 'hasPhoto': true,
     // «Da sapere» non è una risposta: si salvano solo blocca e rallenta.
@@ -154,7 +456,7 @@ class ObstacleService {
       return batch;
     }
 
-    return saveWithFallback(
+    final saved = await saveWithFallback(
       photo: photo != null,
       impact: hasImpact,
       remote: remote,
@@ -166,6 +468,8 @@ class ObstacleService {
       legacy: () =>
           doc.set(reportData(position, type, userId, withCategory: false)),
     );
+    await _refresh([doc.id]);
+    return saved;
   }
 
   /// I tentativi di salvataggio, dal più completo: tutto (anche «da
@@ -345,13 +649,13 @@ class ObstacleService {
     Obstacle doc,
     String userId,
     ({String list, String? stamp, List<String> demote}) fields,
-  ) => {
+  ) => withUpdatedAt({
     fields.list: FieldValue.arrayUnion([userId]),
     if (fields.stamp != null) fields.stamp!: FieldValue.serverTimestamp(),
     for (final field in fields.demote)
       if (doc.uidsIn(field).contains(userId))
         field: FieldValue.arrayRemove([userId]),
-  };
+  });
 
   /// Scrive in un solo batch il voto di [userId] su tutte le segnalazioni
   /// di [obstacle] che lo accettano ([voteTargets]). Se nel frattempo una è
@@ -377,11 +681,13 @@ class ObstacleService {
 
     try {
       await write(targets);
+      await _refresh(targets);
     } on FirebaseException catch (error) {
       if (error.code != 'not-found' || targets.length == 1) rethrow;
       final present = await _existing(targets);
       if (present.isEmpty) return;
       await write(present);
+      await _refresh(present);
     }
   }
 
@@ -434,10 +740,13 @@ class ObstacleService {
     if (targets.isEmpty) return;
     final batch = _firestore.batch();
     for (final id in targets) {
-      batch.update(_collection.doc(id), {
-        'resolvedAt': FieldValue.serverTimestamp(),
-        'resolvedBy': userId,
-      });
+      batch.update(
+        _collection.doc(id),
+        withUpdatedAt({
+          'resolvedAt': FieldValue.serverTimestamp(),
+          'resolvedBy': userId,
+        }),
+      );
     }
     batch.set(
       _limits(userId),
@@ -446,17 +755,21 @@ class ObstacleService {
     );
     try {
       await batch.commit();
+      await _refresh(targets);
     } on FirebaseException catch (error) {
       if (error.code != 'permission-denied' || obstacle.isGroup) rethrow;
       await remove(obstacle.id, userId, hasPhoto: obstacle.hasPhoto);
     }
   }
 
-  /// Rimuove una segnalazione aggiornando `limiti/{uid}`; con regole più
-  /// vecchie che non conoscono `limiti` ripiega sulla sola rimozione.
+  /// Rimuove una segnalazione aggiornando `limiti/{uid}`: non si cancella ma
+  /// diventa `rimossa` (con `aggiornatoIl`), così i telefoni con una copia
+  /// della cella se ne accorgono; la foto, se c'è, si cancella. Con regole
+  /// più vecchie che non conoscono `stato` e `limiti` ripiega sulla sola
+  /// cancellazione.
   Future<void> remove(String id, String userId, {bool hasPhoto = false}) async {
     final batch = _firestore.batch()
-      ..delete(_collection.doc(id))
+      ..update(_collection.doc(id), withUpdatedAt({'stato': 'rimossa'}))
       ..set(
         _limits(userId),
         {'lastRemovalAt': FieldValue.serverTimestamp()},
@@ -469,11 +782,18 @@ class ObstacleService {
       if (error.code != 'permission-denied') rethrow;
       await _collection.doc(id).delete();
     }
+    await _refresh([id]);
   }
 
   void dispose() {
-    _subscription?.cancel();
-    _subscription = null;
+    _disposed = true;
+    _ownSubscription?.cancel();
+    _ownSubscription = null;
+    for (final listener in _cells.values) {
+      listener.close();
+    }
+    _cells.clear();
+    _onChanged = null;
   }
 }
 

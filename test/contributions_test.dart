@@ -21,6 +21,7 @@ Obstacle report(
   List<String> passYesBy = const [],
   DateTime? lastNotThereAt,
   String? resolvedBy,
+  String? status,
 }) => Obstacle(
   id: id,
   position: at,
@@ -34,6 +35,7 @@ Obstacle report(
   passYesBy: passYesBy,
   resolvedBy: resolvedBy,
   resolvedAt: resolvedBy == null ? null : now.subtract(const Duration(days: 1)),
+  status: status,
 );
 
 void main() {
@@ -151,5 +153,17 @@ void main() {
 
   test('formatClock', () {
     expect(formatClock(DateTime(2026, 1, 1, 9, 5)), '9:05');
+  });
+  test('le segnalazioni rimosse non contano nei punti né nei voti dati', () {
+    final before = Contributions.of([report('a'), report('b')], me);
+    final after = Contributions.of([
+      report('a'),
+      report('b', status: 'rimossa'),
+      // Il voto dato a una segnalazione altrui poi rimossa non conta più.
+      report('c', by: 'altro', confirmedBy: [me], status: 'rimossa'),
+    ], me);
+    expect(after.reports.map((o) => o.id), ['a']);
+    expect(after.points, lessThan(before.points));
+    expect(after.confirmationsGiven, 0);
   });
 }

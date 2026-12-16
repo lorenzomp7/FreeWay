@@ -197,6 +197,9 @@ class Obstacle {
     this.photoHidden = false,
     this.photoFlagRegistered = false,
     this.photoReview,
+    this.cell,
+    this.status,
+    this.updatedAt,
   }) : _storedCategory = category;
 
   /// Più segnalazioni dello stesso problema raggruppate in lettura (vedi
@@ -372,6 +375,23 @@ class Obstacle {
 
   final String? _storedCategory;
 
+  /// Cella della segnalazione (campo `cella`): il geohash di 5 caratteri del
+  /// suo punto, con cui la mappa legge solo la zona che vede. Non cambia mai.
+  final String? cell;
+
+  /// Stato salvato (campo `stato`): `attiva` o `rimossa`; assente nelle
+  /// segnalazioni non ancora migrate.
+  final String? status;
+
+  /// Ora del server dell'ultima modifica (campo `aggiornatoIl`): serve alla
+  /// copia locale per chiedere solo le novità.
+  final DateTime? updatedAt;
+
+  /// La segnalazione è stata rimossa (da chi l'ha fatta o da un utente con
+  /// un account): resta salvata solo perché i telefoni se ne accorgano, ma
+  /// non si mostra né si conta.
+  bool get isRemoved => status == 'rimossa';
+
   /// Le segnalazioni raggruppate in questo ostacolo; vuoto per una
   /// segnalazione singola.
   final List<Obstacle> members;
@@ -440,6 +460,7 @@ class Obstacle {
     final confirmed = data['lastConfirmedAt'];
     final notThere = data['lastNotThereAt'];
     final resolved = data['resolvedAt'];
+    final updated = data['aggiornatoIl'];
     return Obstacle(
       id: id,
       position: LatLng(
@@ -482,6 +503,9 @@ class Obstacle {
           review,
         _ => null,
       },
+      cell: data['cella'] as String?,
+      status: data['stato'] as String?,
+      updatedAt: updated is Timestamp ? updated.toDate() : null,
     );
   }
 
@@ -676,9 +700,10 @@ class Obstacle {
     return confirmed == null || (voted != null && voted.isAfter(confirmed));
   }
 
-  /// Da non mostrare né usare nei percorsi: risolto, scaduto o tolto dai voti.
+  /// Da non mostrare né usare nei percorsi: rimosso, risolto, scaduto o tolto
+  /// dai voti.
   bool isHidden([DateTime? now]) =>
-      isResolved || isExpired(now) || isDismissedByVotes;
+      isRemoved || isResolved || isExpired(now) || isDismissedByVotes;
 
   /// [uid] può votare che l'ostacolo non c'è più (con [remote], da lontano).
   bool canVoteNotThereBy(String? uid, {bool remote = false}) =>

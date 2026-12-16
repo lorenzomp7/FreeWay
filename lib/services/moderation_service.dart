@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/obstacle.dart';
+import 'obstacle_service.dart' show withUpdatedAt;
 
 // Segnalazione di foto e segnalazioni non affidabili (punti 33 e 59).
 //
@@ -230,7 +231,10 @@ class ModerationService {
     for (final d in obstacle.documents) {
       final snapshot = await _reports.doc(d.id).get();
       final data = snapshot.data();
-      if (data != null) docs.add(Obstacle.fromMap(d.id, data));
+      // Una segnalazione rimossa non si segnala più.
+      if (data != null && data['stato'] != 'rimossa') {
+        docs.add(Obstacle.fromMap(d.id, data));
+      }
     }
     return docs.isEmpty ? null : Obstacle.merged(docs);
   }
@@ -252,11 +256,14 @@ class ModerationService {
           _flags.doc(flagId(doc.id, uid)),
           flagData(doc.id, uid, reason, guest: guest),
         )
-        ..update(_reports.doc(doc.id), {
-          'photoFlaggedBy': FieldValue.arrayUnion([uid]),
-          'photoFlagRegistered': doc.photoFlagRegistered || !guest,
-          'photoHidden': hides,
-        });
+        ..update(
+          _reports.doc(doc.id),
+          withUpdatedAt({
+            'photoFlaggedBy': FieldValue.arrayUnion([uid]),
+            'photoFlagRegistered': doc.photoFlagRegistered || !guest,
+            'photoHidden': hides,
+          }),
+        );
       outcome = hides ? FlagOutcome.photoHidden : FlagOutcome.photoNeedsAnother;
     } else {
       final targets = obstacle
@@ -270,9 +277,12 @@ class ModerationService {
             _flags.doc(flagId(doc.id, uid)),
             flagData(doc.id, uid, reason, guest: guest),
           )
-          ..update(_reports.doc(doc.id), {
-            'unreliableBy': FieldValue.arrayUnion([uid]),
-          });
+          ..update(
+            _reports.doc(doc.id),
+            withUpdatedAt({
+              'unreliableBy': FieldValue.arrayUnion([uid]),
+            }),
+          );
       }
       outcome = FlagOutcome.lessReliable;
     }
@@ -352,11 +362,13 @@ class ModerationService {
   /// di moderazione, così chi l'aveva segnalata può farlo di nuovo. Da qui
   /// ne servono due anche per i motivi gravi (D2).
   Future<void> keepPhoto(String reportId) async {
-    await _reports.doc(reportId).update({
-      'photoHidden': false,
-      ..._noPhotoFlags,
-      ..._review('ok'),
-    });
+    await _reports.doc(reportId).update(
+      withUpdatedAt({
+        'photoHidden': false,
+        ..._noPhotoFlags,
+        ..._review('ok'),
+      }),
+    );
     await _deleteFlags(reportId, photoOnly: true);
   }
 
@@ -365,12 +377,15 @@ class ModerationService {
   Future<void> deletePhoto(String reportId) async {
     final batch = _firestore.batch()
       ..delete(_firestore.collection('foto').doc(reportId))
-      ..update(_reports.doc(reportId), {
-        'hasPhoto': false,
-        'photoHidden': false,
-        ..._noPhotoFlags,
-        ..._review('rimossa'),
-      });
+      ..update(
+        _reports.doc(reportId),
+        withUpdatedAt({
+          'hasPhoto': false,
+          'photoHidden': false,
+          ..._noPhotoFlags,
+          ..._review('rimossa'),
+        }),
+      );
     await batch.commit();
     await _deleteFlags(reportId, photoOnly: true);
   }
@@ -383,12 +398,14 @@ class ModerationService {
   Future<void> dismissReport(String reportId, String adminUid) async {
     final snapshot = await _reports.doc(reportId).get();
     if (needsDismissUpdate(snapshot.data())) {
-      await _reports.doc(reportId).update({
-        'resolvedAt': FieldValue.serverTimestamp(),
-        'resolvedBy': adminUid,
-        ..._noPhotoFlags,
-        'unreliableBy': <String>[],
-      });
+      await _reports.doc(reportId).update(
+        withUpdatedAt({
+          'resolvedAt': FieldValue.serverTimestamp(),
+          'resolvedBy': adminUid,
+          ..._noPhotoFlags,
+          'unreliableBy': <String>[],
+        }),
+      );
     }
     await _deleteFlags(reportId);
   }
@@ -414,17 +431,49 @@ class ModerationService {
   /// di moderazione; se la foto è nascosta resta nascosta.
   Future<void> clearFlags(Obstacle report) async {
     final fields = clearedFields(report);
-    if (fields.isNotEmpty) await _reports.doc(report.id).update(fields);
+    if (fields.isNotEmpty) {
+      await _reports.doc(report.id).update(withUpdatedAt(fields));
+    }
     await _deleteFlags(report.id);
   }
 
-  /// Le segnalazioni da controllare tra [reports] (già lette dalla mappa,
-  /// nessuna lettura in più): foto nascosta o segnalata, o almeno due
-  /// persone che la dicono non affidabile. Le più segnalate per prime.
+  /// Documenti di moderazione letti al massimo per la lista «Da controllare».
+  static const int maxFlagsRead = 300;
+
+  /// Gli id delle segnalazioni nominate dai documenti di moderazione
+  /// [flags], senza doppioni e nell'ordine in cui compaiono.
+  @visibleForTesting
+  static List<String> reportIdsOf(Iterable<Map<String, dynamic>> flags) => [
+    ...{
+      for (final flag in flags)
+        if (flag['reportId'] case final String id when id.isNotEmpty) id,
+    },
+  ];
+
+  /// «Da controllare» (solo amministratori): la lista parte dalla raccolta
+  /// `moderazione`, che le regole fanno leggere all'amministratore, e legge
+  /// le segnalazioni per id; la mappa carica solo la zona che si vede e non
+  /// le avrebbe tutte. Chi non c'è più (rimossa) o non serve più si salta
+  /// ([toReview]).
+  Future<List<Obstacle>> loadToReview() async {
+    final snapshot = await _flags.limit(maxFlagsRead).get();
+    final reports = <Obstacle>[];
+    for (final id in reportIdsOf([for (final d in snapshot.docs) d.data()])) {
+      final data = (await _reports.doc(id).get()).data();
+      if (data == null || data['stato'] == 'rimossa') continue;
+      reports.add(Obstacle.fromMap(id, data));
+    }
+    return toReview(reports);
+  }
+
+  /// Le segnalazioni da controllare tra [reports]: foto nascosta o
+  /// segnalata, o almeno due persone che la dicono non affidabile. Le più
+  /// segnalate per prime.
   static List<Obstacle> toReview(Iterable<Obstacle> reports) {
     final list = [
       for (final r in reports)
-        if (!r.isResolved &&
+        if (!r.isRemoved &&
+            !r.isResolved &&
             (r.photoHidden ||
                 r.photoFlaggedBy.isNotEmpty ||
                 r.unreliableBy.length >= 2))

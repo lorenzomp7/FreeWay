@@ -383,4 +383,37 @@ void main() {
       expect(p.canVotePassBy('autore'), isFalse);
     });
   });
+  group('cella, stato e aggiornatoIl (voci 109 e 110)', () {
+    test('fromMap li legge', () {
+      final o = Obstacle.fromMap(
+        'o1',
+        report(
+          extra: {
+            'cella': 'u0p70',
+            'stato': 'attiva',
+            'aggiornatoIl': Timestamp.fromDate(DateTime(2025, 3, 2, 8)),
+          },
+        ),
+      );
+      expect(o.cell, 'u0p70');
+      expect(o.status, 'attiva');
+      expect(o.updatedAt, DateTime(2025, 3, 2, 8));
+      expect(o.isRemoved, isFalse);
+      expect(o.isHidden(DateTime(2025, 3, 2)), isFalse);
+    });
+
+    test('una segnalazione senza i campi nuovi si legge come prima', () {
+      final o = Obstacle.fromMap('o1', report());
+      expect(o.cell, isNull);
+      expect(o.status, isNull);
+      expect(o.updatedAt, isNull);
+      expect(o.isRemoved, isFalse);
+    });
+
+    test('una segnalazione rimossa non si mostra', () {
+      final o = Obstacle.fromMap('o1', report(extra: {'stato': 'rimossa'}));
+      expect(o.isRemoved, isTrue);
+      expect(o.isHidden(DateTime(2025, 3, 2)), isTrue);
+    });
+  });
 }

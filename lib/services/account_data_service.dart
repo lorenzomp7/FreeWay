@@ -5,6 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'obstacle_cell_store.dart';
+import 'obstacle_cells.dart';
+import 'obstacle_service.dart' show withUpdatedAt;
 import 'offline/offline_route_service.dart';
 
 /// Esito di "Elimina account e dati".
@@ -20,12 +23,17 @@ enum DeletionResult {
 /// Diritti dell'interessato (GDPR) sui dati di FreeWay: copia dei propri
 /// dati (artt. 15 e 20) ed eliminazione di account e dati (art. 17).
 class AccountDataService {
-  AccountDataService({FirebaseFirestore? firestore, FirebaseAuth? auth})
-    : _firestore = firestore ?? FirebaseFirestore.instance,
-      _auth = auth ?? FirebaseAuth.instance;
+  AccountDataService({
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+    ObstacleCellStore? cellStore,
+  }) : _firestore = firestore ?? FirebaseFirestore.instance,
+       _auth = auth ?? FirebaseAuth.instance,
+       _cellStore = cellStore ?? PrefsObstacleCellStore();
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
+  final ObstacleCellStore _cellStore;
 
   /// Scritture al massimo per batch (Firestore ne accetta 500).
   static const int _batchSize = 400;
@@ -169,11 +177,33 @@ class AccountDataService {
     return const JsonEncoder.withIndent('  ').convert(data);
   }
 
-  /// Elimina le proprie segnalazioni (con le foto), ritira conferme, voti,
-  /// "grazie" e segnalazioni di contenuti dati alle segnalazioni degli
-  /// altri, cancella le risposte sugli ingressi, i viaggi condivisi, i
-  /// documenti di moderazione, i limiti e i dati salvati sul dispositivo,
-  /// poi l'account.
+  /// Le proprie segnalazioni non si cancellano: ogni documento diventa una
+  /// traccia anonima con la sola `cella`, lo `stato` `rimossa` e
+  /// `aggiornatoIl` (niente autore, posizione, tipo, voti né foto), così i
+  /// telefoni con una copia della cella se ne accorgono. [updatedAt] serve
+  /// ai test: di norma è l'ora del server. La cella è quella salvata o,
+  /// per una segnalazione non ancora migrata, quella calcolata dal punto.
+  @visibleForTesting
+  static Map<String, Object?> tombstone(
+    Map<String, dynamic> report, {
+    Object? updatedAt,
+  }) {
+    final stored = report['cella'];
+    final lat = report['lat'];
+    final lng = report['lng'];
+    return withUpdatedAt({
+      'cella': stored is String
+          ? stored
+          : geohash((lat as num).toDouble(), (lng as num).toDouble()),
+      'stato': 'rimossa',
+    }, updatedAt: updatedAt);
+  }
+
+  /// Rende anonime le proprie segnalazioni (con le foto cancellate), ritira
+  /// conferme, voti, "grazie" e segnalazioni di contenuti dati alle
+  /// segnalazioni degli altri, cancella le risposte sugli ingressi, i viaggi
+  /// condivisi, i documenti di moderazione, i limiti e i dati salvati sul
+  /// dispositivo (anche la copia delle celle), poi l'account.
   Future<DeletionResult> deleteEverything() async {
     final user = _auth.currentUser;
     if (user == null) throw StateError('Nessun utente');
@@ -181,7 +211,8 @@ class AccountDataService {
 
     final own = await _reports.where('userId', isEqualTo: uid).get();
     await _inBatches(own.docs, (batch, doc) {
-      batch.delete(doc.reference);
+      // Senza merge: il documento si riscrive con la sola traccia anonima.
+      batch.set(doc.reference, tombstone(doc.data()));
       if (doc.data()['hasPhoto'] == true) {
         batch.delete(_firestore.collection('foto').doc(doc.id));
       }
@@ -191,11 +222,14 @@ class AccountDataService {
     for (final field in voteFields) {
       final docs = await _reports.where(field, arrayContains: uid).get();
       await _inBatches(docs.docs, (batch, doc) {
-        batch.update(doc.reference, {
-          field: FieldValue.arrayRemove([uid]),
-          if (resetsPhotoFlagRegistered(field, guest: user.isAnonymous))
-            'photoFlagRegistered': false,
-        });
+        batch.update(
+          doc.reference,
+          withUpdatedAt({
+            field: FieldValue.arrayRemove([uid]),
+            if (resetsPhotoFlagRegistered(field, guest: user.isAnonymous))
+              'photoFlagRegistered': false,
+          }),
+        );
       });
     }
 
@@ -218,6 +252,13 @@ class AccountDataService {
       await OfflineRouteService().clear();
     } catch (_) {
       // Non è un dato personale sul server: si va avanti.
+    }
+
+    // Le copie delle celle contengono anche le proprie segnalazioni.
+    try {
+      await _cellStore.clear();
+    } catch (_) {
+      // Non è un dato sul server: si va avanti.
     }
 
     final preferences = await SharedPreferences.getInstance();

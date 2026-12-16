@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 
 import 'geo_utils.dart';
 import 'obstacle_alerts.dart' show nearestPointIndex;
+import 'obstacle_cells.dart';
 
 /// Cosa cercare lungo il percorso, come le categorie di "Search along
 /// route" di Google Maps, scelte per chi si muove in sedia a rotelle o si
@@ -67,6 +68,15 @@ class AlongRouteService {
   /// Panchine più vicine di così si contano una volta sola (file di panchine
   /// in un parco).
   static const double _mergeMeters = 20;
+
+  /// Le celle degli ostacoli da ascoltare lungo [route]: quelle attraversate
+  /// (compreso un corridoio di 100 m), al massimo [max], dalla partenza.
+  /// Gli ostacoli del percorso vengono dalle segnalazioni, non da Overpass:
+  /// la ricerca qui sotto non cambia.
+  static List<String> obstacleCells(
+    List<LatLng> route, {
+    int max = kMaxAreaCells,
+  }) => cellsAlongPath(route).take(max).toList();
 
   /// `null` se Overpass non risponde; lista vuota se non c'è nulla.
   Future<List<AlongRoutePlace>?> search(

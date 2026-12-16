@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/along_route_service.dart';
+import 'package:freeway/services/obstacle_cells.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
@@ -140,5 +141,37 @@ void main() {
       AlongRouteService.buildQuery(AlongRouteCategory.water, route),
       contains('"amenity"="drinking_water"'),
     );
+  });
+  group('obstacleCells', () {
+    test('le celle attraversate dal percorso, dalla partenza', () {
+      final cells = AlongRouteService.obstacleCells(route);
+      expect(cells, isNotEmpty);
+      expect(cells.first, geohash(route.first.latitude, route.first.longitude));
+      expect(
+        cells,
+        contains(geohash(route.last.latitude, route.last.longitude)),
+      );
+      expect(cells.toSet(), hasLength(cells.length));
+    });
+
+    test('al massimo 12 celle, quelle più vicine alla partenza', () {
+      // 40 km verso est: molte più di 12 celle.
+      final long = [const LatLng(45.54, 10.0), const LatLng(45.54, 10.5)];
+      final cells = AlongRouteService.obstacleCells(long);
+      expect(cells, hasLength(kMaxAreaCells));
+      expect(cells.first, geohash(45.54, 10.0));
+      expect(AlongRouteService.obstacleCells(long, max: 3), hasLength(3));
+      expect(
+        AlongRouteService.obstacleCells(long, max: 3),
+        cells.take(3).toList(),
+      );
+    });
+
+    test('la ricerca su Overpass non cambia', () {
+      expect(
+        AlongRouteService.buildQuery(AlongRouteCategory.water, route),
+        contains('around:80'),
+      );
+    });
   });
 }
