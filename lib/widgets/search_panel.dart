@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../models/mobility_profile.dart';
 import '../models/travel_mode.dart';
 import '../services/geo_utils.dart';
 import '../services/geocoding_service.dart';
@@ -83,6 +84,8 @@ class SearchPanel extends StatelessWidget {
     required this.hasStartPoint,
     required this.hasEndPoint,
     required this.travelMode,
+    this.mobility,
+    this.onMobilityChanged,
     required this.onStartChanged,
     required this.onEndChanged,
     required this.onSubmitted,
@@ -137,6 +140,11 @@ class SearchPanel extends StatelessWidget {
   final bool hasStartPoint;
   final bool hasEndPoint;
   final TravelMode travelMode;
+
+  /// «Come ti sposti»: profili scelti sotto i mezzi e riga dei vincoli sopra
+  /// «Calcola percorso»; `null` per nasconderli.
+  final MobilitySelection? mobility;
+  final ValueChanged<List<MobilityProfile>>? onMobilityChanged;
   final ValueChanged<String> onStartChanged;
   final ValueChanged<String> onEndChanged;
   final void Function(bool isStart) onSubmitted;
@@ -291,6 +299,13 @@ class SearchPanel extends StatelessWidget {
         )
       else ...[
         TravelModeBar(selected: travelMode, onSelected: onTravelModeChanged),
+        if (mobility case final selection? when onMobilityChanged != null) ...[
+          MobilityProfileBar(
+            selected: selection.profiles,
+            onChanged: onMobilityChanged!,
+          ),
+          MobilityConstraintLine(selection: selection),
+        ],
         if (isCalculating)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -774,6 +789,109 @@ class TravelModeBar extends StatelessWidget {
               onSelected: (_) => onSelected(mode),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// «Come ti sposti»: i profili di mobilità, a scelta multipla. L'ordine in cui
+/// si scelgono è la priorità; ne resta sempre almeno uno.
+class MobilityProfileBar extends StatelessWidget {
+  const MobilityProfileBar({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+    this.padding = const EdgeInsets.fromLTRB(12, 0, 12, 10),
+  });
+
+  final List<MobilityProfile> selected;
+  final ValueChanged<List<MobilityProfile>> onChanged;
+  final EdgeInsetsGeometry padding;
+
+  void _toggle(MobilityProfile profile) {
+    if (selected.contains(profile)) {
+      if (selected.length == 1) return;
+      onChanged([
+        for (final p in selected)
+          if (p != profile) p,
+      ]);
+    } else {
+      onChanged([...selected, profile]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: padding,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final profile in MobilityProfile.values)
+            Builder(
+              builder: (context) {
+                final isSelected = selected.contains(profile);
+                final priority = selected.indexOf(profile) + 1;
+                return Semantics(
+                  container: true,
+                  button: true,
+                  selected: isSelected,
+                  label: isSelected
+                      ? '${profile.label}, selezionato, priorità $priority'
+                      : '${profile.label}, non selezionato',
+                  onTap: () => _toggle(profile),
+                  excludeSemantics: true,
+                  child: FilterChip(
+                    avatar: Icon(
+                      profile.icon,
+                      size: 18,
+                      color: isSelected ? Colors.white : colors.textSecondary,
+                    ),
+                    label: Text(profile.label),
+                    selected: isSelected,
+                    showCheckmark: true,
+                    checkmarkColor: Colors.white,
+                    selectedColor: AppPalette.primary,
+                    backgroundColor: colors.surface,
+                    side: BorderSide(color: colors.border),
+                    labelStyle: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(
+                          color: isSelected ? Colors.white : colors.textPrimary,
+                        ),
+                    onSelected: (_) => _toggle(profile),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// I limiti dei profili scelti in una riga, sopra «Calcola percorso». Il
+/// lettore di schermo la rilegge quando cambia.
+class MobilityConstraintLine extends StatelessWidget {
+  const MobilityConstraintLine({super.key, required this.selection});
+
+  final MobilitySelection selection;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      key: const Key('mobility-constraints'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Semantics(
+        liveRegion: true,
+        child: Text(
+          selection.constraintLine,
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: colors.textSecondary),
+        ),
       ),
     );
   }
