@@ -153,6 +153,7 @@ class RoutingService {
             alternatives: true,
             profile: 'foot-walking',
             avoidFeatures: avoidStepsOnFoot ? const ['steps'] : const [],
+            limits: preferences.slopeLimits,
           );
           // Nessun percorso senza scale: meglio uno con, detto chiaramente.
           if (candidates.isEmpty && avoidStepsOnFoot) {
@@ -160,6 +161,7 @@ class RoutingService {
               waypoints,
               alternatives: true,
               profile: 'foot-walking',
+              limits: preferences.slopeLimits,
             );
             for (final route in candidates) {
               route.ignoresPreferences = true;
@@ -491,8 +493,8 @@ class RoutingService {
     return [for (final routes in results) ...?routes];
   }
 
-  /// [limits]: pendenze massime nel verso di marcia per gli avvisi; `null`
-  /// a piedi.
+  /// [limits]: pendenze massime nel verso di marcia per gli avvisi; a piedi
+  /// sono quelle del profilo di mobilità (ORS non riceve limiti).
   Future<List<RouteOption>> _fetchOrsRoutes(
     List<LatLng> waypoints, {
     bool alternatives = false,
