@@ -1079,7 +1079,11 @@ class _MapScreenState extends State<MapScreen>
     final custom = await RoutePreferences.load();
     final stored = await MobilityProfileStore.load();
     if (!mounted) return;
-    final selection = MobilitySelection(stored.profiles, custom: custom);
+    final selection = MobilitySelection(
+      stored.profiles,
+      custom: custom,
+      customBase: stored.customBase,
+    );
     setState(() {
       _mobility = selection;
       _routePrefs = selection.resolve();
@@ -1105,7 +1109,11 @@ class _MapScreenState extends State<MapScreen>
   /// Cambia i profili di mobilità: i limiti, il mezzo (sedia a rotelle o a
   /// piedi) e il percorso seguono la nuova scelta.
   void _setMobilityProfiles(List<MobilityProfile> profiles) {
-    final selection = MobilitySelection(profiles, custom: _mobility.custom);
+    final selection = MobilitySelection(
+      profiles,
+      custom: _mobility.custom,
+      customBase: _mobility.customBase,
+    );
     final before = _routePrefs;
     final prefs = selection.resolve();
     final followsProfile =
@@ -1117,17 +1125,38 @@ class _MapScreenState extends State<MapScreen>
       _routePrefs = prefs;
       if (followsProfile) _travelMode = selection.travelMode;
     });
-    unawaited(MobilityProfileStore.save(profiles));
-    final changed =
-        modeChanged ||
-        !prefs.sameRestrictions(before) ||
-        prefs.pace != before.pace;
-    if (changed &&
-        _travelMode != TravelMode.transit &&
-        _startPoint != null &&
-        _endPoint != null) {
-      _calculateRoute();
+    unawaited(
+      MobilityProfileStore.save(profiles, customBase: selection.customBase),
+    );
+    switch (routeUpdateFor(before, prefs, modeChanged: modeChanged)) {
+      case RouteUpdate.recalculate:
+        if (_travelMode != TravelMode.transit &&
+            _startPoint != null &&
+            _endPoint != null) {
+          _calculateRoute();
+        }
+      case RouteUpdate.pace:
+        _repaceRoutes(before.pace, prefs.pace);
+      case RouteUpdate.none:
+        break;
     }
+  }
+
+  /// Cambia solo la velocità: si correggono i tempi e, in sedia a rotelle e
+  /// in auto, l'ordine per costo; resta scelto lo stesso percorso.
+  void _repaceRoutes(TravelPace from, TravelPace to) {
+    if (_routes.isEmpty) return;
+    final (paced, selected) = RoutingService.withPaceRanked(
+      _routes,
+      to.factor / from.factor,
+      mode: _travelMode,
+      selected: _selectedRouteIndex,
+    );
+    setState(() {
+      _routes = paced;
+      _selectedRouteIndex = selected < 0 ? 0 : selected;
+      _routePoints = _routes[_selectedRouteIndex].points;
+    });
   }
 
   void _setTravelMode(TravelMode mode) {
@@ -1646,22 +1675,31 @@ class _MapScreenState extends State<MapScreen>
     // Niente di cambiato: restano i profili scelti e le «Opzioni» salvate.
     if (chosen.sameRestrictions(before) && chosen.pace == before.pace) return;
     // Le «Opzioni» modificate diventano il profilo «Personalizzato».
-    final selection = MobilitySelection(const [
-      MobilityProfile.custom,
-    ], custom: chosen);
+    // Il mezzo (a piedi o in sedia a rotelle) e, per «Ipovedente», voce e
+    // avvisi restano quelli di prima.
+    final selection = MobilitySelection.afterOptionsEdit(
+      _mobility,
+      chosen,
+      mode: _travelMode,
+    );
     setState(() {
       _mobility = selection;
       _routePrefs = selection.resolve();
     });
     unawaited(chosen.save());
-    unawaited(MobilityProfileStore.save(selection.profiles));
+    unawaited(
+      MobilityProfileStore.save(
+        selection.profiles,
+        customBase: selection.customBase,
+      ),
+    );
     if (_routes.isEmpty) return;
     final newRoute = switch (_travelMode) {
       // Anche in auto: il tratto dopo il parcheggio è in sedia a rotelle.
       // Le restrizioni della carrozzina includono «Ostacoli che non posso
       // superare».
-      TravelMode.wheelchair || TravelMode.car =>
-        !chosen.sameWheelchairRestrictions(before),
+      TravelMode.wheelchair ||
+      TravelMode.car => !chosen.sameWheelchairRestrictions(before),
       TravelMode.walking => chosen.avoidStepsOnFoot != before.avoidStepsOnFoot,
       TravelMode.transit => false,
     };
@@ -1670,20 +1708,7 @@ class _MapScreenState extends State<MapScreen>
       // diversi: serve un nuovo percorso.
       await _calculateRoute();
     } else if (chosen.pace != before.pace) {
-      // Cambia solo la velocità: si correggono i tempi e, in sedia a rotelle
-      // e in auto, l'ordine per costo; resta scelto lo stesso percorso.
-      final ratio = chosen.pace.factor / before.pace.factor;
-      final (paced, selected) = RoutingService.withPaceRanked(
-        _routes,
-        ratio,
-        mode: _travelMode,
-        selected: _selectedRouteIndex,
-      );
-      setState(() {
-        _routes = paced;
-        _selectedRouteIndex = selected < 0 ? 0 : selected;
-        _routePoints = _routes[_selectedRouteIndex].points;
-      });
+      _repaceRoutes(before.pace, chosen.pace);
     }
   }
 
@@ -1711,12 +1736,8 @@ class _MapScreenState extends State<MapScreen>
       final text = parts.join(' · ');
       return '${text[0].toUpperCase()}${text.substring(1)}';
     }
-    if (prefs.hasDefaultRestrictions &&
-        prefs.hasDefaultBlocking &&
-        prefs.pace == TravelPace.normal) {
-      return null;
-    }
-    return 'Opzioni: ${prefs.summary}';
+    // Con un profilo predefinito il confronto è con i suoi limiti.
+    return _mobility.optionsSummary;
   }
 
   void _selectRoute(int index) {
@@ -2125,9 +2146,7 @@ class _MapScreenState extends State<MapScreen>
       update,
       _voiceLanguage,
       // Un profilo può imporre la voce completa; altrimenti vale «Voce».
-      brief:
-          (_mobility.voiceMode ?? _ttsService.guidance) ==
-          VoiceGuidanceMode.brief,
+      brief: _mobility.briefVoice(_ttsService.guidance),
     );
     if (speech != null) _ttsService.speak(speech, _voiceLanguage);
     if (update.hasArrived) {
@@ -3526,11 +3545,12 @@ class _MapScreenState extends State<MapScreen>
   /// dopo il parcheggio, in auto) solo quelli che l'utente non può superare.
   /// Con il profilo «Ipovedente» come primo si avvisa di tutti gli ostacoli.
   List<Obstacle> _alertableObstacles(Iterable<Obstacle> obstacles) =>
-      !_mobility.alertAllObstacles &&
-          (_travelMode == TravelMode.wheelchair ||
-              _travelMode == TravelMode.car)
-      ? blockingFor(obstacles, _routePrefs.blockingTypes)
-      : obstacles.toList();
+      alertableObstacles(
+        obstacles,
+        alertAll: _mobility.alertAllObstacles,
+        mode: _travelMode,
+        blockingTypes: _routePrefs.blockingTypes,
+      );
 
   /// Un ostacolo appena segnalato sul tratto ancora da fare: si avvisa e si
   /// cerca un percorso che lo eviti ("Rerouting to avoid road closure").
@@ -4264,6 +4284,9 @@ class _MapScreenState extends State<MapScreen>
               onLanguageChanged: (language) =>
                   setState(() => _voiceLanguage = language),
               onMutedChanged: (_) => setState(() {}),
+              voiceSetBy: _mobility.voiceMode == null
+                  ? null
+                  : _mobility.primary.label,
             ),
             onRepeat: _ttsService.repeat,
             onShareTrip: _tripShare == null ? null : _shareTrip,

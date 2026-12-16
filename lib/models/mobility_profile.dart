@@ -96,17 +96,100 @@ enum MobilityProfile {
   final bool alertAllObstacles;
 }
 
+/// Ciò che «Personalizzato» eredita dal profilo che sostituisce: il mezzo
+/// (sedia a rotelle o a piedi) e, per «Ipovedente», voce completa e avvisi su
+/// tutti gli ostacoli.
+class CustomBase {
+  const CustomBase({
+    this.orsProfile = OrsProfile.wheelchair,
+    this.voiceMode,
+    this.alertAllObstacles = false,
+  });
+
+  /// Come prima dei profili: «Personalizzato» è in sedia a rotelle.
+  static const CustomBase wheelchair = CustomBase();
+
+  final OrsProfile orsProfile;
+  final VoiceGuidanceMode? voiceMode;
+  final bool alertAllObstacles;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CustomBase &&
+      other.orsProfile == orsProfile &&
+      other.voiceMode == voiceMode &&
+      other.alertAllObstacles == alertAllObstacles;
+
+  @override
+  int get hashCode => Object.hash(orsProfile, voiceMode, alertAllObstacles);
+
+  /// Per il salvataggio: mezzo, voce (vuota se libera), avvisi.
+  List<String> toStrings() => [
+    orsProfile.name,
+    voiceMode?.name ?? '',
+    alertAllObstacles.toString(),
+  ];
+
+  /// Un valore mancante o strano prende quello predefinito.
+  static CustomBase fromStrings(List<String>? raw) {
+    if (raw == null || raw.length < 3) return wheelchair;
+    OrsProfile ors = OrsProfile.wheelchair;
+    for (final p in OrsProfile.values) {
+      if (p.name == raw[0]) ors = p;
+    }
+    VoiceGuidanceMode? voice;
+    for (final v in VoiceGuidanceMode.values) {
+      if (v.name == raw[1]) voice = v;
+    }
+    return CustomBase(
+      orsProfile: ors,
+      voiceMode: voice,
+      alertAllObstacles: raw[2] == 'true',
+    );
+  }
+}
+
 /// I profili scelti, in ordine di priorità, e le «Opzioni» del profilo
 /// [MobilityProfile.custom].
 class MobilitySelection {
   const MobilitySelection(
     this.profiles, {
     this.custom = RoutePreferences.defaults,
+    this.customBase = CustomBase.wheelchair,
   });
+
+  /// Le «Opzioni» modificate al posto di [current]: i profili diventano il
+  /// solo «Personalizzato», che resta nello stesso mezzo (a piedi o in sedia a
+  /// rotelle) e, per «Ipovedente», con voce e avvisi di prima. Il mezzo è
+  /// quello attivo ([mode]) se è a piedi o in sedia a rotelle, altrimenti
+  /// quello dei profili sostituiti.
+  factory MobilitySelection.afterOptionsEdit(
+    MobilitySelection current,
+    RoutePreferences chosen, {
+    required TravelMode mode,
+  }) {
+    final ors = switch (mode) {
+      TravelMode.walking => OrsProfile.footWalking,
+      TravelMode.wheelchair => OrsProfile.wheelchair,
+      _ => current.orsProfile,
+    };
+    return MobilitySelection(
+      const [MobilityProfile.custom],
+      custom: chosen,
+      customBase: CustomBase(
+        orsProfile: ors,
+        voiceMode: current.voiceMode,
+        alertAllObstacles: current.alertAllObstacles,
+      ),
+    );
+  }
 
   /// Mai vuota: il primo ha la priorità.
   final List<MobilityProfile> profiles;
   final RoutePreferences custom;
+
+  /// Mezzo, voce e avvisi di «Personalizzato».
+  final CustomBase customBase;
 
   MobilityProfile get primary =>
       profiles.isEmpty ? MobilityProfile.manualWheelchair : profiles.first;
@@ -158,11 +241,16 @@ class MobilitySelection {
 
   /// La carrozzina vince sui profili a piedi.
   OrsProfile get orsProfile =>
-      profiles.any((p) => p.orsProfile == OrsProfile.wheelchair)
+      profiles.any((p) => _orsOf(p) == OrsProfile.wheelchair)
       ? OrsProfile.wheelchair
       : profiles.isEmpty
-      ? primary.orsProfile
+      ? _orsOf(primary)
       : OrsProfile.footWalking;
+
+  OrsProfile _orsOf(MobilityProfile profile) =>
+      profile == MobilityProfile.custom
+      ? customBase.orsProfile
+      : profile.orsProfile;
 
   /// Il mezzo che segue i profili: sedia a rotelle o a piedi.
   TravelMode get travelMode => orsProfile == OrsProfile.wheelchair
@@ -170,23 +258,63 @@ class MobilitySelection {
       : TravelMode.walking;
 
   /// Voce e avvisi valgono solo per il primo profilo.
-  VoiceGuidanceMode? get voiceMode => primary.voiceMode;
-  bool get alertAllObstacles => primary.alertAllObstacles;
+  VoiceGuidanceMode? get voiceMode => primary == MobilityProfile.custom
+      ? customBase.voiceMode
+      : primary.voiceMode;
+  bool get alertAllObstacles => primary == MobilityProfile.custom
+      ? customBase.alertAllObstacles
+      : primary.alertAllObstacles;
 
-  /// I limiti in una riga, per chi sceglie i profili.
+  /// Le indicazioni a voce sono brevi: la voce imposta dal primo profilo, se
+  /// c'è, altrimenti la scelta fatta in «Voce» ([setting]).
+  bool briefVoice(VoiceGuidanceMode setting) =>
+      (voiceMode ?? setting) == VoiceGuidanceMode.brief;
+
+  /// Le «Opzioni» diverse da quelle dei profili scelti, per il riepilogo;
+  /// `null` se non c'è nulla di cambiato. Con «Personalizzato» il confronto è
+  /// con i limiti predefiniti.
+  String? get optionsSummary {
+    final base = profiles.contains(MobilityProfile.custom)
+        ? RoutePreferences.defaults
+        : resolve();
+    final text = resolve().summaryAgainst(base);
+    return text.isEmpty ? null : 'Opzioni: $text';
+  }
+
+  /// I limiti in una riga, per chi sceglie i profili: i nomi in ordine di
+  /// priorità, poi i limiti (discesa e scale solo quando applicabili).
   String get constraintLine {
     final prefs = resolve();
+    final names = (profiles.isEmpty ? [primary] : profiles).map((p) => p.label);
     return [
-      'Salita max ${prefs.maxUphill.label}',
-      'discesa max ${prefs.maxDownhill.label}',
+      names.join(' + '),
+      'salita ≤ ${prefs.maxUphill.label}',
+      if (prefs.maxDownhill != RoutePreferences.defaults.maxDownhill)
+        'discesa ≤ ${prefs.maxDownhill.label}',
       if (prefs.maxKerbUp == prefs.maxKerbDown)
-        'cordolo max ${prefs.maxKerbUp.label}'
+        'cordolo ≤ ${prefs.maxKerbUp.label}'
       else ...[
-        'cordolo da salire max ${prefs.maxKerbUp.label}',
-        'cordolo da scendere max ${prefs.maxKerbDown.label}',
+        'cordolo da salire ≤ ${prefs.maxKerbUp.label}',
+        'cordolo da scendere ≤ ${prefs.maxKerbDown.label}',
       ],
       if (prefs.avoidStepsOnFoot) 'evita scale',
-      if (prefs.avoidRoughSurfaces) 'evita fondo sconnesso',
+      if (prefs.avoidRoughSurfaces) 'evita pavé',
     ].join(' · ');
   }
+}
+
+/// Che cosa fare del percorso quando cambiano i limiti.
+enum RouteUpdate { none, pace, recalculate }
+
+/// Il percorso va ricalcolato se cambiano i limiti o il mezzo ([modeChanged]);
+/// se cambia solo la velocità bastano nuovi tempi (`RoutingService.withPaceRanked`).
+RouteUpdate routeUpdateFor(
+  RoutePreferences before,
+  RoutePreferences after, {
+  bool modeChanged = false,
+}) {
+  if (modeChanged || !after.sameRestrictions(before)) {
+    return RouteUpdate.recalculate;
+  }
+  return after.pace != before.pace ? RouteUpdate.pace : RouteUpdate.none;
 }

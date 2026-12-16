@@ -1,4 +1,5 @@
 import '../models/obstacle.dart';
+import '../models/travel_mode.dart';
 
 // Quali ostacoli diventano zone da evitare per chi va in sedia a rotelle.
 // Solo quelli che l'utente non può superare spostano il percorso; gli altri
@@ -42,3 +43,15 @@ List<Obstacle> blockingFor(
   for (final o in obstacles)
     if (blocksFor(o, blockingTypes)) o,
 ];
+
+/// Gli ostacoli per cui avvisare in navigazione: in sedia a rotelle (anche
+/// dopo il parcheggio, in auto) solo quelli che l'utente non può superare,
+/// salvo [alertAll] (profilo «Ipovedente»); negli altri casi tutti.
+List<Obstacle> alertableObstacles(
+  Iterable<Obstacle> obstacles, {
+  required bool alertAll,
+  required TravelMode mode,
+  required Set<String> blockingTypes,
+}) => !alertAll && (mode == TravelMode.wheelchair || mode == TravelMode.car)
+    ? blockingFor(obstacles, blockingTypes)
+    : obstacles.toList();

@@ -321,13 +321,13 @@ void main() {
       const manual = MobilitySelection([MobilityProfile.manualWheelchair]);
       expect(
         manual.constraintLine,
-        'Salita max 7% · discesa max 10% · cordolo max 3 cm · evita fondo '
-        'sconnesso',
+        'Carrozzina manuale · salita ≤ 7% · cordolo ≤ 3 cm · evita pavé',
       );
       const stroller = MobilitySelection([MobilityProfile.stroller]);
       expect(
         stroller.constraintLine,
-        'Salita max 10% · discesa max 15% · cordolo max 6 cm · evita scale',
+        'Passeggino · salita ≤ 10% · discesa ≤ 15% · cordolo ≤ 6 cm · evita '
+        'scale',
       );
     });
   });

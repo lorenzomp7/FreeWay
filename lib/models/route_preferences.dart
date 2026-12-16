@@ -199,24 +199,27 @@ class RoutePreferences {
 
   /// Riassunto breve delle scelte per la sedia a rotelle diverse da quelle
   /// predefinite.
-  String get summary => [
-    if (maxUphill != defaults.maxUphill) 'salita max ${maxUphill.label}',
-    if (maxDownhill != defaults.maxDownhill)
-      'discesa max ${maxDownhill.label}',
-    if (maxKerbUp != defaults.maxKerbUp)
+  String get summary => summaryAgainst(defaults);
+
+  /// Come [summary], ma le scelte uguali a [base] (per esempio i limiti di un
+  /// profilo) non compaiono.
+  String summaryAgainst(RoutePreferences base) => [
+    if (maxUphill != base.maxUphill) 'salita max ${maxUphill.label}',
+    if (maxDownhill != base.maxDownhill) 'discesa max ${maxDownhill.label}',
+    if (maxKerbUp != base.maxKerbUp)
       'cordolo da salire max ${maxKerbUp.label}',
-    if (maxKerbDown != defaults.maxKerbDown)
+    if (maxKerbDown != base.maxKerbDown)
       'cordolo da scendere max ${maxKerbDown.label}',
-    if (minWidth != defaults.minWidth)
+    if (minWidth != base.minWidth)
       minWidth == MinWidth.none
           ? 'senza larghezza minima'
           : 'larghezza min ${minWidth.label}',
-    if (avoidRoughSurfaces) 'niente ciottoli',
-    if (!hasDefaultBlocking)
+    if (avoidRoughSurfaces && !base.avoidRoughSurfaces) 'niente ciottoli',
+    if (!setEquals(blockingTypes, base.blockingTypes))
       blockingTypes.length == 1
           ? 'evita 1 tipo di ostacolo'
           : 'evita ${blockingTypes.length} tipi di ostacolo',
-    if (pace != TravelPace.normal) 'velocità ${pace.label.toLowerCase()}',
+    if (pace != base.pace) 'velocità ${pace.label.toLowerCase()}',
   ].join(' · ');
 
   /// Le scelte in JSON, con i nomi degli enum.

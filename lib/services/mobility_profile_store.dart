@@ -5,9 +5,16 @@ import '../models/route_preferences.dart';
 
 /// Profili di mobilità scelti e se serve il foglio di prima apertura.
 class StoredMobility {
-  const StoredMobility(this.profiles, {required this.showFirstRunSheet});
+  const StoredMobility(
+    this.profiles, {
+    required this.showFirstRunSheet,
+    this.customBase = CustomBase.wheelchair,
+  });
 
   final List<MobilityProfile> profiles;
+
+  /// Mezzo, voce e avvisi di «Personalizzato».
+  final CustomBase customBase;
   final bool showFirstRunSheet;
 }
 
@@ -18,6 +25,10 @@ class MobilityProfileStore {
 
   /// `true` dopo la prima scelta (o dopo la migrazione delle «Opzioni»).
   static const String chosenKey = 'freeway.mobility_profiles.chosen';
+
+  /// Mezzo, voce e avvisi di «Personalizzato»; se manca è la sedia a rotelle,
+  /// come prima di questa chiave.
+  static const String customBaseKey = 'freeway.mobility_profiles.custom_base';
 
   static const List<MobilityProfile> defaultProfiles = [
     MobilityProfile.manualWheelchair,
@@ -43,6 +54,9 @@ class MobilityProfileStore {
         return StoredMobility(
           profiles.isEmpty ? defaultProfiles : profiles,
           showFirstRunSheet: prefs.getBool(chosenKey) != true,
+          customBase: CustomBase.fromStrings(
+            prefs.getStringList(customBaseKey),
+          ),
         );
       }
       // Prima volta con i profili: chi aveva già cambiato le «Opzioni» le
@@ -69,11 +83,13 @@ class MobilityProfileStore {
 
   static Future<void> save(
     List<MobilityProfile> profiles, {
+    CustomBase customBase = CustomBase.wheelchair,
     Future<SharedPreferences> Function()? preferences,
   }) async {
     try {
       final prefs = await (preferences ?? SharedPreferences.getInstance)();
       await prefs.setStringList(storageKey, [for (final p in profiles) p.name]);
+      await prefs.setStringList(customBaseKey, customBase.toStrings());
       await prefs.setBool(chosenKey, true);
     } catch (_) {
       // La scelta vale comunque fino alla chiusura.
