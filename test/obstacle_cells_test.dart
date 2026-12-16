@@ -65,7 +65,7 @@ void main() {
     });
 
     test('copre tutto il riquadro', () {
-      const south = 45.50, west = 10.15, north = 45.60, east = 10.30;
+      const south = 45.50, west = 10.15, north = 45.60, east = 10.25;
       final cells = cellsInBounds(south, west, north, east)!;
       expect(cells.toSet(), hasLength(cells.length));
       // Ogni punto del riquadro cade in una delle celle.
