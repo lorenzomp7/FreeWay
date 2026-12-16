@@ -11,13 +11,16 @@ const alice = ctx('alice', 'password');
 const guest = ctx('guest1', 'anonymous');
 const guest2 = ctx('guest2', 'anonymous');
 const anon = env.unauthenticatedContext().firestore();
-const report = (uid, extra = {}) => ({ lat: 45.54, lng: 10.22, type: 'Gradino', category: 'Dislivello e pavimentazione', timestamp: serverTimestamp(), userId: uid, ...extra });
+const report = (uid, extra = {}) => ({ lat: 45.54, lng: 10.22, type: 'Gradino', category: 'Dislivello e pavimentazione', timestamp: serverTimestamp(), userId: uid, cella: 'u0nd9', stato: 'attiva', aggiornatoIl: serverTimestamp(), ...extra });
+// Ogni modifica di una segnalazione mette aggiornatoIl all'ora del server (voce 110).
+const upd = (db, path, fields) => updateDoc(doc(db, path), { ...fields, aggiornatoIl: serverTimestamp() });
 let ok = 0, fail = 0;
 async function check(name, p) { try { await p; ok++; console.log('PASS', name); } catch (e) { fail++; console.log('FAIL', name, e.message); } }
 
 // Come l'app: segnalazione + limiti nella stessa scrittura.
 const add = (db, uid, id, data) => { const b = writeBatch(db); b.set(doc(db, 'segnalazioni/' + id), data ?? report(uid)); b.set(doc(db, 'limiti/' + uid), { lastReportAt: serverTimestamp() }, { merge: true }); return b.commit(); };
-const remove = (db, uid, id) => { const b = writeBatch(db); b.delete(doc(db, 'segnalazioni/' + id)); b.set(doc(db, 'limiti/' + uid), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); };
+// Come l'app: la rimozione è lo stato 'rimossa' (con aggiornatoIl) e i limiti, senza cancellare.
+const remove = (db, uid, id) => { const b = writeBatch(db); b.update(doc(db, 'segnalazioni/' + id), { stato: 'rimossa', aggiornatoIl: serverTimestamp() }); b.set(doc(db, 'limiti/' + uid), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); };
 // Sposta indietro nel tempo i limiti di un utente.
 const age = (uid, field, seconds) => env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'limiti/' + uid), { [field]: Timestamp.fromMillis(Date.now() - seconds * 1000) }, { merge: true }));
 const seed = (id, data) => env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'segnalazioni/' + id), data));
@@ -46,59 +49,59 @@ await bad('campo extra rifiutato', report('alice', { extra: 1 }));
 await bad('lat fuori range rifiutata', report('alice', { lat: 120 }));
 await bad('tipo vuoto rifiutato', report('alice', { type: '' }));
 await bad('categoria sconosciuta rifiutata', report('alice', { category: 'Inventata' }));
-await check('modifica del tipo rifiutata', assertFails(updateDoc(doc(alice, 'segnalazioni/a1'), { type: 'Altro' })));
+await check('modifica del tipo rifiutata', assertFails(upd(alice, 'segnalazioni/a1', { type: 'Altro' })));
 
 // --- conferme ---
-const confirm = (db, uid, id = 'a1') => updateDoc(doc(db, 'segnalazioni/' + id), { confirmedBy: arrayUnion(uid), lastConfirmedAt: serverTimestamp() });
+const confirm = (db, uid, id = 'a1') => upd(db, 'segnalazioni/' + id, { confirmedBy: arrayUnion(uid), lastConfirmedAt: serverTimestamp() });
 await check('ospite conferma ostacolo altrui', assertSucceeds(confirm(guest, 'guest1')));
 await check('seconda conferma dello stesso utente rifiutata', assertFails(confirm(guest, 'guest1')));
 await check('autrice non può confermare', assertFails(confirm(alice, 'alice')));
 await check('conferma a nome di altri rifiutata', assertFails(confirm(ctx('dan', 'password'), 'eve')));
 
 // --- voti "non c'è più" ---
-const notThere = (db, uid, id = 'a1') => updateDoc(doc(db, 'segnalazioni/' + id), { notThereBy: arrayUnion(uid), lastNotThereAt: serverTimestamp() });
+const notThere = (db, uid, id = 'a1') => upd(db, 'segnalazioni/' + id, { notThereBy: arrayUnion(uid), lastNotThereAt: serverTimestamp() });
 await check('ospite vota che non c\'è più', assertSucceeds(notThere(guest2, 'guest2')));
 await check('secondo voto dello stesso utente rifiutato', assertFails(notThere(guest2, 'guest2')));
 await check('autrice non può votare la propria', assertFails(notThere(alice, 'alice')));
 await check('voto a nome di altri rifiutato', assertFails(notThere(ctx('dan', 'password'), 'eve')));
-await check('voto con ora del client rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a1'), { notThereBy: arrayUnion('guest1'), lastNotThereAt: Timestamp.fromMillis(0) })));
-await check('voto insieme ad altre modifiche rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a1'), { notThereBy: arrayUnion('guest1'), lastNotThereAt: serverTimestamp(), type: 'Altro' })));
+await check('voto con ora del client rifiutato', assertFails(upd(guest, 'segnalazioni/a1', { notThereBy: arrayUnion('guest1'), lastNotThereAt: Timestamp.fromMillis(0) })));
+await check('voto insieme ad altre modifiche rifiutato', assertFails(upd(guest, 'segnalazioni/a1', { notThereBy: arrayUnion('guest1'), lastNotThereAt: serverTimestamp(), type: 'Altro' })));
 await check('non autenticato non vota', assertFails(notThere(anon, 'x')));
 
 // --- "Si riesce a passare in sedia a rotelle?" ---
-const pass = (db, uid, field = 'passYesBy', id = 'a1') => updateDoc(doc(db, 'segnalazioni/' + id), { [field]: arrayUnion(uid), lastPassVoteAt: serverTimestamp() });
+const pass = (db, uid, field = 'passYesBy', id = 'a1') => upd(db, 'segnalazioni/' + id, { [field]: arrayUnion(uid), lastPassVoteAt: serverTimestamp() });
 await check('ospite dice che si passa', assertSucceeds(pass(guest, 'guest1')));
 await check('altra risposta dello stesso utente rifiutata', assertFails(pass(guest, 'guest1', 'passNoBy')));
 await check('altro utente dice a fatica', assertSucceeds(pass(guest2, 'guest2', 'passHardBy')));
 await check('autrice non risponde sulla propria', assertFails(pass(alice, 'alice', 'passNoBy')));
 await check('risposta a nome di altri rifiutata', assertFails(pass(ctx('dan', 'password'), 'eve')));
 await check('campo di risposta inventato rifiutato', assertFails(pass(ctx('dan', 'password'), 'dan', 'passMaybeBy')));
-await check('risposta con ora del client rifiutata', assertFails(updateDoc(doc(ctx('dan', 'password'), 'segnalazioni/a1'), { passNoBy: arrayUnion('dan'), lastPassVoteAt: Timestamp.fromMillis(0) })));
-await check('due risposte insieme rifiutate', assertFails(updateDoc(doc(ctx('dan', 'password'), 'segnalazioni/a1'), { passNoBy: arrayUnion('dan'), passYesBy: arrayUnion('dan'), lastPassVoteAt: serverTimestamp() })));
-await check('risposta insieme ad altre modifiche rifiutata', assertFails(updateDoc(doc(ctx('dan', 'password'), 'segnalazioni/a1'), { passNoBy: arrayUnion('dan'), lastPassVoteAt: serverTimestamp(), type: 'Altro' })));
+await check('risposta con ora del client rifiutata', assertFails(upd(ctx('dan', 'password'), 'segnalazioni/a1', { passNoBy: arrayUnion('dan'), lastPassVoteAt: Timestamp.fromMillis(0) })));
+await check('due risposte insieme rifiutate', assertFails(upd(ctx('dan', 'password'), 'segnalazioni/a1', { passNoBy: arrayUnion('dan'), passYesBy: arrayUnion('dan'), lastPassVoteAt: serverTimestamp() })));
+await check('risposta insieme ad altre modifiche rifiutata', assertFails(upd(ctx('dan', 'password'), 'segnalazioni/a1', { passNoBy: arrayUnion('dan'), lastPassVoteAt: serverTimestamp(), type: 'Altro' })));
 await check('non autenticato non risponde', assertFails(pass(anon, 'x')));
 
 // --- "Grazie" a chi ha segnalato ---
-const thank = (db, uid, id = 'a1') => updateDoc(doc(db, 'segnalazioni/' + id), { thankedBy: arrayUnion(uid), lastThankAt: serverTimestamp() });
+const thank = (db, uid, id = 'a1') => upd(db, 'segnalazioni/' + id, { thankedBy: arrayUnion(uid), lastThankAt: serverTimestamp() });
 await check('ospite ringrazia chi ha segnalato', assertSucceeds(thank(guest, 'guest1')));
 await check('secondo grazie dello stesso utente rifiutato', assertFails(thank(guest, 'guest1')));
 await check('autrice non ringrazia se stessa', assertFails(thank(alice, 'alice')));
 await check('grazie a nome di altri rifiutato', assertFails(thank(ctx('dan', 'password'), 'eve')));
-await check('grazie con ora del client rifiutato', assertFails(updateDoc(doc(guest2, 'segnalazioni/a1'), { thankedBy: arrayUnion('guest2'), lastThankAt: Timestamp.fromMillis(0) })));
-await check('grazie insieme ad altre modifiche rifiutato', assertFails(updateDoc(doc(guest2, 'segnalazioni/a1'), { thankedBy: arrayUnion('guest2'), lastThankAt: serverTimestamp(), type: 'Altro' })));
+await check('grazie con ora del client rifiutato', assertFails(upd(guest2, 'segnalazioni/a1', { thankedBy: arrayUnion('guest2'), lastThankAt: Timestamp.fromMillis(0) })));
+await check('grazie insieme ad altre modifiche rifiutato', assertFails(upd(guest2, 'segnalazioni/a1', { thankedBy: arrayUnion('guest2'), lastThankAt: serverTimestamp(), type: 'Altro' })));
 
 // --- rimozione e limite di frequenza ---
-await check('ospite non cancella altrui', assertFails(remove(guest2, 'guest2', 'a1')));
-await check('ospite cancella la propria', assertSucceeds(remove(guest, 'guest1', 'g1')));
-await check('cancellazione senza aggiornare i limiti rifiutata', (async () => { await seed('s1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'z' }); const b = writeBatch(alice); b.delete(doc(alice, 'segnalazioni/s1')); await assertFails(b.commit()); })());
-await check('utente cancella altrui', assertSucceeds(remove(alice, 'alice', 's1')));
+await check('ospite non rimuove altrui', assertFails(remove(guest2, 'guest2', 'a1')));
+await check('ospite rimuove la propria', assertSucceeds(remove(guest, 'guest1', 'g1')));
+await check('rimozione senza aggiornare i limiti rifiutata', (async () => { await seed('s1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'z' }); const b = writeBatch(alice); b.update(doc(alice, 'segnalazioni/s1'), { stato: 'rimossa', aggiornatoIl: serverTimestamp() }); await assertFails(b.commit()); })());
+await check('utente rimuove altrui', assertSucceeds(remove(alice, 'alice', 's1')));
 await check('seconda rimozione subito dopo rifiutata', (async () => { await seed('s2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'z' }); await assertFails(remove(alice, 'alice', 's2')); })());
 await age('alice', 'lastRemovalAt', 11);
 await check('rimozione dopo 11 s accettata', assertSucceeds(remove(alice, 'alice', 's2')));
 
 // --- "L'ostacolo non c'è più": segnalazione risolta, i punti restano ---
-const resolve = (db, uid, id, extra = {}) => { const b = writeBatch(db); b.update(doc(db, 'segnalazioni/' + id), { resolvedAt: serverTimestamp(), resolvedBy: uid, ...extra }); b.set(doc(db, 'limiti/' + uid), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); };
-const resolveOwn = (db, uid, id) => updateDoc(doc(db, 'segnalazioni/' + id), { resolvedAt: serverTimestamp(), resolvedBy: uid });
+const resolve = (db, uid, id, extra = {}) => { const b = writeBatch(db); b.update(doc(db, 'segnalazioni/' + id), { resolvedAt: serverTimestamp(), resolvedBy: uid, aggiornatoIl: serverTimestamp(), ...extra }); b.set(doc(db, 'limiti/' + uid), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); };
+const resolveOwn = (db, uid, id) => upd(db, 'segnalazioni/' + id, { resolvedAt: serverTimestamp(), resolvedBy: uid });
 await seed('r1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'guest1' });
 await seed('r2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'z' });
 await seed('r3', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'z' });
@@ -109,7 +112,7 @@ await age('alice', 'lastRemovalAt', 11);
 await check('utente risolve quella altrui', assertSucceeds(resolve(alice, 'alice', 'r2')));
 await check('seconda risoluzione subito dopo rifiutata', assertFails(resolve(alice, 'alice', 'r3')));
 await age('alice', 'lastRemovalAt', 11);
-await check('risoluzione altrui senza limiti rifiutata', assertFails(updateDoc(doc(alice, 'segnalazioni/r3'), { resolvedAt: serverTimestamp(), resolvedBy: 'alice' })));
+await check('risoluzione altrui senza limiti rifiutata', assertFails(upd(alice, 'segnalazioni/r3', { resolvedAt: serverTimestamp(), resolvedBy: 'alice' })));
 await check('risoluzione a nome di altri rifiutata', assertFails(resolve(alice, 'alice', 'r3', { resolvedBy: 'z' })));
 await check('risoluzione con ora del client rifiutata', assertFails(resolve(alice, 'alice', 'r3', { resolvedAt: Timestamp.now() })));
 await check('risoluzione che cambia altri campi rifiutata', assertFails(resolve(alice, 'alice', 'r3', { type: 'altro' })));
@@ -146,7 +149,7 @@ await check('foto aggiunta a segnalazione esistente rifiutata', assertFails(setD
 await check('foto sovrascritta rifiutata', assertFails(setDoc(doc(guest, 'foto/p1'), photo('guest1'))));
 await check('foto cancellata da sola rifiutata', assertFails(writeBatch(alice).delete(doc(alice, 'foto/p1')).commit()));
 await age('alice', 'lastRemovalAt', 11);
-await check('foto cancellata con la segnalazione', assertSucceeds((() => { const b = writeBatch(alice); b.delete(doc(alice, 'segnalazioni/p1')); b.delete(doc(alice, 'foto/p1')); b.set(doc(alice, 'limiti/alice'), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
+await check('foto cancellata insieme alla rimozione', assertSucceeds((() => { const b = writeBatch(alice); b.update(doc(alice, 'segnalazioni/p1'), { stato: 'rimossa', aggiornatoIl: serverTimestamp() }); b.delete(doc(alice, 'foto/p1')); b.set(doc(alice, 'limiti/alice'), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
 
 // --- «Si passa?» di chi segnala (campo impact, facoltativo) ---
 await fresh();
@@ -158,16 +161,16 @@ await bad('impact sconosciuto rifiutato', report('alice', { impact: 'forse' }));
 await bad('impact booleano rifiutato', report('alice', { impact: true }));
 await bad('impact numerico rifiutato', report('alice', { impact: 1 }));
 await bad('impact null rifiutato', report('alice', { impact: null }));
-await check('autrice non cambia impact', assertFails(updateDoc(doc(alice, 'segnalazioni/imp1'), { impact: 'rallenta' })));
-await check('altri non cambiano impact', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { impact: 'rallenta' })));
-await check('impact aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { impact: 'blocca' })));
-await check('voto insieme a impact rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { passNoBy: arrayUnion('guest1'), lastPassVoteAt: serverTimestamp(), impact: 'rallenta' })));
+await check('autrice non cambia impact', assertFails(upd(alice, 'segnalazioni/imp1', { impact: 'rallenta' })));
+await check('altri non cambiano impact', assertFails(upd(guest, 'segnalazioni/imp1', { impact: 'rallenta' })));
+await check('impact aggiunto dopo rifiutato', assertFails(upd(guest, 'segnalazioni/a9', { impact: 'blocca' })));
+await check('voto insieme a impact rifiutato', assertFails(upd(guest, 'segnalazioni/imp1', { passNoBy: arrayUnion('guest1'), lastPassVoteAt: serverTimestamp(), impact: 'rallenta' })));
 await fresh();
 await check('foto con impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'imp3', { reportData: report('alice', { hasPhoto: true, impact: 'blocca' }) })));
 
 // --- voti sul posto e da remoto (punto 32) ---
 // La banda la dichiara l'app; le regole tengono coerenti gli elenchi.
-const vote = (db, uid, id, list, stamp, extra = {}) => updateDoc(doc(db, 'segnalazioni/' + id), { [list]: arrayUnion(uid), [stamp]: serverTimestamp(), ...extra });
+const vote = (db, uid, id, list, stamp, extra = {}) => upd(db, 'segnalazioni/' + id, { [list]: arrayUnion(uid), [stamp]: serverTimestamp(), ...extra });
 const base = (uid, extra = {}) => ({ lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: uid, ...extra });
 const remo = ctx('remo', 'password');
 const remo2 = ctx('remo2', 'anonymous');
@@ -177,7 +180,7 @@ await seed('v2', base('remo'));
 await check('conferma da remoto senza lastConfirmedAt', assertSucceeds(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
 await check('seconda conferma da remoto rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
 await check('conferma da remoto con lastConfirmedAt rifiutata', assertFails(vote(remo2, 'remo2', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt', { lastConfirmedAt: serverTimestamp() })));
-await check('conferma da remoto con ora del client rifiutata', assertFails(updateDoc(doc(remo2, 'segnalazioni/v1'), { confirmedRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: Timestamp.fromMillis(0) })));
+await check('conferma da remoto con ora del client rifiutata', assertFails(upd(remo2, 'segnalazioni/v1', { confirmedRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: Timestamp.fromMillis(0) })));
 await check('conferma da remoto a nome di altri rifiutata', assertFails(vote(remo2, 'eve', 'v1', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
 await check('autrice non conferma da remoto la propria', assertFails(vote(remo, 'remo', 'v2', 'confirmedRemoteBy', 'lastRemoteVoteAt')));
 await check('conferma sul posto dopo una da remoto senza toglierla rifiutata', assertFails(vote(remo, 'remo', 'v1', 'confirmedBy', 'lastConfirmedAt')));
@@ -196,7 +199,7 @@ await check('«non c\'è più» da remoto dopo uno sul posto rifiutato', assertF
 await check('«non c\'è più» sul posto dopo uno da remoto, spostandolo', assertSucceeds(vote(remo2, 'remo2', 'v1', 'notThereBy', 'lastNotThereAt', { notThereRemoteBy: arrayRemove('remo2') })));
 await check('«si passa?» da remoto', assertSucceeds(vote(remo, 'remo', 'v1', 'passYesRemoteBy', 'lastRemoteVoteAt')));
 await check('altra risposta da remoto dello stesso utente rifiutata', assertFails(vote(remo, 'remo', 'v1', 'passNoRemoteBy', 'lastRemoteVoteAt')));
-await check('due risposte da remoto insieme rifiutate', assertFails(updateDoc(doc(remo2, 'segnalazioni/v1'), { passYesRemoteBy: arrayUnion('remo2'), passNoRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: serverTimestamp() })));
+await check('due risposte da remoto insieme rifiutate', assertFails(upd(remo2, 'segnalazioni/v1', { passYesRemoteBy: arrayUnion('remo2'), passNoRemoteBy: arrayUnion('remo2'), lastRemoteVoteAt: serverTimestamp() })));
 await check('risposta da remoto con lastPassVoteAt rifiutata', assertFails(vote(remo2, 'remo2', 'v1', 'passNoRemoteBy', 'lastRemoteVoteAt', { lastPassVoteAt: serverTimestamp() })));
 await check('autrice non risponde da remoto sulla propria', assertFails(vote(remo, 'remo', 'v2', 'passYesRemoteBy', 'lastRemoteVoteAt')));
 await check('risposta sul posto dopo una da remoto senza toglierla rifiutata', assertFails(vote(remo, 'remo', 'v1', 'passNoBy', 'lastPassVoteAt')));
@@ -205,16 +208,16 @@ await check('risposta da remoto dopo una sul posto rifiutata', assertFails(vote(
 await seed('v3', base('z', { confirmedRemoteBy: ['wd', 'x'], notThereRemoteBy: ['wd'], passYesRemoteBy: ['wd'], passHardRemoteBy: ['wd', 'x'], passNoRemoteBy: ['wd'] }));
 const wd = ctx('wd', 'anonymous');
 for (const field of ['confirmedRemoteBy', 'notThereRemoteBy', 'passYesRemoteBy', 'passHardRemoteBy', 'passNoRemoteBy']) {
-  await check('ritiro del proprio voto da remoto: ' + field, assertSucceeds(updateDoc(doc(wd, 'segnalazioni/v3'), { [field]: arrayRemove('wd') })));
+  await check('ritiro del proprio voto da remoto: ' + field, assertSucceeds(upd(wd, 'segnalazioni/v3', { [field]: arrayRemove('wd') })));
 }
-await check('ritiro del voto da remoto di un altro rifiutato', assertFails(updateDoc(doc(wd, 'segnalazioni/v3'), { passHardRemoteBy: arrayRemove('x') })));
+await check('ritiro del voto da remoto di un altro rifiutato', assertFails(upd(wd, 'segnalazioni/v3', { passHardRemoteBy: arrayRemove('x') })));
 await fresh();
 await check('segnalazione da remoto accettata', assertSucceeds(add(alice, 'alice', 'rm1', report('alice', { remote: true }))));
 await bad('remote false rifiutato', report('alice', { remote: false }));
 await bad('remote stringa rifiutato', report('alice', { remote: 'si' }));
 await bad('remote numerico rifiutato', report('alice', { remote: 1 }));
-await check('remote cambiato dopo rifiutato', assertFails(updateDoc(doc(alice, 'segnalazioni/rm1'), { remote: false })));
-await check('remote aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { remote: true })));
+await check('remote cambiato dopo rifiutato', assertFails(upd(alice, 'segnalazioni/rm1', { remote: false })));
+await check('remote aggiunto dopo rifiutato', assertFails(upd(guest, 'segnalazioni/a9', { remote: true })));
 await fresh();
 await check('da remoto con foto e impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'rm2', { reportData: report('alice', { hasPhoto: true, impact: 'blocca', remote: true }) })));
 
@@ -265,15 +268,15 @@ await seed('e1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId
 await seed('e2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
 await seed('e3', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
 const frank = ctx('frank', 'anonymous');
-await check('ospite cancella le proprie senza attendere', (async () => { await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e2'))); await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e3'))); })());
-await check('ritiro della propria conferma', assertSucceeds(updateDoc(doc(frank, 'segnalazioni/e1'), { confirmedBy: arrayRemove('frank') })));
-await check('ritiro del proprio voto', assertSucceeds(updateDoc(doc(frank, 'segnalazioni/e1'), { notThereBy: arrayRemove('frank') })));
-await check('ritiro della conferma di un altro rifiutato', assertFails(updateDoc(doc(frank, 'segnalazioni/e1'), { confirmedBy: arrayRemove('erin2') })));
-await check('ritiro insieme ad altre modifiche rifiutato', (async () => { await seed('e4', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'erin', confirmedBy: ['frank'] }); await assertFails(updateDoc(doc(frank, 'segnalazioni/e4'), { confirmedBy: arrayRemove('frank'), type: 'Altro' })); })());
+await check('la cancellazione di una propria segnalazione resta ammessa (regole vecchie)', (async () => { await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e2'))); await assertSucceeds(deleteDoc(doc(frank, 'segnalazioni/e3'))); })());
+await check('ritiro della propria conferma', assertSucceeds(upd(frank, 'segnalazioni/e1', { confirmedBy: arrayRemove('frank') })));
+await check('ritiro del proprio voto', assertSucceeds(upd(frank, 'segnalazioni/e1', { notThereBy: arrayRemove('frank') })));
+await check('ritiro della conferma di un altro rifiutato', assertFails(upd(frank, 'segnalazioni/e1', { confirmedBy: arrayRemove('erin2') })));
+await check('ritiro insieme ad altre modifiche rifiutato', (async () => { await seed('e4', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'erin', confirmedBy: ['frank'] }); await assertFails(upd(frank, 'segnalazioni/e4', { confirmedBy: arrayRemove('frank'), type: 'Altro' })); })());
 await check('ospite non cancella altrui nemmeno così', assertFails(deleteDoc(doc(frank, 'segnalazioni/e1'))));
 await seed('e6', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'erin', thankedBy: ['frank'], passNoBy: ['frank', 'x'] });
-await check('ritiro del proprio grazie', assertSucceeds(updateDoc(doc(frank, 'segnalazioni/e6'), { thankedBy: arrayRemove('frank') })));
-await check('ritiro della propria risposta sul passaggio', assertSucceeds(updateDoc(doc(frank, 'segnalazioni/e6'), { passNoBy: arrayRemove('frank') })));
+await check('ritiro del proprio grazie', assertSucceeds(upd(frank, 'segnalazioni/e6', { thankedBy: arrayRemove('frank') })));
+await check('ritiro della propria risposta sul passaggio', assertSucceeds(upd(frank, 'segnalazioni/e6', { passNoBy: arrayRemove('frank') })));
 await check('chi ha risposto sull\'ingresso cancella la risposta', assertSucceeds(deleteDoc(doc(guest, 'ingressi/i1'))));
 await check('chi condivide elenca i propri viaggi', (async () => { await setDoc(doc(guest, 'viaggi/Tr1pMioXXXXXXXXXXXXX'), trip('guest1')); await assertSucceeds(getDocs(query(collection(guest, 'viaggi'), where('ownerId', '==', 'guest1')))); })());
 await check('nessuno elenca i viaggi degli altri', assertFails(getDocs(query(collection(alice, 'viaggi'), where('ownerId', '==', 'guest1')))));
@@ -286,7 +289,7 @@ await check('limiti di un altro utente non cancellabili', (async () => { await a
 const flag = (db, uid, reportId, reason, update, { guest = false, extraFlag = {}, flagId } = {}) => {
   const b = writeBatch(db);
   b.set(doc(db, 'moderazione/' + (flagId ?? reportId + '_' + uid)), { reportId, userId: uid, reason, timestamp: serverTimestamp(), guest, ...extraFlag });
-  if (update) b.update(doc(db, 'segnalazioni/' + reportId), update);
+  if (update) b.update(doc(db, 'segnalazioni/' + reportId), { ...update, aggiornatoIl: serverTimestamp() });
   b.set(doc(db, 'limiti/' + uid), { lastFlagAt: serverTimestamp() }, { merge: true });
   return b.commit();
 };
@@ -347,7 +350,7 @@ await check('moderazione con campo extra rifiutata', assertFails(flag(r2, 'r2', 
 await check('registrato che si dice ospite rifiutato', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false), { guest: true })));
 await ageFlag('g4');
 await check('ospite che si dice registrato (guest false) rifiutato', assertFails(flag(g4, 'g4', 'f5', 'non_aggiornata', photoFlag('g4', false, false))));
-await check('photoFlaggedBy senza moderazione rifiutato', assertFails(updateDoc(doc(r2, 'segnalazioni/f5'), photoFlag('r2', true, false))));
+await check('photoFlaggedBy senza moderazione rifiutato', assertFails(upd(r2, 'segnalazioni/f5', photoFlag('r2', true, false))));
 await check('moderazione senza photoFlaggedBy rifiutata', assertFails(flag(r2, 'r2', 'f5', 'non_aggiornata', null)));
 await check('motivo della foto su segnalazione senza foto rifiutato', assertFails(flag(r2, 'r2', 'nf1', 'persona', photoFlag('r2', true, true))));
 await check('segnalazione della foto da registrato', assertSucceeds(flag(r2, 'r2', 'f5', 'non_aggiornata', photoFlag('r2', true, false))));
@@ -360,27 +363,27 @@ await check('dopo 31 s accettata', assertSucceeds(flag(r2, 'r2', 'f6', 'non_aggi
 // «Falsa o non affidabile».
 await ageFlag('r1');
 await check('«falsa» con documento di moderazione', assertSucceeds(flag(r1, 'r1', 'u1', 'falsa', { unreliableBy: arrayUnion('r1') })));
-await check('«falsa» senza moderazione rifiutata', assertFails(updateDoc(doc(r2, 'segnalazioni/u1'), { unreliableBy: arrayUnion('r2') })));
+await check('«falsa» senza moderazione rifiutata', assertFails(upd(r2, 'segnalazioni/u1', { unreliableBy: arrayUnion('r2') })));
 await ageFlag('r2');
 await check('«falsa» che tocca photoHidden rifiutata', assertFails(flag(r2, 'r2', 'u1', 'falsa', { unreliableBy: arrayUnion('r2'), photoHidden: true })));
 await check('«falsa» senza unreliableBy rifiutata', assertFails(flag(r2, 'r2', 'u1', 'falsa', null)));
 await check('«falsa» sulla propria rifiutata', assertFails(flag(ph, 'ph', 'u1', 'falsa', { unreliableBy: arrayUnion('ph') })));
 
 // Ritiro (GDPR) e nuova segnalazione senza un documento di moderazione nuovo.
-await check('ritiro da unreliableBy', assertSucceeds(updateDoc(doc(r1, 'segnalazioni/u1'), { unreliableBy: arrayRemove('r1') })));
+await check('ritiro da unreliableBy', assertSucceeds(upd(r1, 'segnalazioni/u1', { unreliableBy: arrayRemove('r1') })));
 await ageFlag('r1');
-await check('ritiro e nuova «falsa» senza documento di moderazione rifiutata', assertFails(updateDoc(doc(r1, 'segnalazioni/u1'), { unreliableBy: arrayUnion('r1') })));
+await check('ritiro e nuova «falsa» senza documento di moderazione rifiutata', assertFails(upd(r1, 'segnalazioni/u1', { unreliableBy: arrayUnion('r1') })));
 await check('ritiro e nuova «falsa» sopra il vecchio documento rifiutata', assertFails(flag(r1, 'r1', 'u1', 'falsa', { unreliableBy: arrayUnion('r1') })));
-await check('registrato che si ritira senza azzerare photoFlagRegistered rifiutato', assertFails(updateDoc(doc(r2, 'segnalazioni/f6'), { photoFlaggedBy: arrayRemove('r2') })));
-await check('registrato si ritira dalla foto e azzera photoFlagRegistered', assertSucceeds(updateDoc(doc(r2, 'segnalazioni/f6'), { photoFlaggedBy: arrayRemove('r2'), photoFlagRegistered: false })));
+await check('registrato che si ritira senza azzerare photoFlagRegistered rifiutato', assertFails(upd(r2, 'segnalazioni/f6', { photoFlaggedBy: arrayRemove('r2') })));
+await check('registrato si ritira dalla foto e azzera photoFlagRegistered', assertSucceeds(upd(r2, 'segnalazioni/f6', { photoFlaggedBy: arrayRemove('r2'), photoFlagRegistered: false })));
 await check('photoFlagRegistered azzerato', expectField('f6', 'photoFlagRegistered', false));
 await ageFlag('r2');
-await check('ritiro e nuova segnalazione della foto senza documento di moderazione rifiutata', assertFails(updateDoc(doc(r2, 'segnalazioni/f6'), photoFlag('r2', true, false))));
+await check('ritiro e nuova segnalazione della foto senza documento di moderazione rifiutata', assertFails(upd(r2, 'segnalazioni/f6', photoFlag('r2', true, false))));
 await check('ritiro e nuova segnalazione della foto sopra il vecchio documento rifiutata', assertFails(flag(r2, 'r2', 'f6', 'non_aggiornata', photoFlag('r2', true, false))));
 await ageFlag('g4');
 await check('dopo il ritiro un ospite da solo non nasconde', assertSucceeds(flag(g4, 'g4', 'f6', 'non_aggiornata', photoFlag('g4', false, false), { guest: true })));
-await check('ospite che si ritira e tocca photoFlagRegistered rifiutato', assertFails(updateDoc(doc(g3, 'segnalazioni/f4'), { photoFlaggedBy: arrayRemove('g3'), photoFlagRegistered: false })));
-await check('ospite si ritira dalla foto', assertSucceeds(updateDoc(doc(g3, 'segnalazioni/f4'), { photoFlaggedBy: arrayRemove('g3') })));
+await check('ospite che si ritira e tocca photoFlagRegistered rifiutato', assertFails(upd(g3, 'segnalazioni/f4', { photoFlaggedBy: arrayRemove('g3'), photoFlagRegistered: false })));
+await check('ospite si ritira dalla foto', assertSucceeds(upd(g3, 'segnalazioni/f4', { photoFlaggedBy: arrayRemove('g3') })));
 await check('il ritiro non toglie photoHidden', expectField('f4', 'photoHidden', true));
 
 // Foto nascosta: la vedono solo l'autrice e l'amministratore.
@@ -405,24 +408,24 @@ await check('chi ha segnalato la cancella', assertSucceeds(deleteDoc(doc(g4, 'mo
 
 // Controllo dell'amministratore.
 const reviewOk = () => ({ photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'ok', photoReviewedAt: serverTimestamp() });
-await check('un utente non rimette visibile la foto', assertFails(updateDoc(doc(r2, 'segnalazioni/f3'), reviewOk())));
-await check('un utente non toglie photoHidden', assertFails(updateDoc(doc(r2, 'segnalazioni/f2'), { photoHidden: false })));
-await check('un utente non cambia photoReview', assertFails(updateDoc(doc(r2, 'segnalazioni/f4'), { photoReview: 'ok', photoReviewedAt: serverTimestamp() })));
-await check('un utente non toglie hasPhoto', assertFails(updateDoc(doc(r2, 'segnalazioni/f7'), { hasPhoto: false })));
-await check('revisione con esito inventato rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f2'), { photoReview: 'forse', photoReviewedAt: serverTimestamp() })));
-await check('revisione con ora del client rifiutata', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f2'), { photoReview: 'ok', photoReviewedAt: Timestamp.fromMillis(0) })));
-await check('l\'amministratore rimette visibile la foto', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'moderazione/f3_r2')); b.update(doc(adminDb, 'segnalazioni/f3'), reviewOk()); return b.commit(); })()));
-await check('l\'amministratore elimina la foto e archivia le segnalazioni', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'foto/f2')); b.delete(doc(adminDb, 'moderazione/f2_r1')); b.update(doc(adminDb, 'segnalazioni/f2'), { hasPhoto: false, photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp() }); return b.commit(); })()));
+await check('un utente non rimette visibile la foto', assertFails(upd(r2, 'segnalazioni/f3', reviewOk())));
+await check('un utente non toglie photoHidden', assertFails(upd(r2, 'segnalazioni/f2', { photoHidden: false })));
+await check('un utente non cambia photoReview', assertFails(upd(r2, 'segnalazioni/f4', { photoReview: 'ok', photoReviewedAt: serverTimestamp() })));
+await check('un utente non toglie hasPhoto', assertFails(upd(r2, 'segnalazioni/f7', { hasPhoto: false })));
+await check('revisione con esito inventato rifiutata', assertFails(upd(adminDb, 'segnalazioni/f2', { photoReview: 'forse', photoReviewedAt: serverTimestamp() })));
+await check('revisione con ora del client rifiutata', assertFails(upd(adminDb, 'segnalazioni/f2', { photoReview: 'ok', photoReviewedAt: Timestamp.fromMillis(0) })));
+await check('l\'amministratore rimette visibile la foto', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'moderazione/f3_r2')); b.update(doc(adminDb, 'segnalazioni/f3'), { ...reviewOk(), aggiornatoIl: serverTimestamp() }); return b.commit(); })()));
+await check('l\'amministratore elimina la foto e archivia le segnalazioni', assertSucceeds((() => { const b = writeBatch(adminDb); b.delete(doc(adminDb, 'foto/f2')); b.delete(doc(adminDb, 'moderazione/f2_r1')); b.update(doc(adminDb, 'segnalazioni/f2'), { hasPhoto: false, photoHidden: false, photoFlaggedBy: [], photoFlagRegistered: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp(), aggiornatoIl: serverTimestamp() }); return b.commit(); })()));
 await check('chi non è amministratore non elimina la foto altrui', assertFails(writeBatch(r2).delete(doc(r2, 'foto/f7')).commit()));
-await check('l\'amministratore toglie la segnalazione dalla mappa', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f4'), { resolvedAt: serverTimestamp(), resolvedBy: 'admin1', photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
+await check('l\'amministratore toglie la segnalazione dalla mappa', assertSucceeds(upd(adminDb, 'segnalazioni/f4', { resolvedAt: serverTimestamp(), resolvedBy: 'admin1', photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
 await ageFlag('r3');
 await check('un secondo utente dice «falsa»', assertSucceeds(flag(r3, 'r3', 'u1', 'falsa', { unreliableBy: arrayUnion('r3') })));
-await check('l\'amministratore archivia «non affidabile»', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/u1'), { unreliableBy: [] })));
-await check('l\'amministratore archivia due volte (niente da cambiare)', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/u1'), { unreliableBy: [] })));
-await check('una scrittura che non cambia niente è rifiutata agli altri', assertFails(updateDoc(doc(r2, 'segnalazioni/u1'), { unreliableBy: [] })));
+await check('l\'amministratore archivia «non affidabile»', assertSucceeds(upd(adminDb, 'segnalazioni/u1', { unreliableBy: [] })));
+await check('l\'amministratore archivia due volte (niente da cambiare)', assertSucceeds(upd(adminDb, 'segnalazioni/u1', { unreliableBy: [] })));
+await check('una scrittura che non cambia niente è rifiutata agli altri', assertFails(upd(r2, 'segnalazioni/u1', { unreliableBy: [] })));
 await check('l\'amministratore segnala lui stesso una foto', assertSucceeds(flag(adminDb, 'admin1', 'f7', 'non_aggiornata', photoFlag('admin1', true, false))));
-await check('e poi la archivia', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/f7'), { photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
-await check('l\'amministratore non cambia il tipo', assertFails(updateDoc(doc(adminDb, 'segnalazioni/f5'), { type: 'Altro' })));
+await check('e poi la archivia', assertSucceeds(upd(adminDb, 'segnalazioni/f7', { photoFlaggedBy: [], photoFlagRegistered: false, unreliableBy: [] })));
+await check('l\'amministratore non cambia il tipo', assertFails(upd(adminDb, 'segnalazioni/f5', { type: 'Altro' })));
 await ageFlag('r2');
 await check('dopo il controllo «persona» da sola non nasconde (D2)', assertFails(flag(r2, 'r2', 'f3', 'persona', photoFlag('r2', true, true))));
 await check('dopo il controllo «persona» si registra senza nascondere', assertSucceeds(flag(r2, 'r2', 'f3', 'persona', photoFlag('r2', true, false))));
@@ -438,13 +441,107 @@ await check('nessuno elenca gli amministratori', assertFails(getDocs(collection(
 // Ritiro delle proprie segnalazioni di contenuti (art. 17 GDPR).
 await seed('w1', base('ph', { hasPhoto: true, photoFlaggedBy: ['wd2', 'x'], photoHidden: true, unreliableBy: ['wd2'] }));
 const wd2 = ctx('wd2', 'anonymous');
-await check('ritiro da photoFlaggedBy', assertSucceeds(updateDoc(doc(wd2, 'segnalazioni/w1'), { photoFlaggedBy: arrayRemove('wd2') })));
+await check('ritiro da photoFlaggedBy', assertSucceeds(upd(wd2, 'segnalazioni/w1', { photoFlaggedBy: arrayRemove('wd2') })));
 await check('il ritiro lascia nascosta la foto', expectField('w1', 'photoHidden', true));
-await check('ritiro da unreliableBy di un ospite', assertSucceeds(updateDoc(doc(wd2, 'segnalazioni/w1'), { unreliableBy: arrayRemove('wd2') })));
-await check('ritiro che toglie photoHidden rifiutato', assertFails(updateDoc(doc(wd2, 'segnalazioni/w1'), { photoHidden: false })));
+await check('ritiro da unreliableBy di un ospite', assertSucceeds(upd(wd2, 'segnalazioni/w1', { unreliableBy: arrayRemove('wd2') })));
+await check('ritiro che toglie photoHidden rifiutato', assertFails(upd(wd2, 'segnalazioni/w1', { photoHidden: false })));
 await ageFlag('r2');
 await check('limiti cancellati subito dopo una segnalazione di contenuti rifiutati', (async () => { await assertSucceeds(flag(r2, 'r2', 'f8', 'non_aggiornata', photoFlag('r2', true, false))); await assertFails(deleteDoc(doc(r2, 'limiti/r2'))); })());
 await check('limiti cancellati dopo 31 s', (async () => { await ageFlag('r2'); await assertSucceeds(deleteDoc(doc(r2, 'limiti/r2'))); })());
+
+// --- celle, stato e aggiornatoIl (voci 109 e 110) ---
+const dan = ctx('dan', 'password');
+const newer = ctx('newer', 'password');
+await age('alice', 'lastReportAt', 60);
+await check('creazione con cella, stato e aggiornatoIl accettata', assertSucceeds(add(alice, 'alice', 'c1', report('alice', { cella: 'u0p70' }))));
+const { cella: _c, ...noCell } = report('alice');
+await bad('creazione senza cella rifiutata', noCell);
+const { stato: _s, ...noState } = report('alice');
+await bad('creazione senza stato rifiutata', noState);
+const { aggiornatoIl: _a, ...noUpdated } = report('alice');
+await bad('creazione senza aggiornatoIl rifiutata', noUpdated);
+await bad('cella di 4 caratteri rifiutata', report('alice', { cella: 'u0nd' }));
+await bad('cella di 6 caratteri rifiutata', report('alice', { cella: 'u0nd9x' }));
+for (const letter of ['a', 'i', 'l', 'o']) await bad(`cella con «${letter}» rifiutata`, report('alice', { cella: 'u0nd' + letter }));
+await bad('cella maiuscola rifiutata', report('alice', { cella: 'U0ND9' }));
+await bad('cella numerica rifiutata', report('alice', { cella: 12345 }));
+await bad('stato rimossa in creazione rifiutato', report('alice', { stato: 'rimossa' }));
+await bad('stato sconosciuto rifiutato', report('alice', { stato: 'boh' }));
+await bad('aggiornatoIl con l\'ora del client in creazione rifiutato', report('alice', { aggiornatoIl: Timestamp.fromDate(new Date(2020, 0, 1)) }));
+
+// aggiornatoIl negli aggiornamenti.
+await check('voto con aggiornatoIl accettato', assertSucceeds(upd(dan, 'segnalazioni/c1', { confirmedBy: arrayUnion('dan'), lastConfirmedAt: serverTimestamp() })));
+await check('voto senza aggiornatoIl rifiutato', assertFails(updateDoc(doc(newer, 'segnalazioni/c1'), { confirmedBy: arrayUnion('newer'), lastConfirmedAt: serverTimestamp() })));
+await check('voto con aggiornatoIl del client rifiutato', assertFails(updateDoc(doc(newer, 'segnalazioni/c1'), { confirmedBy: arrayUnion('newer'), lastConfirmedAt: serverTimestamp(), aggiornatoIl: Timestamp.fromMillis(0) })));
+await check('ritiro del voto senza aggiornatoIl rifiutato', assertFails(updateDoc(doc(dan, 'segnalazioni/c1'), { confirmedBy: arrayRemove('dan') })));
+await check('ritiro del voto con aggiornatoIl accettato', assertSucceeds(upd(dan, 'segnalazioni/c1', { confirmedBy: arrayRemove('dan') })));
+await check('«grazie» senza aggiornatoIl rifiutato', assertFails(updateDoc(doc(dan, 'segnalazioni/c1'), { thankedBy: arrayUnion('dan'), lastThankAt: serverTimestamp() })));
+await check('risoluzione senza aggiornatoIl rifiutata', assertFails(updateDoc(doc(guest, 'segnalazioni/c1'), { resolvedAt: serverTimestamp(), resolvedBy: 'guest1' })));
+await check('l\'amministratore senza aggiornatoIl rifiutato', assertFails(updateDoc(doc(adminDb, 'segnalazioni/c1'), { unreliableBy: [] })));
+await check('voto su una segnalazione non migrata (senza campi nuovi), con aggiornatoIl', (async () => { await seed('old1', base('z')); await assertSucceeds(upd(dan, 'segnalazioni/old1', { notThereBy: arrayUnion('dan'), lastNotThereAt: serverTimestamp() })); })());
+await check('il voto ha messo aggiornatoIl sul documento', (async () => { const data = await raw('old1'); if (!data.aggiornatoIl) throw new Error('aggiornatoIl assente'); })());
+
+// cella e stato non si cambiano dopo.
+await check('cambio di cella rifiutato', assertFails(upd(alice, 'segnalazioni/c1', { cella: 'u0p71' })));
+await check('cella aggiunta a una segnalazione non migrata rifiutata', assertFails(upd(guest, 'segnalazioni/old1', { cella: 'u0nd9' })));
+await check('cambio di posizione rifiutato', assertFails(upd(alice, 'segnalazioni/c1', { lat: 10 })));
+await check('stato sconosciuto rifiutato', assertFails(upd(alice, 'segnalazioni/c1', { stato: 'boh' })));
+
+// rimozione come stato.
+await check('autrice rimuove: stato rimossa', assertSucceeds(remove(alice, 'alice', 'c1')));
+await check('stato e aggiornatoIl scritti', (async () => { const data = await raw('c1'); if (data.stato !== 'rimossa' || !data.aggiornatoIl) throw new Error(JSON.stringify(data)); })());
+await check('rimossa non torna attiva', assertFails(upd(alice, 'segnalazioni/c1', { stato: 'attiva' })));
+await check('rimossa due volte rifiutata', assertFails(upd(alice, 'segnalazioni/c1', { stato: 'rimossa' })));
+await check('rimozione con ora del client rifiutata', (async () => { await seed('rm1', base('alice')); const b = writeBatch(alice); b.update(doc(alice, 'segnalazioni/rm1'), { stato: 'rimossa', aggiornatoIl: Timestamp.fromMillis(0) }); await assertFails(b.commit()); })());
+await check('rimozione senza aggiornatoIl rifiutata', (async () => { const b = writeBatch(alice); b.update(doc(alice, 'segnalazioni/rm1'), { stato: 'rimossa' }); await assertFails(b.commit()); })());
+await check('rimozione con altre modifiche rifiutata', (async () => { const b = writeBatch(alice); b.update(doc(alice, 'segnalazioni/rm1'), { stato: 'rimossa', type: 'Altro', aggiornatoIl: serverTimestamp() }); await assertFails(b.commit()); })());
+await check('la propria si rimuove anche senza limiti (ospite)', (async () => { await seed('rm2', base('guest2')); await assertSucceeds(upd(guest2, 'segnalazioni/rm2', { stato: 'rimossa' })); })());
+await seed('rm3', base('z'));
+await check('ospite non rimuove una segnalazione altrui', assertFails(remove(guest, 'guest1', 'rm3')));
+await check('ospite non rimuove una altrui nemmeno con i limiti falsi', assertFails((() => { const b = writeBatch(guest); b.update(doc(guest, 'segnalazioni/rm3'), { stato: 'rimossa', aggiornatoIl: serverTimestamp() }); return b.commit(); })()));
+await age('dan', 'lastRemovalAt', 11);
+await check('registrato rimuove una altrui con i limiti', assertSucceeds(remove(dan, 'dan', 'rm3')));
+await seed('rm4', base('z'));
+await check('registrato senza limiti non rimuove una altrui', assertFails(upd(dan, 'segnalazioni/rm4', { stato: 'rimossa' })));
+await check('rimozione che cambia anche le conferme rifiutata', assertFails((() => { const b = writeBatch(dan); b.update(doc(dan, 'segnalazioni/rm4'), { stato: 'rimossa', confirmedBy: arrayUnion('dan'), aggiornatoIl: serverTimestamp() }); b.set(doc(dan, 'limiti/dan'), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
+await check('foto cancellata solo con la segnalazione rimossa', (async () => {
+  await seedPhoto('rmp1', 'alice');
+  await assertFails(writeBatch(alice).delete(doc(alice, 'foto/rmp1')).commit());
+  const b = writeBatch(alice);
+  b.update(doc(alice, 'segnalazioni/rmp1'), { stato: 'rimossa', aggiornatoIl: serverTimestamp() });
+  b.delete(doc(alice, 'foto/rmp1'));
+  await age('alice', 'lastRemovalAt', 11);
+  b.set(doc(alice, 'limiti/alice'), { lastRemovalAt: serverTimestamp() }, { merge: true });
+  await assertSucceeds(b.commit());
+})());
+await check('altri non cancellano più le segnalazioni altrui', assertFails(deleteDoc(doc(dan, 'segnalazioni/rm4'))));
+
+// «Elimina account e dati»: traccia anonima (A3).
+const tomb = (extra = {}) => ({ cella: 'u0nd9', stato: 'rimossa', aggiornatoIl: serverTimestamp(), ...extra });
+const tombOwner = ctx('tomb1', 'anonymous');
+await seed('t1', base('tomb1', { cella: 'u0nd9', stato: 'attiva', hasPhoto: true, confirmedBy: ['x'] }));
+await seed('t2', base('tomb1', { stato: 'rimossa' }));
+await seed('t3', base('tomb1', { cella: 'u0nd9', stato: 'attiva' }));
+await check('traccia anonima: solo cella, stato e aggiornatoIl', assertSucceeds(setDoc(doc(tombOwner, 'segnalazioni/t1'), tomb())));
+await check('la traccia non ha autore, posizione né voti', (async () => { const data = await raw('t1'); if (JSON.stringify(Object.keys(data).sort()) !== JSON.stringify(['aggiornatoIl', 'cella', 'stato'])) throw new Error(Object.keys(data).join()); })());
+await check('traccia anche di una segnalazione già rimossa e non migrata', assertSucceeds(setDoc(doc(tombOwner, 'segnalazioni/t2'), tomb({ cella: 'u0p70' }))));
+await check('traccia con cella diversa rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), tomb({ cella: 'u0p70' }))));
+await check('traccia con campo in più rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), tomb({ userId: 'tomb1' }))));
+await check('traccia senza cella rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), { stato: 'rimossa', aggiornatoIl: serverTimestamp() })));
+await check('traccia con stato attiva rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), tomb({ stato: 'attiva' }))));
+await check('traccia con ora del client rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), tomb({ aggiornatoIl: Timestamp.fromMillis(0) }))));
+await check('traccia di una segnalazione altrui rifiutata', assertFails(setDoc(doc(frank, 'segnalazioni/t3'), tomb())));
+await check('traccia di una segnalazione altrui rifiutata (registrato)', assertFails(setDoc(doc(dan, 'segnalazioni/t3'), tomb())));
+await check('traccia con cella non valida rifiutata', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t3'), tomb({ cella: 'ABCDE' }))));
+await check('la traccia non si rifà (non ha più l\'autore)', assertFails(setDoc(doc(tombOwner, 'segnalazioni/t1'), tomb())));
+await check('la traccia non torna attiva', assertFails(upd(tombOwner, 'segnalazioni/t1', { stato: 'attiva' })));
+await check('nessuno aggiunge una posizione alla traccia', assertFails(upd(dan, 'segnalazioni/t1', { lat: 1, lng: 1 })));
+await check('la traccia si legge (nessun dato personale)', assertSucceeds(getDoc(doc(anon, 'segnalazioni/t1'))));
+await check('ritiro dei voti insieme alla traccia: aggiornatoIl presente', (async () => { await seed('t4', base('erin', { confirmedBy: ['tomb1'] })); await assertSucceeds(upd(tombOwner, 'segnalazioni/t4', { confirmedBy: arrayRemove('tomb1') })); })());
+
+// L'amministratore elenca tutta la moderazione («Da controllare», A2).
+await check('l\'amministratore elenca tutta la moderazione', assertSucceeds(getDocs(collection(adminDb, 'moderazione'))));
+await check('un registrato non elenca tutta la moderazione', assertFails(getDocs(collection(r2, 'moderazione'))));
 
 await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));
 await env.cleanup();

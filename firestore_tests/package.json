@@ -4,11 +4,12 @@
   "description": "Test delle regole di sicurezza di Firestore (firestore.rules) con l'emulatore.",
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-freeway \"node rules.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-freeway \"node rules.test.mjs && node celle.test.mjs && node migrazione.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",
     "firebase": "12.19.0",
+    "firebase-admin": "14.7.0",
     "firebase-tools": "15.36.0"
   }
 }

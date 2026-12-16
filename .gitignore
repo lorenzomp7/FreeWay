@@ -65,3 +65,4 @@ apk-analisi/
 deploy/.env
 deploy/site.caddy
 tools/traffic-worker/data/
+tools/migrazione-celle/node_modules/

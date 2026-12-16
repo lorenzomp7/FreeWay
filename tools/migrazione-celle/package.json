@@ -1,0 +1,9 @@
+{
+  "name": "freeway-migrazione-celle",
+  "private": true,
+  "description": "Aggiunge cella, stato e aggiornatoIl alle segnalazioni esistenti (da eseguire a mano, con l'accesso amministratore).",
+  "type": "module",
+  "dependencies": {
+    "firebase-admin": "14.7.0"
+  }
+}

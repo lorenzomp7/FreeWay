@@ -36,9 +36,18 @@ service cloud.firestore {
     // 'rallenta'); non si può cambiare dopo. remote (solo true) vuol dire
     // che chi segnalava era lontano dal punto: l'app mostra «Segnalata da
     // remoto» finché qualcuno non la conferma sul posto.
+    // cella è il geohash di 5 caratteri del punto (la mappa legge solo le
+    // celle che vede) e non cambia più; stato parte da 'attiva'; aggiornatoIl
+    // è l'ora del server di ogni modifica, da cui la copia sul telefono capisce
+    // cosa è cambiato. L'app calcola la cella: le regole controllano solo la
+    // forma (un geohash non si calcola qui), e una cella falsa nasconde solo
+    // la segnalazione di chi la scrive.
     function validReport(data, reportId) {
-      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto', 'impact', 'remote'])
-        && data.keys().hasAll(['lat', 'lng', 'type', 'timestamp', 'userId'])
+      return data.keys().hasOnly(['lat', 'lng', 'type', 'category', 'timestamp', 'userId', 'hasPhoto', 'impact', 'remote', 'cella', 'stato', 'aggiornatoIl'])
+        && data.keys().hasAll(['lat', 'lng', 'type', 'timestamp', 'userId', 'cella', 'stato', 'aggiornatoIl'])
+        && data.cella is string && data.cella.matches('^[0-9b-hjkmnp-z]{5}$')
+        && data.stato == 'attiva'
+        && data.aggiornatoIl == request.time
         && (!('category' in data) || data.category in [
           'Dislivello e pavimentazione',
           'Ingresso e passaggio',
@@ -123,7 +132,7 @@ service cloud.firestore {
     // conferma da remoto dello stesso utente, si toglie.
     function validConfirmation() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['confirmedBy', 'lastConfirmedAt', 'confirmedRemoteBy'])
+          .hasOnly(['confirmedBy', 'lastConfirmedAt', 'confirmedRemoteBy', 'aggiornatoIl'])
         && request.resource.data.lastConfirmedAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
         && addsOwnUid('confirmedBy')
@@ -134,7 +143,7 @@ service cloud.firestore {
     // confermato sul posto; non tocca lastConfirmedAt.
     function validRemoteConfirmation() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['confirmedRemoteBy', 'lastRemoteVoteAt'])
+          .hasOnly(['confirmedRemoteBy', 'lastRemoteVoteAt', 'aggiornatoIl'])
         && request.resource.data.lastRemoteVoteAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
         && notVotedIn('confirmedBy')
@@ -147,7 +156,7 @@ service cloud.firestore {
     // dell'ultima conferma.
     function validNotThere() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['notThereBy', 'lastNotThereAt', 'notThereRemoteBy'])
+          .hasOnly(['notThereBy', 'lastNotThereAt', 'notThereRemoteBy', 'aggiornatoIl'])
         && request.resource.data.lastNotThereAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
         && addsOwnUid('notThereBy')
@@ -157,7 +166,7 @@ service cloud.firestore {
     // "Non c'è più" da remoto: si vede, ma non toglie l'ostacolo.
     function validRemoteNotThere() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['notThereRemoteBy', 'lastRemoteVoteAt'])
+          .hasOnly(['notThereRemoteBy', 'lastRemoteVoteAt', 'aggiornatoIl'])
         && request.resource.data.lastRemoteVoteAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
         && notVotedIn('notThereBy')
@@ -170,7 +179,7 @@ service cloud.firestore {
     function withdrawsOwnVote(field) {
       let before = resource.data.get(field, []);
       let after = request.resource.data.get(field, []);
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([field])
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([field, 'aggiornatoIl'])
         && request.auth.uid in before
         && !(request.auth.uid in after)
         && after is list
@@ -184,7 +193,7 @@ service cloud.firestore {
       let before = resource.data.get('thankedBy', []);
       let after = request.resource.data.thankedBy;
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['thankedBy', 'lastThankAt'])
+          .hasOnly(['thankedBy', 'lastThankAt', 'aggiornatoIl'])
         && request.resource.data.lastThankAt == request.time
         && resource.data.get('userId', '') != request.auth.uid
         && !(request.auth.uid in before)
@@ -201,7 +210,7 @@ service cloud.firestore {
     // remoto dello stesso utente si toglie nella stessa scrittura.
     function validPassVoteOn(field) {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([field, 'lastPassVoteAt', 'passYesRemoteBy', 'passHardRemoteBy', 'passNoRemoteBy'])
+          .hasOnly([field, 'lastPassVoteAt', 'passYesRemoteBy', 'passHardRemoteBy', 'passNoRemoteBy', 'aggiornatoIl'])
         && addsOwnUid(field);
     }
 
@@ -227,7 +236,7 @@ service cloud.firestore {
     // remoto; non tocca lastPassVoteAt.
     function validRemotePassVoteOn(field) {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([field, 'lastRemoteVoteAt'])
+          .hasOnly([field, 'lastRemoteVoteAt', 'aggiornatoIl'])
         && addsOwnUid(field);
     }
 
@@ -249,7 +258,7 @@ service cloud.firestore {
     // serve un account e al massimo una ogni 10 secondi, come la rimozione.
     function validResolve() {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['resolvedAt', 'resolvedBy'])
+          .hasOnly(['resolvedAt', 'resolvedBy', 'aggiornatoIl'])
         && !('resolvedAt' in resource.data)
         && request.resource.data.resolvedAt == request.time
         && request.resource.data.resolvedBy == request.auth.uid
@@ -287,7 +296,7 @@ service cloud.firestore {
       let registered = after.get('photoFlagRegistered', false);
       let hidden = after.get('photoHidden', false);
       return after.diff(before).affectedKeys()
-          .hasOnly(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
+          .hasOnly(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden', 'aggiornatoIl'])
         && before.get('hasPhoto', false) == true
         && before.get('photoHidden', false) == false
         && before.get('userId', '') != request.auth.uid
@@ -319,7 +328,7 @@ service cloud.firestore {
       let before = resource.data.get('photoFlaggedBy', []);
       let after = request.resource.data.get('photoFlaggedBy', []);
       let keys = request.resource.data.diff(resource.data).affectedKeys();
-      return keys.hasOnly(['photoFlaggedBy', 'photoFlagRegistered'])
+      return keys.hasOnly(['photoFlaggedBy', 'photoFlagRegistered', 'aggiornatoIl'])
         && request.auth.uid in before
         && !(request.auth.uid in after)
         && after is list
@@ -335,7 +344,7 @@ service cloud.firestore {
     // nasconde nulla.
     function validUnreliableFlag(reportId) {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['unreliableBy'])
+          .hasOnly(['unreliableBy', 'aggiornatoIl'])
         && resource.data.get('userId', '') != request.auth.uid
         && addsOwnUid('unreliableBy')
         && !exists(flagPath(reportId))
@@ -356,7 +365,7 @@ service cloud.firestore {
       let after = request.resource.data;
       return changed.hasOnly(['photoHidden', 'photoFlaggedBy',
           'photoFlagRegistered', 'photoReview', 'photoReviewedAt', 'hasPhoto',
-          'resolvedAt', 'resolvedBy', 'unreliableBy'])
+          'resolvedAt', 'resolvedBy', 'unreliableBy', 'aggiornatoIl'])
         && after.get('photoHidden', false) is bool
         && after.get('photoFlaggedBy', []) is list
         && after.get('unreliableBy', []) is list
@@ -374,17 +383,50 @@ service cloud.firestore {
         && isAdmin();
     }
 
+    // --- Rimozione ------------------------------------------------------------
+    // Una segnalazione non si cancella: diventa 'rimossa' (con aggiornatoIl),
+    // così i telefoni con una copia della cella se ne accorgono. Una volta
+    // sola e a senso unico (mai di nuovo 'attiva'); sulle segnalazioni degli
+    // altri serve un account e al massimo una ogni 10 secondi, come per
+    // «L'ostacolo non c'è più».
+    function validRemoval() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['stato', 'aggiornatoIl'])
+        && resource.data.get('stato', 'attiva') == 'attiva'
+        && request.resource.data.stato == 'rimossa'
+        && (resource.data.get('userId', '') == request.auth.uid
+          || (!isGuest() && stampsNow('lastRemovalAt')));
+    }
+
+    // «Elimina account e dati» (art. 17 GDPR): invece di cancellare, la
+    // segnalazione propria si riscrive come traccia anonima, con la sola
+    // cella (quella di prima), lo stato 'rimossa' e aggiornatoIl: niente
+    // autore, posizione, tipo, voti né foto.
+    function validTombstone() {
+      let after = request.resource.data;
+      return after.keys().hasOnly(['cella', 'stato', 'aggiornatoIl'])
+        && after.keys().hasAll(['cella', 'stato', 'aggiornatoIl'])
+        && after.stato == 'rimossa'
+        && after.cella is string && after.cella.matches('^[0-9b-hjkmnp-z]{5}$')
+        && resource.data.get('cella', after.cella) == after.cella
+        && resource.data.get('userId', '') == request.auth.uid;
+    }
+
     // --- Modifiche di una segnalazione -------------------------------------
     // Ogni scrittura si controlla con una sola famiglia di regole, scelta
     // dai campi che cambia: così la verifica resta breve (Firestore valuta
     // al massimo 1000 espressioni per regola) e un rifiuto viene dalla
     // regola giusta. Le ore del server (lastConfirmedAt, lastRemoteVoteAt...)
     // dicono il tipo di voto; un solo elenco cambiato senza ora è il ritiro
-    // del proprio uid. Una scrittura che non cambia niente (per esempio
+    // del proprio uid. Ogni modifica mette aggiornatoIl all'ora del server
+    // (anche quella dell'amministratore), altrimenti non arriverebbe alle
+    // copie degli altri. Una scrittura che non cambia altro (per esempio
     // «Archivia» due volte) è ammessa solo all'amministratore.
     function validReportUpdate(reportId) {
       let keys = request.resource.data.diff(resource.data).affectedKeys();
-      return keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
+      return request.resource.data.get('aggiornatoIl', null) == request.time
+        && (keys.hasAny(['stato', 'userId', 'lat']) ? (validRemoval() || validTombstone())
+        : (keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
         : (keys.hasAny(['lastNotThereAt']) ? validNotThere()
         : (keys.hasAny(['lastPassVoteAt']) ? validPassVote()
         : (keys.hasAny(['lastRemoteVoteAt']) ? validRemoteVote()
@@ -396,8 +438,8 @@ service cloud.firestore {
         : (keys.hasAny(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
           ? validPhotoChange(reportId)
         : (keys.hasAny(['unreliableBy']) ? validUnreliableChange(reportId)
-        : (keys.size() == 0 ? isAdmin()
-        : (keys.size() == 1 && validWithdrawal(keys)))))))))));
+        : (keys.hasOnly(['aggiornatoIl']) ? isAdmin()
+        : (keys.size() == 2 && validWithdrawal(keys)))))))))))));
     }
 
     // Voto da remoto: conferma, «non c'è più» o «si passa?».
@@ -458,12 +500,12 @@ service cloud.firestore {
       // dell'amministratore.
       allow update: if signedIn() && validReportUpdate(reportId);
 
-      // Le proprie segnalazioni si cancellano sempre, anche tutte insieme
-      // ("Elimina account e dati"). "L'ostacolo non c'è più" su quelle degli
-      // altri: solo con un account e al massimo una ogni 10 secondi.
+      // Le segnalazioni non si cancellano più dall'app: la rimozione è lo
+      // stato 'rimossa' e "Elimina account e dati" lascia una traccia anonima
+      // (validRemoval, validTombstone). Resta solo la cancellazione di una
+      // propria segnalazione, per i telefoni con regole più vecchie.
       allow delete: if signedIn()
-        && (resource.data.userId == request.auth.uid
-          || (!isGuest() && stampsNow('lastRemovalAt')));
+        && resource.data.get('userId', '') == request.auth.uid;
     }
 
     // Foto di una segnalazione, compressa dall'app (JPEG in base64, meno di
@@ -490,10 +532,12 @@ service cloud.firestore {
         && getAfter(reportPath(reportId)).data.userId == request.auth.uid
         && getAfter(reportPath(reportId)).data.get('hasPhoto', false) == true;
 
-      // Si cancella insieme alla segnalazione, o dall'amministratore
-      // («Elimina la foto»).
+      // Si cancella insieme alla segnalazione (che sparisce o diventa
+      // 'rimossa'), o dall'amministratore («Elimina la foto»).
       allow delete: if signedIn()
-        && (!existsAfter(reportPath(reportId)) || isAdmin());
+        && (!existsAfter(reportPath(reportId))
+          || getAfter(reportPath(reportId)).data.get('stato', '') == 'rimossa'
+          || isAdmin());
     }
 
     // Segnalazioni di contenuti: un documento per segnalazione e persona

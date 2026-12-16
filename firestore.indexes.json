@@ -1,0 +1,21 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "segnalazioni",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "cella", "order": "ASCENDING" },
+        { "fieldPath": "stato", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "segnalazioni",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "cella", "order": "ASCENDING" },
+        { "fieldPath": "aggiornatoIl", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
