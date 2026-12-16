@@ -9,6 +9,7 @@ import '../services/nearby_accessible_service.dart';
 import '../services/saved_places_service.dart';
 import '../theme/app_theme.dart';
 import 'saved_places_widgets.dart';
+import 'screen_reader_announcer.dart';
 
 typedef PointCallback = void Function({required bool isStart});
 
@@ -796,7 +797,7 @@ class TravelModeBar extends StatelessWidget {
 
 /// «Come ti sposti»: i profili di mobilità, a scelta multipla. L'ordine in cui
 /// si scelgono è la priorità; ne resta sempre almeno uno.
-class MobilityProfileBar extends StatelessWidget {
+class MobilityProfileBar extends StatefulWidget {
   const MobilityProfileBar({
     super.key,
     required this.selected,
@@ -808,23 +809,45 @@ class MobilityProfileBar extends StatelessWidget {
   final ValueChanged<List<MobilityProfile>> onChanged;
   final EdgeInsetsGeometry padding;
 
+  /// Detto dal lettore di schermo quando si tocca l'ultimo profilo rimasto.
+  static const String lastProfileMessage = 'Serve almeno un profilo';
+
+  @override
+  State<MobilityProfileBar> createState() => _MobilityProfileBarState();
+}
+
+class _MobilityProfileBarState extends State<MobilityProfileBar> {
+  /// Su Android l'annuncio passa da una regione live (vedi
+  /// [announceToScreenReader]).
+  String _live = '';
+
   void _toggle(MobilityProfile profile) {
+    final selected = widget.selected;
     if (selected.contains(profile)) {
-      if (selected.length == 1) return;
-      onChanged([
+      if (selected.length == 1) {
+        final live = announceToScreenReader(
+          context,
+          MobilityProfileBar.lastProfileMessage,
+          previousLive: _live,
+        );
+        if (live != null) setState(() => _live = live);
+        return;
+      }
+      widget.onChanged([
         for (final p in selected)
           if (p != profile) p,
       ]);
     } else {
-      onChanged([...selected, profile]);
+      widget.onChanged([...selected, profile]);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final selected = widget.selected;
     return Padding(
-      padding: padding,
+      padding: widget.padding,
       child: Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -838,9 +861,11 @@ class MobilityProfileBar extends StatelessWidget {
                   container: true,
                   button: true,
                   selected: isSelected,
+                  // Lo stato lo dice `selected`: niente «selezionato» nel
+                  // testo, o il lettore di schermo lo ripete.
                   label: isSelected
-                      ? '${profile.label}, selezionato, priorità $priority'
-                      : '${profile.label}, non selezionato',
+                      ? '${profile.label}, priorità $priority'
+                      : profile.label,
                   onTap: () => _toggle(profile),
                   excludeSemantics: true,
                   child: FilterChip(
@@ -864,6 +889,12 @@ class MobilityProfileBar extends StatelessWidget {
                   ),
                 );
               },
+            ),
+          if (_live.isNotEmpty)
+            Semantics(
+              liveRegion: true,
+              label: _live,
+              child: const SizedBox.shrink(),
             ),
         ],
       ),

@@ -216,7 +216,7 @@ void main() {
     final line = find.byKey(const Key('mobility-constraints'));
     expect(line, findsOneWidget);
     expect(
-      find.descendant(of: line, matching: find.textContaining('Salita max 7%')),
+      find.descendant(of: line, matching: find.textContaining('Carrozzina manuale · salita ≤ 7%')),
       findsOneWidget,
     );
     // La riga sta sopra «Calcola percorso».
@@ -237,24 +237,20 @@ void main() {
     // Etichette per i lettori di schermo, senza aprire «Opzioni».
     final handle = tester.ensureSemantics();
     expect(
-      find.bySemanticsLabel('Carrozzina manuale, selezionato, priorità 1'),
+      find.bySemanticsLabel('Carrozzina manuale, priorità 1'),
       findsOneWidget,
     );
-    expect(
-      find.bySemanticsLabel('Passeggino, non selezionato'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Passeggino'), findsOneWidget);
 
     await tester.tap(find.text('Passeggino'));
     await tester.pump();
-    expect(
-      find.bySemanticsLabel('Passeggino, selezionato, priorità 2'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Passeggino, priorità 2'), findsOneWidget);
     expect(
       find.descendant(
         of: line,
-        matching: find.textContaining('Salita max 7% · discesa max 10%'),
+        matching: find.textContaining(
+          'Carrozzina manuale + Passeggino · salita ≤ 7%',
+        ),
       ),
       findsOneWidget,
     );
@@ -269,17 +265,18 @@ void main() {
     expect(
       find.descendant(
         of: line,
-        matching: find.textContaining('Salita max 10%'),
+        matching: find.textContaining('Passeggino · salita ≤ 10%'),
       ),
       findsOneWidget,
     );
-    // L'ultimo profilo non si può togliere.
+    // L'ultimo profilo non si può togliere e lo si dice a voce.
     await tester.tap(find.text('Passeggino'));
     await tester.pump();
     expect(
-      find.bySemanticsLabel('Passeggino, selezionato, priorità 1'),
-      findsOneWidget,
+      tester.takeAnnouncements(),
+      contains(isAccessibilityAnnouncement('Serve almeno un profilo')),
     );
+    expect(find.bySemanticsLabel('Passeggino, priorità 1'), findsOneWidget);
     handle.dispose();
   });
 }
