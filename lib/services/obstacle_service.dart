@@ -95,32 +95,33 @@ class ObstacleService {
     );
     final counts = showsCellCounts(zoom, cells);
     _viewCells = counts ? <String>{} : {...?cells};
-    _syncCells();
+    unawaited(_syncCells());
     return counts ? null : cells;
   }
 
   /// Ascolta anche le celle attraversate da [route] (al massimo
   /// [kMaxAreaCells], dalla partenza): gli ostacoli del percorso arrivano
-  /// anche fuori dalla vista. Con `null` si smette.
-  void listenRoute(List<LatLng>? route) {
+  /// anche fuori dalla vista. Con `null` si smette. Il risultato si completa
+  /// quando le celle appena aperte hanno letto la prima volta, così il calcolo
+  /// di un percorso può aspettarle.
+  Future<void> listenRoute(List<LatLng>? route) {
     _routeCells = route == null || route.isEmpty
         ? <String>{}
         : AlongRouteService.obstacleCells(route).toSet();
-    _syncCells();
+    return _syncCells();
   }
 
   /// Apre le celle volute (vista e percorso) che non lo sono già e chiude
   /// le altre.
-  void _syncCells() {
+  Future<void> _syncCells() async {
     if (_disposed) return;
     final diff = diffCells(_cells.keys.toSet(), {..._viewCells, ..._routeCells});
     for (final cell in diff.drop) {
       _cells.remove(cell)?.close();
     }
-    for (final cell in diff.add) {
-      unawaited(_open(cell));
-    }
+    final opening = [for (final cell in diff.add) _open(cell).catchError((_) {})];
     if (diff.drop.isNotEmpty) _emit();
+    await Future.wait(opening);
   }
 
   /// Apre una cella: mostra subito la copia salvata; alla prima apertura
@@ -226,7 +227,6 @@ class ObstacleService {
 
   /// Le segnalazioni di tutte le celle ascoltate, una sola volta ciascuna,
   /// dalla più recente.
-  @visibleForTesting
   static List<Obstacle> unite(Iterable<Iterable<Obstacle>> lists) {
     final byId = <String, Obstacle>{
       for (final list in lists)

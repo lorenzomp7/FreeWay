@@ -1167,6 +1167,47 @@ class ClusterBadge extends StatelessWidget {
   }
 }
 
+/// Numero di segnalazioni di una cella: sotto lo zoom minimo la mappa lo
+/// mostra al posto dei singoli ostacoli.
+class CellCountMarker extends StatelessWidget {
+  const CellCountMarker({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: count == 1
+          ? '1 segnalazione in questa zona'
+          : '$count segnalazioni in questa zona',
+      excludeSemantics: true,
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.white, width: 2.5),
+          boxShadow: [
+            BoxShadow(
+              color: AppPalette.primary.withValues(alpha: 0.35),
+              offset: const Offset(0, 3),
+              blurRadius: 10,
+            ),
+          ],
+          gradient: AppPalette.brandGradient,
+          shape: BoxShape.circle,
+        ),
+        child: Text(
+          '$count',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Segnaposto blu di un parcheggio per persone con disabilità.
 class ParkingMarker extends StatelessWidget {
   const ParkingMarker({

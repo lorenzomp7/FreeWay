@@ -112,6 +112,21 @@ const int _latCells = 1 << _latBits;
 const double _cellWidth = 360 / _lngCells;
 const double _cellHeight = 180 / _latCells;
 
+int _row(double lat) {
+  final index = ((lat.clamp(-90.0, 90.0) + 90) / _cellHeight).floor();
+  return index.clamp(0, _latCells - 1).toInt();
+}
+
+int _column(double lng) {
+  final index = ((lng.clamp(-180.0, 180.0) + 180) / _cellWidth).floor();
+  return index.clamp(0, _lngCells - 1).toInt();
+}
+
+LatLng _centerOf(int row, int column) => LatLng(
+  -90 + (row + 0.5) * _cellHeight,
+  -180 + (column + 0.5) * _cellWidth,
+);
+
 /// Le celle che coprono il riquadro, per righe da sud a nord; `null` se
 /// sono più di [max] (la vista è troppo larga per ascoltarle). Un riquadro
 /// rovesciato (sud oltre nord) non ha celle.
@@ -123,28 +138,35 @@ List<String>? cellsInBounds(
   int max = kMaxAreaCells,
 }) {
   if (south > north || west > east) return const [];
-  int row(double lat) {
-    final index = ((lat.clamp(-90.0, 90.0) + 90) / _cellHeight).floor();
-    return index.clamp(0, _latCells - 1).toInt();
-  }
-
-  int column(double lng) {
-    final index = ((lng.clamp(-180.0, 180.0) + 180) / _cellWidth).floor();
-    return index.clamp(0, _lngCells - 1).toInt();
-  }
-
-  final firstRow = row(south), lastRow = row(north);
-  final firstColumn = column(west), lastColumn = column(east);
+  final firstRow = _row(south), lastRow = _row(north);
+  final firstColumn = _column(west), lastColumn = _column(east);
   final count = (lastRow - firstRow + 1) * (lastColumn - firstColumn + 1);
   if (count > max) return null;
   return [
     for (var r = firstRow; r <= lastRow; r++)
       for (var c = firstColumn; c <= lastColumn; c++)
-        geohash(
-          -90 + (r + 0.5) * _cellHeight,
-          -180 + (c + 0.5) * _cellWidth,
-        ),
+        geohash(_centerOf(r, c).latitude, _centerOf(r, c).longitude),
   ];
+}
+
+/// Fino a [max] celle intorno a [center], dalla più vicina: per il conteggio
+/// quando la vista è troppo larga per ascoltarle (sono quelle che si
+/// contano, senza scaricare le segnalazioni).
+List<String> cellsAround(LatLng center, {int max = kMaxAreaCells}) {
+  final row = _row(center.latitude), column = _column(center.longitude);
+  final near = <(double, String)>[];
+  for (var r = row - 1; r <= row + 1; r++) {
+    for (var c = column - 2; c <= column + 2; c++) {
+      if (r < 0 || r >= _latCells || c < 0 || c >= _lngCells) continue;
+      final middle = _centerOf(r, c);
+      near.add((
+        haversineDistance(center, middle),
+        geohash(middle.latitude, middle.longitude),
+      ));
+    }
+  }
+  near.sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final (_, cell) in near.take(max)) cell];
 }
 
 /// La mappa mostra il conteggio per cella (zoom sotto [kCellDetailMinZoom],

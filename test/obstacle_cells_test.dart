@@ -94,6 +94,32 @@ void main() {
     });
   });
 
+  group('cellsAround', () {
+    test('la prima è la cella del punto, al massimo 12 senza doppioni', () {
+      const center = LatLng(45.54, 10.22);
+      final cells = cellsAround(center);
+      expect(cells, hasLength(kMaxAreaCells));
+      expect(cells.first, geohash(center.latitude, center.longitude));
+      expect(cells.toSet(), hasLength(cells.length));
+    });
+
+    test('rispetta il tetto e parte dalla cella del punto', () {
+      const center = LatLng(45.54, 10.22);
+      final cells = cellsAround(center, max: 3);
+      expect(cells, hasLength(3));
+      expect(cells, cellsAround(center).take(3).toList());
+      expect(cells.first, geohash(center.latitude, center.longitude));
+    });
+
+    test('ai bordi del mondo non esce dalla griglia', () {
+      final cells = cellsAround(const LatLng(90, 180));
+      expect(cells, isNotEmpty);
+      for (final cell in cells) {
+        expect(cell, matches(RegExp(r'^[0-9b-hjkmnp-z]{5}$')));
+      }
+    });
+  });
+
   group('showsCellCounts', () {
     test('sotto lo zoom minimo si mostrano i conteggi', () {
       final cells = cellsInBounds(45.540, 10.220, 45.541, 10.221);

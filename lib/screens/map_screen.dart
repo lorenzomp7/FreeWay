@@ -38,6 +38,7 @@ import '../services/map_tiles.dart';
 import '../services/moderation_service.dart';
 import '../services/navigation_service.dart';
 import '../services/obstacle_alerts.dart';
+import '../services/obstacle_cells.dart';
 import '../services/obstacle_avoidance.dart';
 import '../services/obstacle_groups.dart';
 import '../services/obstacle_reliability.dart';
@@ -361,8 +362,26 @@ class _MapScreenState extends State<MapScreen>
   List<Obstacle> _visibleDocs = [];
 
   /// Tutte le segnalazioni lette, anche quelle nascoste: servono a "Le tue
-  /// segnalazioni" per dire perché una non si vede più.
+  /// segnalazioni" per dire perché una non si vede più. Sono quelle delle
+  /// celle caricate più le proprie, ovunque siano (punti e contributi non
+  /// dipendono dalla zona): i voti dati agli altri contano solo nelle zone
+  /// caricate.
   List<Obstacle> _allObstacles = [];
+
+  /// Le segnalazioni delle celle caricate (vista e percorso) e le proprie.
+  List<Obstacle> _cellDocs = [];
+  List<Obstacle> _ownDocs = [];
+
+  /// Sotto lo zoom minimo (o con troppe celle in vista) la mappa mostra il
+  /// numero di segnalazioni per cella al posto dei singoli ostacoli.
+  bool _showCellCounts = false;
+  Map<String, int> _cellCounts = {};
+  Timer? _obstacleCellsDebounce;
+  int _cellCountRequest = 0;
+
+  /// Conteggi già letti, validi 5 minuti.
+  final Map<String, ({int count, DateTime at})> _cellCountCache = {};
+  static const Duration _cellCountsMaxAge = Duration(minutes: 5);
 
   /// Ostacolo su cui si sta chiedendo "C'è ancora?" durante la navigazione.
   Obstacle? _verifyPrompt;
@@ -478,7 +497,7 @@ class _MapScreenState extends State<MapScreen>
         });
       }
     }
-    _obstacleService?.listen((obstacles) {
+    _obstacleService?.start((obstacles) {
       // Gli ostacoli temporanei non confermati da tempo non compaiono né
       // sulla mappa né nel calcolo dei percorsi.
       // Spariscono anche gli ostacoli che almeno due persone hanno detto
@@ -488,14 +507,30 @@ class _MapScreenState extends State<MapScreen>
       final active = groupObstacles(visible);
       if (!mounted) return;
       setState(() {
+        _cellDocs = obstacles;
         _visibleDocs = visible;
         _obstacles = active;
-        _allObstacles = obstacles;
-        _obstaclesLoaded = true;
+        _allObstacles = ObstacleService.unite([obstacles, _ownDocs]);
       });
       _checkNewObstaclesOnRoute(active);
-      _announceNewThanks(obstacles);
-      _maybeShowWeeklyReview();
+    });
+    if (userId != null) {
+      // Le proprie segnalazioni, ovunque siano: punti, «Le tue
+      // segnalazioni», «grazie» e resoconto della settimana.
+      _obstacleService?.listenOwn(userId, (own) {
+        if (!mounted) return;
+        setState(() {
+          _ownDocs = own;
+          _allObstacles = ObstacleService.unite([_cellDocs, own]);
+          _obstaclesLoaded = true;
+        });
+        _announceNewThanks(own);
+        _maybeShowWeeklyReview();
+      });
+    }
+    // Le celle della vista di partenza, appena la mappa c'è.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshObstacleCells();
     });
     _mapController.mapEventStream.listen((event) {
       if (!mounted) return;
@@ -542,6 +577,7 @@ class _MapScreenState extends State<MapScreen>
     _parkingService.dispose();
     _transitService.dispose();
     _parkingDebounce?.cancel();
+    _obstacleCellsDebounce?.cancel();
     _startController.dispose();
     _endController.dispose();
     _startFocus.dispose();
@@ -642,6 +678,7 @@ class _MapScreenState extends State<MapScreen>
       _routes = [];
       _routePoints = [];
     });
+    unawaited(_loadRouteCells(null));
     _geocodingService.searchDebounced(
       query,
       (results) {
@@ -916,6 +953,7 @@ class _MapScreenState extends State<MapScreen>
       _stops = [];
       _along = {};
     });
+    unawaited(_loadRouteCells(null));
     final end = _endPoint;
     if (end != null) _animateCamera(end, 17);
   }
@@ -1041,6 +1079,7 @@ class _MapScreenState extends State<MapScreen>
       _routes = [];
       _isSearchExpanded = true;
     });
+    unawaited(_loadRouteCells(null));
     // Come in Google Maps la "x" lascia il cursore nel campo, con le
     // ricerche recenti sotto.
     (isStart ? _startFocus : _endFocus).requestFocus();
@@ -1230,6 +1269,8 @@ class _MapScreenState extends State<MapScreen>
       _along = {};
     });
     try {
+      // Gli ostacoli sulla linea retta tra partenza e arrivo, prima del calcolo.
+      await _loadRouteCells([start, end]);
       final routes = await _getRoutes(start, end, mode);
       // Traffico in tempo reale sulle strade principali del tragitto: avvisa
       // e, a parità quasi di tempo, preferisce il percorso più tranquillo.
@@ -1254,6 +1295,8 @@ class _MapScreenState extends State<MapScreen>
         _isCalculating = false;
         _isSearchExpanded = routes.isEmpty;
       });
+      // Il percorso scelto: le sue celle, non solo la linea retta.
+      unawaited(_loadRouteCells(_routePoints.isEmpty ? null : _routePoints));
       // Prima dell'inquadratura: la mappa che si ferma non lo copre.
       if (!startNavigation) {
         _mapAnnouncer.announceNow(
@@ -1451,12 +1494,94 @@ class _MapScreenState extends State<MapScreen>
   }
 
   void _onMapMoved() {
+    _obstacleCellsDebounce?.cancel();
+    _obstacleCellsDebounce = Timer(
+      const Duration(milliseconds: 700),
+      _refreshObstacleCells,
+    );
     if (!_showParkingLayer) return;
     _parkingDebounce?.cancel();
     _parkingDebounce = Timer(
       const Duration(milliseconds: 700),
       _refreshParkings,
     );
+  }
+
+  // --- Segnalazioni per cella (voce 109) ------------------------------------
+
+  /// Ascolta le celle delle segnalazioni che si vedono (al massimo 12) e
+  /// stacca quelle uscite dalla vista. Sotto lo zoom minimo, o con troppe
+  /// celle, mostra invece il numero di segnalazioni per cella.
+  void _refreshObstacleCells() {
+    final service = _obstacleService;
+    if (service == null || !mounted) return;
+    final MapCamera camera;
+    try {
+      camera = _mapController.camera;
+    } catch (_) {
+      return;
+    }
+    final cells = service.listenArea(camera.visibleBounds, camera.zoom);
+    if (cells == null) {
+      final entering = !_showCellCounts;
+      setState(() => _showCellCounts = true);
+      if (entering) {
+        _showSnack(
+          'Avvicina la mappa per vedere le segnalazioni.',
+          icon: Icons.zoom_in_rounded,
+        );
+      }
+      unawaited(_loadCellCounts(camera.center));
+    } else if (_showCellCounts || _cellCounts.isNotEmpty) {
+      _cellCountRequest++;
+      setState(() {
+        _showCellCounts = false;
+        _cellCounts = {};
+      });
+    }
+  }
+
+  /// Quante segnalazioni ha ciascuna delle 12 celle più vicine al centro
+  /// della vista (`count()`, senza scaricarle), con una cache di 5 minuti.
+  Future<void> _loadCellCounts(LatLng center) async {
+    final service = _obstacleService;
+    if (service == null) return;
+    final cells = cellsAround(center);
+    final now = DateTime.now();
+    final known = <String, int>{};
+    for (final cell in cells) {
+      final cached = _cellCountCache[cell];
+      if (cached != null && now.difference(cached.at) < _cellCountsMaxAge) {
+        known[cell] = cached.count;
+      }
+    }
+    final missing = [
+      for (final cell in cells)
+        if (!known.containsKey(cell)) cell,
+    ];
+    final request = ++_cellCountRequest;
+    if (mounted) setState(() => _cellCounts = known);
+    if (missing.isEmpty) return;
+    final loaded = await service.countCells(missing);
+    if (!mounted || request != _cellCountRequest) return;
+    final at = DateTime.now();
+    for (final entry in loaded.entries) {
+      _cellCountCache[entry.key] = (count: entry.value, at: at);
+    }
+    setState(() => _cellCounts = {...known, ...loaded});
+  }
+
+  /// Ascolta anche le celle del percorso [route] (`null` = nessun
+  /// percorso). Aspetta (al massimo 6 secondi) che le celle appena aperte
+  /// abbiano letto, così il calcolo di un percorso vede gli ostacoli.
+  Future<void> _loadRouteCells(List<LatLng>? route) async {
+    final service = _obstacleService;
+    if (service == null) return;
+    try {
+      await service.listenRoute(route).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Senza le celle del percorso restano quelle già caricate.
+    }
   }
 
   Future<void> _refreshParkings() async {
@@ -1652,6 +1777,7 @@ class _MapScreenState extends State<MapScreen>
       _routePoints = _routes[index].points;
       _along = {};
     });
+    unawaited(_loadRouteCells(_routePoints));
     _fitRoute();
   }
 
@@ -1737,6 +1863,7 @@ class _MapScreenState extends State<MapScreen>
       _selectedRouteIndex = 0;
       _isSearchExpanded = true;
     });
+    unawaited(_loadRouteCells(null));
   }
 
   void _fitRoute() {
@@ -2179,6 +2306,7 @@ class _MapScreenState extends State<MapScreen>
           _selectedRouteIndex = 0;
           _routePoints = routes.first.points;
         });
+        unawaited(_loadRouteCells(routes.first.points));
         _followRoute(routes.first);
         if (leftAt != null) _maybeAskAboutDeviation(leftAt);
       }
@@ -3030,9 +3158,23 @@ class _MapScreenState extends State<MapScreen>
     final moderation = _moderation;
     final userId = Backend.userId;
     if (moderation == null || userId == null || !_isAdmin) return;
+    // La mappa carica solo la zona che si vede: la lista parte dalla
+    // raccolta della moderazione.
+    final List<Obstacle> reports;
+    try {
+      reports = await moderation.loadToReview();
+    } catch (_) {
+      if (!mounted) return;
+      _showError(
+        'Non è stato possibile caricare le segnalazioni da controllare. Riprova.',
+        Icons.error_outline_rounded,
+      );
+      return;
+    }
+    if (!mounted) return;
     await showModerationSheet(
       context,
-      reports: ModerationService.toReview(_allObstacles),
+      reports: reports,
       service: moderation,
       adminUid: userId,
       loadPhoto: _obstacleService?.loadPhoto,
@@ -3534,6 +3676,7 @@ class _MapScreenState extends State<MapScreen>
       _routePoints = routes.first.points;
       _clearRouteAlert();
     });
+    unawaited(_loadRouteCells(routes.first.points));
     _followRoute(routes.first);
     _ttsService.speak(
       _voiceLanguage == 'it' ? 'Nuovo percorso' : 'New route',
@@ -4646,7 +4789,9 @@ class _MapScreenState extends State<MapScreen>
           size: const Size(40, 40),
           alignment: Alignment.center,
           padding: const EdgeInsets.all(50),
-          markers: _filteredObstacles
+          // Sotto lo zoom minimo i singoli ostacoli lasciano il posto ai
+          // conteggi per cella.
+          markers: (_showCellCounts ? const <Obstacle>[] : _filteredObstacles)
               .map(
                 (obstacle) => Marker(
                   point: obstacle.position,
@@ -4667,6 +4812,25 @@ class _MapScreenState extends State<MapScreen>
         ),
       ),
     );
+
+    if (_showCellCounts) {
+      layers.add(
+        MarkerLayer(
+          rotate: true,
+          markers: [
+            for (final entry in _cellCounts.entries)
+              if (entry.value > 0)
+                Marker(
+                  point: cellCenter(entry.key),
+                  width: 44,
+                  height: 44,
+                  rotate: true,
+                  child: CellCountMarker(count: entry.value),
+                ),
+          ],
+        ),
+      );
+    }
 
     layers.add(
       MarkerLayer(
