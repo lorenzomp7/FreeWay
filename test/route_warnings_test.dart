@@ -679,4 +679,45 @@ void main() {
       expect(route.withPace(0.75).elevations, [100, 105, 103]);
     });
   });
+
+  test('ORS riempie la copertura dei dati del percorso (voce 8)', () async {
+    final client = MockClient((request) async {
+      return http.Response(
+        jsonEncode({
+          'type': 'FeatureCollection',
+          'features': [
+            {
+              'type': 'Feature',
+              'geometry': {
+                'type': 'LineString',
+                'coordinates': [
+                  [10.2200, 45.5400],
+                  [10.2230, 45.5400],
+                  [10.2260, 45.5400],
+                ],
+              },
+              'properties': {
+                'summary': {'distance': 600, 'duration': 500},
+                'segments': [],
+                'extras': {
+                  'surface': extra([
+                    [0, 1, 0],
+                    [1, 2, 3],
+                  ]),
+                },
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+    final route =
+        (await RoutingService(client: client, orsApiKey: 'k').getRoutes(
+          const LatLng(45.54, 10.22),
+          const LatLng(45.54, 10.226),
+          [],
+        )).first;
+    expect(route.dataCoverage!.surfacePercent, 50);
+  });
 }
