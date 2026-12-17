@@ -46,7 +46,8 @@ void main() {
 
   test('le foto troppo grandi non passano il limite delle regole', () {
     expect(ObstacleService.photoFits(pixel), isTrue);
-    expect(ObstacleService.photoFits(Uint8List(600000)), isFalse);
+    expect(ObstacleService.photoFits(Uint8List(1000000)), isTrue);
+    expect(ObstacleService.photoFits(Uint8List(1000001)), isFalse);
   });
 
   testWidgets('la segnalazione porta con sé la foto scelta', (tester) async {

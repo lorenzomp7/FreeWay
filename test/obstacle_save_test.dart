@@ -1,6 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/obstacle_service.dart';
+import 'package:freeway/services/photo_privacy.dart';
+import 'package:image/image.dart' as img;
+import 'package:latlong2/latlong.dart';
 
 FirebaseException denied() =>
     FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied');
@@ -39,6 +44,8 @@ const everything = (photo: true, impact: true, remote: true);
 const remoteOnly = (photo: false, impact: false, remote: true);
 
 void main() {
+  exifTests();
+
   group('saveAttempts', () {
     test('foto e risposta: quattro tentativi dal più completo', () {
       expect(ObstacleService.saveAttempts(photo: true, impact: true), [
@@ -164,6 +171,32 @@ void main() {
           legacy: () async => fail('Non doveva ripiegare'),
         ),
         throwsA(isA<FirebaseException>()),
+      );
+    });
+  });
+}
+
+/// Un Firestore che non si deve toccare: ogni chiamata lancia.
+class _UntouchableFirestore extends Fake implements FirebaseFirestore {}
+
+void exifTests() {
+  group('add e l\'Exif', () {
+    test('una foto con l\'Exif viene rifiutata prima di ogni scrittura', () {
+      final image = img.Image(width: 8, height: 8);
+      image.exif.imageIfd.orientation = 6;
+      final withExif = Uint8List.fromList(img.encodeJpg(image));
+      expect(hasExifSegment(withExif), isTrue);
+
+      final service = ObstacleService(_UntouchableFirestore());
+      expect(
+        service.add(const LatLng(45.5, 10.2), 'Gradino', 'utente', photo: withExif),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            ObstacleService.exifPhotoError,
+          ),
+        ),
       );
     });
   });

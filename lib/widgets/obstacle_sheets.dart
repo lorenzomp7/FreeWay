@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -7,6 +8,7 @@ import '../models/obstacle.dart';
 import '../services/moderation_service.dart';
 import '../services/obstacle_reliability.dart';
 import '../services/obstacle_service.dart';
+import '../services/photo_privacy.dart';
 import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -35,16 +37,20 @@ ObstacleImpact? initialImpactFor(String type) {
 /// Scatta o sceglie una foto; `null` se annullato.
 typedef PhotoPicker = Future<Uint8List?> Function(ImageSource source);
 
-/// Foto ridotta a 1280 px e compressa, così resta sotto il limite delle
-/// regole di Firestore anche quando viene da una fotocamera moderna.
+/// Foto pronta per l'invio: ridotta a 1280 px dal selettore e poi ripulita da
+/// [cleanPhoto] (raddrizzata, senza metadati, JPEG qualità 80). Se la foto
+/// non si legge lancia un errore: la scheda dice «Non è stato possibile
+/// aprire la foto.».
 Future<Uint8List?> pickReportPhoto(ImageSource source) async {
   final file = await ImagePicker().pickImage(
     source: source,
     maxWidth: 1280,
     maxHeight: 1280,
-    imageQuality: 70,
   );
-  return file?.readAsBytes();
+  if (file == null) return null;
+  final cleaned = await compute(cleanPhoto, await file.readAsBytes());
+  if (cleaned == null) throw const FormatException('Foto non leggibile');
+  return cleaned;
 }
 
 /// Chiede il tipo di ostacolo da segnalare e una foto facoltativa;

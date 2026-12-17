@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/obstacle.dart';
 import 'geo_utils.dart';
+import 'photo_privacy.dart';
 import 'vote_band.dart';
 
 /// Un tentativo di salvataggio di una segnalazione: con o senza foto, con
@@ -45,12 +46,16 @@ class ObstacleService {
   CollectionReference<Map<String, dynamic>> get _photos =>
       _firestore.collection('foto');
 
-  /// Dimensione massima della foto in base64 accettata da firestore.rules.
-  static const int maxPhotoChars = 700000;
+  /// Dimensione massima della foto (già ripulita e compressa) accettata dal
+  /// server delle foto.
+  static const int maxPhotoBytes = 1000000;
 
-  /// La foto [bytes] è abbastanza piccola per essere salvata.
-  static bool photoFits(Uint8List bytes) =>
-      base64Encode(bytes).length <= maxPhotoChars;
+  /// Motivo del rifiuto di una foto che ha ancora l'Exif.
+  static const String exifPhotoError =
+      'La foto contiene ancora dati del telefono (Exif): sceglila di nuovo.';
+
+  /// La foto [bytes] è abbastanza piccola per essere inviata.
+  static bool photoFits(Uint8List bytes) => bytes.length <= maxPhotoBytes;
 
   /// Foto di una segnalazione, o `null` se non c'è o non si riesce a leggere.
   Future<Uint8List?> loadPhoto(String id) async {
@@ -119,6 +124,11 @@ class ObstacleService {
     ObstacleImpact? impact,
     bool remote = false,
   }) async {
+    // Prima di ogni scrittura: una foto con l'Exif (posizione, modello del
+    // telefono) non parte mai.
+    if (photo != null && hasExifSegment(photo)) {
+      throw ArgumentError(exifPhotoError);
+    }
     final doc = _collection.doc();
     final hasImpact =
         impact == ObstacleImpact.blocks || impact == ObstacleImpact.slows;
