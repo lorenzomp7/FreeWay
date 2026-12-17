@@ -10,6 +10,8 @@ import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
 import '../services/route_cost.dart';
 import '../services/route_cost_tuning.dart';
+import '../services/route_warnings.dart'
+    show WarningPlace, warningPlaces;
 import '../services/transit_service.dart' show TransitService;
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -1102,43 +1104,120 @@ class RouteWarningsList extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final textTheme = Theme.of(context).textTheme;
+    final places = warningPlaces(warnings);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          for (final warning in warnings)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: warning.isHard ? colors.dangerSoft : colors.warningSoft,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    routeWarningIcon(warning.kind),
-                    size: 14,
-                    color: warning.isHard ? colors.danger : colors.warning,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final warning in warnings)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
                   ),
-                  const SizedBox(width: 6),
-                  // Gli avvisi lunghi («Cordolo da scendere di 4 cm (il tuo
-                  // limite è 3 cm)») vanno a capo invece di uscire.
-                  Flexible(
-                    child: Text(
-                      warning.label,
-                      style: textTheme.bodySmall?.copyWith(
+                  decoration: BoxDecoration(
+                    color: warning.isHard
+                        ? colors.dangerSoft
+                        : colors.warningSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        routeWarningIcon(warning.kind),
+                        size: 14,
                         color: warning.isHard ? colors.danger : colors.warning,
+                      ),
+                      const SizedBox(width: 6),
+                      // Gli avvisi lunghi («Cordolo da scendere di 4 cm (il
+                      // tuo limite è 3 cm)») vanno a capo invece di uscire.
+                      Flexible(
+                        child: Text(
+                          warning.label,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: warning.isHard
+                                ? colors.danger
+                                : colors.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (places.isNotEmpty) RouteWarningPlaces(places: places),
+        ],
+      ),
+    );
+  }
+}
+
+/// Dove sono le difficoltà, una riga per tratto in ordine di distanza dalla
+/// partenza: «a 350 m: 40 m di salita al 7–10%». Se sono molte l'elenco
+/// scorre, perché la scheda non ha una sua barra di scorrimento.
+class RouteWarningPlaces extends StatelessWidget {
+  const RouteWarningPlaces({super.key, required this.places});
+
+  final List<WarningPlace> places;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    return Semantics(
+      container: true,
+      label: 'Avvisi lungo il percorso, ${places.length}',
+      child: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 120),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final place in places)
+                  Semantics(
+                    label: place.semantics,
+                    excludeSemantics: true,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Icon(
+                              routeWarningIcon(place.warning.kind),
+                              size: 14,
+                              color: routeWarningColor(place.warning.kind),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              place.label,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

@@ -557,13 +557,17 @@ void main() {
     });
 
     testWidgets('senza tratti né posizioni non c\'è l\'elenco', (tester) async {
+      final handle = tester.ensureSemantics();
       await tester.pumpWidget(
         list(const [RouteWarning(RouteWarningKind.steps, 10)]),
       );
       expect(find.text('Gradini o scale per 10 m'), findsOneWidget);
       expect(find.textContaining('a 100 m'), findsNothing);
-      expect(find.bySemanticsLabel(RegExp('^Avvisi lungo il percorso')),
-          findsNothing);
+      expect(
+        find.bySemanticsLabel(RegExp('^Avvisi lungo il percorso')),
+        findsNothing,
+      );
+      handle.dispose();
     });
   });
 }
