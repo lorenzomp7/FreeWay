@@ -220,6 +220,22 @@ List<RouteWarning> parseRouteWarnings(
   ];
 }
 
+/// Quota del percorso con il fondo stradale noto, dai `surface` di
+/// OpenRouteService: i metri dei tratti con un codice diverso da 0
+/// («sconosciuto») sul totale. Senza `surface` o senza punti è 0.
+RouteDataCoverage parseDataCoverage(
+  Map<String, dynamic> extras,
+  List<LatLng> points,
+) {
+  final total = _length(points, 0, points.length - 1);
+  if (total <= 0) return const RouteDataCoverage(surface: 0);
+  var known = 0.0;
+  for (final (from, to, value) in _ranges(extras['surface'])) {
+    if (value != 0) known += _length(points, from, to);
+  }
+  return RouteDataCoverage(surface: (known / total).clamp(0.0, 1.0));
+}
+
 /// Come si decide se due tratti contigui sono lo stesso tratto.
 enum _MergeBy {
   /// Sempre (gradini, lavori, pendenze oltre i limiti: il verso è già nel

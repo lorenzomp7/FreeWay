@@ -339,6 +339,20 @@ class TerrainSpan {
   );
 }
 
+/// Quanta parte del percorso ha dati noti, secondo OpenRouteService.
+@immutable
+class RouteDataCoverage {
+  const RouteDataCoverage({required this.surface});
+
+  /// Quota della lunghezza, da 0 a 1, con il fondo stradale noto (codice
+  /// `surface` diverso da 0, «sconosciuto»). La levigatezza non c'è tra i
+  /// dati di OpenRouteService e la pendenza non ha un valore «sconosciuto».
+  final double surface;
+
+  /// Per esempio 45 per «Dati sul fondo per il 45% del tragitto».
+  int get surfacePercent => (surface.clamp(0.0, 1.0) * 100).round();
+}
+
 /// Percorso pedonale proposto all'utente.
 class RouteOption {
   RouteOption({
@@ -390,6 +404,9 @@ class RouteOption {
   /// Quota in metri di ogni punto di [points] (OpenRouteService con
   /// `elevation`); vuota se il servizio non la dà.
   List<double> elevations = const [];
+
+  /// Quanto sono noti i dati del percorso; solo OpenRouteService.
+  RouteDataCoverage? dataCoverage;
 
   /// `true` se il servizio ha fornito pendenze e fondi stradali: senza questi
   /// dati (OSRM) l'assenza di avvisi non vuol dire che non ci siano difficoltà.
@@ -467,6 +484,7 @@ class RouteOption {
       ..warnings = warnings
       ..terrainSpans = terrainSpans
       ..elevations = elevations
+      ..dataCoverage = dataCoverage
       ..hasTerrainData = hasTerrainData
       ..ignoresPreferences = ignoresPreferences
       ..provider = provider

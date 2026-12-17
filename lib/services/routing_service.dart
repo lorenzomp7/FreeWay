@@ -748,6 +748,7 @@ class RoutingService {
         route
           ..warnings = parseRouteWarnings(extras, points, limits: limits)
           ..terrainSpans = parseTerrainSpans(extras, points, limits: limits)
+          ..dataCoverage = parseDataCoverage(extras, points)
           ..hasTerrainData = true;
       }
       result.add(route);
@@ -1240,6 +1241,7 @@ class RoutingService {
         for (final span in walk.terrainSpans) span.shifted(driveLength),
       ]
       ..ignoresPreferences = walk.ignoresPreferences
+      ..dataCoverage = walk.dataCoverage
       ..hasTerrainData = walk.hasTerrainData
       ..provider = walk.provider
       ..dataLevel = walk.dataLevel;
