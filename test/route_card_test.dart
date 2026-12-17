@@ -490,4 +490,80 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('avvisi con la posizione nella scheda (voce 7)', () {
+    const up = RouteWarning(
+      RouteWarningKind.steepUp,
+      40,
+      segments: [
+        WarningSegment(fromIndex: 5, toIndex: 9, from: 350, to: 390, value: 3),
+      ],
+    );
+    const steps = RouteWarning(
+      RouteWarningKind.steps,
+      10,
+      segments: [
+        WarningSegment(fromIndex: 1, toIndex: 2, from: 100, to: 110),
+      ],
+    );
+
+    Widget list(List<RouteWarning> warnings) => MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: RouteWarningsList(warnings: warnings),
+        ),
+      ),
+    );
+
+    testWidgets('l\'elenco è leggibile dal lettore di schermo', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(list(const [up, steps]));
+
+      expect(find.text('a 350 m: 40 m di salita al 7–10%'), findsOneWidget);
+      expect(find.text('a 100 m: 10 m di gradini o scale'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(
+          'Salita ripida a 350 m dalla partenza, per 40 m, dal 7 al 10%',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(
+          'Gradini o scale a 100 m dalla partenza, per 10 m',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Avvisi lungo il percorso, 2'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
+
+    testWidgets('le righe sono in ordine di distanza dalla partenza', (
+      tester,
+    ) async {
+      await tester.pumpWidget(list(const [up, steps]));
+      final first = tester.getTopLeft(
+        find.text('a 100 m: 10 m di gradini o scale'),
+      );
+      final second = tester.getTopLeft(
+        find.text('a 350 m: 40 m di salita al 7–10%'),
+      );
+      expect(first.dy, lessThan(second.dy));
+    });
+
+    testWidgets('senza tratti né posizioni non c\'è l\'elenco', (tester) async {
+      await tester.pumpWidget(
+        list(const [RouteWarning(RouteWarningKind.steps, 10)]),
+      );
+      expect(find.text('Gradini o scale per 10 m'), findsOneWidget);
+      expect(find.textContaining('a 100 m'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('^Avvisi lungo il percorso')),
+          findsNothing);
+    });
+  });
 }
