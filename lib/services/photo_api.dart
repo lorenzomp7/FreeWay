@@ -5,25 +5,20 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'account_token.dart';
-import 'api_endpoints.dart';
+import 'api_endpoints.dart' show kApiUrl;
 
 /// Le foto delle segnalazioni sul server API (`/api/foto/<id>`, vedi
 /// `tools/traffic-worker/foto.mjs`): i file stanno sulla VM, non su Firestore.
-/// Si invia e si cancella solo sulla VM ([kApiUrl]): Render non ha disco. La
-/// lettura passa da [ApiEndpoints] come gli altri servizi.
+/// Si invia, si legge e si cancella solo sulla VM ([kApiUrl]): Render non ha
+/// disco, quindi non c'è nessuna riserva.
 class PhotoApi {
   PhotoApi({
     String baseUrl = kApiUrl,
-    String backupUrl = kApiBackupUrl,
     http.Client? client,
     TokenProvider token = accountToken,
-    ApiEndpoints? endpoints,
     this.uploadTimeout = const Duration(seconds: 30),
     this.downloadTimeout = const Duration(seconds: 15),
   }) : _baseUrl = baseUrl,
-       _endpoints =
-           endpoints ??
-           ApiEndpoints.forUrls(baseUrl, backupUrl, probeClient: client),
        _client = client ?? http.Client(),
        _token = token;
 
@@ -33,11 +28,10 @@ class PhotoApi {
   /// Tempo massimo dell'invio di una foto.
   final Duration uploadTimeout;
 
-  /// Tempo massimo per ogni server nella lettura di una foto.
+  /// Tempo massimo della lettura di una foto.
   final Duration downloadTimeout;
 
   final String _baseUrl;
-  final ApiEndpoints _endpoints;
   final http.Client _client;
   final TokenProvider _token;
 
@@ -76,18 +70,18 @@ class PhotoApi {
   }
 
   /// La foto della segnalazione [id], o `null` se non c'è, il server non la
-  /// dà (503: per esempio la riserva senza disco) o non si riesce a leggere.
+  /// dà o non si riesce a leggere.
   /// Il token, se c'è, serve per le foto nascoste in attesa di controllo.
   Future<Uint8List?> download(String id) async {
-    if (!_endpoints.isEnabled) return null;
+    if (_baseUrl.isEmpty) return null;
     try {
       final token = await _token();
-      final response = await _endpoints.get(
-        _client,
-        (base) => _uri(base, id),
-        headers: {if (token != null) 'Authorization': 'Bearer $token'},
-        timeout: downloadTimeout,
-      );
+      final response = await _client
+          .get(
+            _uri(_baseUrl, id),
+            headers: {if (token != null) 'Authorization': 'Bearer $token'},
+          )
+          .timeout(downloadTimeout);
       return response.statusCode == 200 ? response.bodyBytes : null;
     } catch (_) {
       return null;

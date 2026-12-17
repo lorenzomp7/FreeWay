@@ -7,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 const vm = 'https://vm.example';
-const backup = 'https://backup.example';
 
 /// Foto di prova: pochi byte, nessuna foto vera.
 final bytes = Uint8List.fromList([0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]);
@@ -21,7 +20,6 @@ PhotoApi api(
   String baseUrl = vm,
 }) => PhotoApi(
   baseUrl: baseUrl,
-  backupUrl: backup,
   client: MockClient(handler),
   token: token ?? () async => 'gettone',
 );
@@ -118,6 +116,26 @@ void main() {
       }, token: () async => null);
       expect(await photos.download('abc'), bytes);
       expect(seen.headers.containsKey('Authorization'), isFalse);
+    });
+
+    test('solo la VM: mai la riserva, anche se risponde 500', () async {
+      final hosts = <String>[];
+      final photos = api((request) async {
+        hosts.add(request.url.host);
+        return text('', 500);
+      });
+      expect(await photos.download('abc'), isNull);
+      expect(hosts, ['vm.example']);
+    });
+
+    test('senza indirizzo del server non parte nessuna richiesta', () async {
+      var requests = 0;
+      final photos = api((_) async {
+        requests++;
+        return http.Response.bytes(bytes, 200);
+      }, baseUrl: '');
+      expect(await photos.download('abc'), isNull);
+      expect(requests, 0);
     });
 
     test('503, 404 o errore di rete danno null', () async {
