@@ -94,6 +94,7 @@ List<RouteWarning> parseRouteWarnings(
   SlopeLimits? limits,
 }) {
   final slope = limits ?? SlopeLimits.standard;
+  final measure = points.length < 2 ? null : PolylineMeasure(points);
   var steps = 0.0;
   var construction = 0.0;
   var steepUp = 0.0;
@@ -102,22 +103,60 @@ List<RouteWarning> parseRouteWarnings(
   var maxModerateClass = 0;
   var rough = 0.0;
   final roughKinds = <String>[];
+  final stepsSegments = <WarningSegment>[];
+  final constructionSegments = <WarningSegment>[];
+  final steepUpSegments = <WarningSegment>[];
+  final steepDownSegments = <WarningSegment>[];
+  final moderateSegments = <WarningSegment>[];
+  final roughSegments = <WarningSegment>[];
+
+  void addSegment(
+    List<WarningSegment> list,
+    int from,
+    int to,
+    int value,
+    _MergeBy by,
+  ) {
+    if (measure == null) return;
+    final start = from.clamp(0, points.length - 1);
+    final end = to.clamp(0, points.length - 1);
+    final segment = WarningSegment(
+      fromIndex: start,
+      toIndex: end,
+      from: measure.alongAtIndex(start),
+      to: measure.alongAtIndex(end),
+      value: value,
+    );
+    if (segment.to <= segment.from) return;
+    list.add(segment);
+    list.sort((a, b) => a.fromIndex.compareTo(b.fromIndex));
+    _mergeSegments(list, by);
+  }
 
   for (final (from, to, value) in _ranges(extras['waytype'])) {
     final meters = _length(points, from, to);
-    if (value == _waytypeSteps) steps += meters;
-    if (value == _waytypeConstruction) construction += meters;
+    if (value == _waytypeSteps) {
+      steps += meters;
+      addSegment(stepsSegments, from, to, 0, _MergeBy.any);
+    }
+    if (value == _waytypeConstruction) {
+      construction += meters;
+      addSegment(constructionSegments, from, to, 0, _MergeBy.any);
+    }
   }
   for (final (from, to, value) in _ranges(extras['steepness'])) {
     final meters = _length(points, from, to);
     final exceeds = exceedsSlope(value, slope);
     if (value > 0 && exceeds) {
       steepUp += meters;
+      addSegment(steepUpSegments, from, to, value, _MergeBy.any);
     } else if (value < 0 && exceeds) {
       steepDown += meters;
+      addSegment(steepDownSegments, from, to, value, _MergeBy.any);
     } else if (value.abs() >= 2) {
       moderate += meters;
       maxModerateClass = math.max(maxModerateClass, value.abs());
+      addSegment(moderateSegments, from, to, value, _MergeBy.sign);
     }
   }
   for (final (from, to, value) in _ranges(extras['surface'])) {
@@ -125,37 +164,92 @@ List<RouteWarning> parseRouteWarnings(
     if (name == null) continue;
     rough += _length(points, from, to);
     if (!roughKinds.contains(name)) roughKinds.add(name);
+    addSegment(roughSegments, from, to, value, _MergeBy.value);
   }
 
   return [
-    if (steps > 0) RouteWarning(RouteWarningKind.steps, steps),
+    if (steps > 0)
+      RouteWarning(RouteWarningKind.steps, steps, segments: stepsSegments),
     if (steepUp >= _minSteepMeters)
       RouteWarning(
         RouteWarningKind.steepUp,
         steepUp,
         limit: limits == null ? '' : '${limits.uphill}%',
+        segments: steepUpSegments,
       ),
     if (steepDown >= _minSteepMeters)
       RouteWarning(
         RouteWarningKind.steepDown,
         steepDown,
         limit: limits == null ? '' : '${limits.downhill}%',
+        segments: steepDownSegments,
       ),
     if (construction > 0)
-      RouteWarning(RouteWarningKind.construction, construction),
+      RouteWarning(
+        RouteWarningKind.construction,
+        construction,
+        segments: constructionSegments,
+      ),
     if (rough >= _minRoughMeters)
       RouteWarning(
         RouteWarningKind.roughSurface,
         rough,
         detail: roughKinds.join(', '),
+        segments: roughSegments,
       ),
     if (moderate >= _minModerateMeters)
       RouteWarning(
         RouteWarningKind.moderateSlope,
         moderate,
         detail: _moderateDetail(maxModerateClass),
+        segments: moderateSegments,
       ),
   ];
+}
+
+/// Come si decide se due tratti contigui sono lo stesso tratto.
+enum _MergeBy {
+  /// Sempre (gradini, lavori, pendenze oltre i limiti: il verso è già nel
+  /// tipo di avviso).
+  any,
+
+  /// Se salgono o scendono nello stesso modo (pendenze entro i limiti).
+  sign,
+
+  /// Se hanno lo stesso codice (fondi sconnessi).
+  value,
+}
+
+/// Unisce i tratti contigui (l'inizio di uno non dopo la fine del
+/// precedente) della lista [list], già ordinata per indice. Il valore è
+/// quello con la pendenza più ripida.
+void _mergeSegments(List<WarningSegment> list, _MergeBy by) {
+  var i = 1;
+  while (i < list.length) {
+    final previous = list[i - 1];
+    final current = list[i];
+    final compatible = switch (by) {
+      _MergeBy.any => true,
+      _MergeBy.sign => previous.value.sign == current.value.sign,
+      _MergeBy.value => previous.value == current.value,
+    };
+    if (current.fromIndex <= previous.toIndex && compatible) {
+      final steeper = current.value.abs() > previous.value.abs()
+          ? current.value
+          : previous.value;
+      final last = current.toIndex > previous.toIndex ? current : previous;
+      list[i - 1] = WarningSegment(
+        fromIndex: previous.fromIndex,
+        toIndex: last.toIndex,
+        from: previous.from,
+        to: last.to,
+        value: steeper,
+      );
+      list.removeAt(i);
+    } else {
+      i++;
+    }
+  }
 }
 
 /// I tratti con una posizione dal campo `extras` di OpenRouteService, in

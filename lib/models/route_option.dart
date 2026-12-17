@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:latlong2/latlong.dart';
 
 import 'disabled_parking.dart';
@@ -51,6 +52,46 @@ enum RouteWarningKind {
   roadIncident,
 }
 
+/// Un tratto di un avviso: gli indici in [RouteOption.points] e i metri dalla
+/// partenza (in auto dalla partenza in macchina).
+@immutable
+class WarningSegment {
+  const WarningSegment({
+    required this.fromIndex,
+    required this.toIndex,
+    required this.from,
+    required this.to,
+    this.value = 0,
+  });
+
+  /// Indice del primo e dell'ultimo punto del tratto.
+  final int fromIndex;
+  final int toIndex;
+
+  /// Metri dalla partenza all'inizio e alla fine del tratto.
+  final double from;
+  final double to;
+
+  /// Classe di pendenza di OpenRouteService (da -5 a 5, positiva in salita)
+  /// o codice del fondo; 0 per gradini e lavori.
+  final int value;
+
+  double get meters => to - from;
+
+  /// Metri dalla partenza a metà del tratto.
+  double get center => (from + to) / 2;
+
+  /// Lo stesso tratto spostato di [meters] e di [indexOffset] punti (per
+  /// esempio dopo il tratto in auto).
+  WarningSegment shifted(double meters, int indexOffset) => WarningSegment(
+    fromIndex: fromIndex + indexOffset,
+    toIndex: toIndex + indexOffset,
+    from: from + meters,
+    to: to + meters,
+    value: value,
+  );
+}
+
 /// Una difficoltà sul percorso con i metri che copre, come gli avvisi
 /// "This route has stairs" o "Steep hill" delle indicazioni di Google Maps.
 class RouteWarning {
@@ -61,10 +102,29 @@ class RouteWarning {
     this.count = 0,
     this.limit = '',
     this.positions = const [],
+    this.segments = const [],
   });
 
   final RouteWarningKind kind;
   final double meters;
+
+  /// Dove sono i tratti dell'avviso, in ordine di distanza dalla partenza
+  /// (pendenze, fondi, gradini e lavori di OpenRouteService). Vuoto per gli
+  /// avvisi che hanno solo [positions] o nessuna posizione.
+  final List<WarningSegment> segments;
+
+  /// Lo stesso avviso con i tratti spostati di [meters] e di [indexOffset]
+  /// punti, per il tratto a piedi dopo quello in auto. Le [positions] non si
+  /// toccano: dei cordoli sono già misurate dalla partenza in auto.
+  RouteWarning shifted(double meters, int indexOffset) => RouteWarning(
+    kind,
+    this.meters,
+    detail: detail,
+    count: count,
+    limit: limit,
+    positions: positions,
+    segments: [for (final s in segments) s.shifted(meters, indexOffset)],
+  );
 
   /// Dove sono i punti dell'avviso, in metri dalla partenza del percorso
   /// (in auto dalla partenza in macchina): per i cordoli, uno per ogni
