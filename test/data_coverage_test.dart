@@ -1,7 +1,11 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/services/data_coverage.dart';
+import 'package:freeway/services/geo_utils.dart';
 import 'package:freeway/services/route_warnings.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -147,6 +151,108 @@ void main() {
     test('percorso vuoto o senza segnalazioni: 0', () {
       expect(recentChecksAlong(const [], [report('a')], now), 0);
       expect(recentChecksAlong(points, const [], now), 0);
+    });
+  });
+
+  group('strato «Copertura» (voce 8)', () {
+    Obstacle at(
+      String id,
+      LatLng position, {
+      DateTime? reportedAt,
+      DateTime? confirmedAt,
+    }) => Obstacle(
+      id: id,
+      position: position,
+      type: 'Gradino che rende impossibile il passaggio',
+      reportedAt: reportedAt,
+      lastConfirmedAt: confirmedAt,
+    );
+
+    /// Il punto a [meters] metri a est di [p].
+    LatLng east(LatLng p, double meters) => LatLng(
+      p.latitude,
+      p.longitude + meters / (111320 * math.cos(p.latitude * math.pi / 180)),
+    );
+
+    const base = LatLng(45.5, 10.2);
+
+    LatLng centerOf(CoverageCell cell) => LatLng(
+      (cell.corners[0].latitude + cell.corners[2].latitude) / 2,
+      (cell.corners[0].longitude + cell.corners[2].longitude) / 2,
+    );
+
+    test('le celle sono di circa 200 m per lato', () {
+      final cell = coverageCells([
+        at('a', base, reportedAt: daysAgo(2)),
+      ], now).single;
+      expect(cell.corners, hasLength(4));
+      // Angoli: sud-ovest, sud-est, nord-est, nord-ovest.
+      expect(
+        haversineDistance(cell.corners[0], cell.corners[1]),
+        closeTo(200, 5),
+      );
+      expect(
+        haversineDistance(cell.corners[0], cell.corners[3]),
+        closeTo(200, 5),
+      );
+      // Il punto sta dentro la sua cella.
+      expect(cell.corners[0].latitude, lessThanOrEqualTo(base.latitude));
+      expect(cell.corners[2].latitude, greaterThan(base.latitude));
+      expect(cell.corners[0].longitude, lessThanOrEqualTo(base.longitude));
+      expect(cell.corners[2].longitude, greaterThan(base.longitude));
+    });
+
+    test('due punti vicini stanno nella stessa cella, uno lontano no', () {
+      final first = coverageCells([
+        at('a', base, reportedAt: daysAgo(2)),
+      ], now).single;
+      final center = centerOf(first);
+      final near = at('b', east(center, 80), reportedAt: daysAgo(2));
+      final far = at('c', east(center, 250), reportedAt: daysAgo(2));
+      expect(
+        coverageCells([at('a', center, reportedAt: daysAgo(2)), near], now),
+        hasLength(1),
+      );
+      expect(
+        coverageCells([at('a', center, reportedAt: daysAgo(2)), far], now),
+        hasLength(2),
+      );
+    });
+
+    test('una cella si colora solo con dati recenti', () {
+      expect(
+        coverageCells([at('vecchia', base, reportedAt: daysAgo(40))], now),
+        isEmpty,
+      );
+      expect(coverageCells([at('senza data', base)], now), isEmpty);
+      expect(coverageCells(const [], now), isEmpty);
+    });
+
+    test('conteggio per cella e livello', () {
+      final docs = [
+        at('a', base, reportedAt: daysAgo(2), confirmedAt: daysAgo(1)),
+        at('b', east(base, 20), reportedAt: daysAgo(3)),
+      ];
+      final cell = coverageCells(docs, now).single;
+      expect(cell.count, 3);
+      expect(coverageLevelFor(cell.count), CoverageLevel.medium);
+      expect(coverageLevelFor(0), CoverageLevel.none);
+      expect(coverageLevelFor(1), CoverageLevel.low);
+      expect(coverageLevelFor(2), CoverageLevel.medium);
+      expect(coverageLevelFor(4), CoverageLevel.high);
+      expect(coverageLevelFor(40), CoverageLevel.high);
+      expect(CoverageLevel.none.opacity, 0);
+      expect(
+        CoverageLevel.low.opacity < CoverageLevel.medium.opacity &&
+            CoverageLevel.medium.opacity < CoverageLevel.high.opacity,
+        isTrue,
+      );
+    });
+
+    test('lo strato non legge Firestore: calcolo solo sugli ostacoli in memoria', () {
+      final source = File('lib/services/data_coverage.dart').readAsStringSync();
+      expect(source, isNot(contains('cloud_firestore')));
+      expect(source, isNot(contains('obstacle_service')));
     });
   });
 }
