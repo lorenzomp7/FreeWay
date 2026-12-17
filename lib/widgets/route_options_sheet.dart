@@ -11,7 +11,11 @@ import '../services/opening_hours.dart' show formatClock;
 import '../services/route_cost.dart';
 import '../services/route_cost_tuning.dart';
 import '../services/route_explain.dart'
-    show DetourExplanation, detourExplanation;
+    show
+        DetourExplanation,
+        ElevationSummary,
+        detourExplanation,
+        elevationSummary;
 import '../services/route_warnings.dart'
     show WarningPlace, warningPlaces;
 import '../services/transit_service.dart' show TransitService;
@@ -125,6 +129,10 @@ class RouteOptionsSheet extends StatelessWidget {
     // Il consigliato confrontato col più corto: in aggiunta alla riga dei
     // minuti in più, che lo confronta col più veloce.
     final detour = scored == null ? null : detourExplanation(scored, routes);
+    // Il profilo altimetrico solo con le quote di OpenRouteService.
+    final elevation = scored == null
+        ? null
+        : elevationSummary(scored.elevations, scored.points);
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
@@ -293,6 +301,7 @@ class RouteOptionsSheet extends StatelessWidget {
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].warnings.isNotEmpty)
               RouteWarningsList(warnings: routes[selectedIndex].warnings),
+            if (elevation != null) ElevationProfile(summary: elevation),
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].dataLevel != null)
               _DataSourceNote(route: routes[selectedIndex]),
@@ -845,6 +854,107 @@ class CostExplanationNote extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Profilo altimetrico semplice del percorso (da OpenRouteService): un'area
+/// da minimo a massimo, senza assi, con sotto «Sale di 24 m · scende di
+/// 12 m». Il disegno non si legge: il lettore di schermo ha il testo.
+class ElevationProfile extends StatelessWidget {
+  const ElevationProfile({super.key, required this.summary});
+
+  final ElevationSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+      child: Semantics(
+        label: summary.semanticsLabel,
+        excludeSemantics: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 48,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _ElevationPainter(
+                  summary.samples,
+                  summary.min,
+                  summary.max,
+                  AppPalette.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              summary.text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 11.5,
+                color: colors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ElevationPainter extends CustomPainter {
+  _ElevationPainter(this.samples, this.min, this.max, this.color);
+
+  final List<(double, double)> samples;
+  final double min;
+  final double max;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.length < 2) return;
+    final total = samples.last.$1;
+    if (total <= 0) return;
+    final range = max - min;
+    Offset at((double, double) sample) {
+      final x = sample.$1 / total * size.width;
+      // Con un percorso piatto la linea sta a metà altezza.
+      final t = range <= 0 ? 0.5 : (sample.$2 - min) / range;
+      return Offset(x, size.height - 4 - t * (size.height - 8));
+    }
+
+    final line = Path()..moveTo(at(samples.first).dx, at(samples.first).dy);
+    for (final sample in samples.skip(1)) {
+      final point = at(sample);
+      line.lineTo(point.dx, point.dy);
+    }
+    final area = Path.from(line)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..color = color.withValues(alpha: 0.15)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ElevationPainter old) =>
+      old.samples != samples ||
+      old.min != min ||
+      old.max != max ||
+      old.color != color;
 }
 
 /// Il riquadro «Più lungo di 300 m per evitare: gradino in Via Roma, 2 auto

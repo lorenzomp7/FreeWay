@@ -210,3 +210,76 @@ DetourExplanation? detourExplanation(
   if (avoided.isEmpty) return null;
   return DetourExplanation(extraMeters: extra, avoided: avoided);
 }
+
+/// Salita, discesa e quote di un percorso, per il profilo altimetrico.
+@immutable
+class ElevationSummary {
+  const ElevationSummary({
+    required this.ascent,
+    required this.descent,
+    required this.min,
+    required this.max,
+    required this.samples,
+  });
+
+  /// Metri di salita e di discesa totali.
+  final double ascent;
+  final double descent;
+
+  /// Quota minima e massima in metri.
+  final double min;
+  final double max;
+
+  /// Fino a 60 campioni (metri dalla partenza, quota) per il disegno.
+  final List<(double, double)> samples;
+
+  /// «Sale di 24 m · scende di 12 m».
+  String get text =>
+      'Sale di ${ascent.round()} m · scende di ${descent.round()} m';
+
+  /// Per il lettore di schermo.
+  String get semanticsLabel =>
+      'Profilo altimetrico: sale di ${ascent.round()} m, '
+      'scende di ${descent.round()} m';
+}
+
+/// Il profilo altimetrico di un percorso con le quote [elevations] di ogni
+/// punto di [points]; `null` se mancano o non sono una per punto.
+ElevationSummary? elevationSummary(
+  List<double> elevations,
+  List<LatLng> points,
+) {
+  if (elevations.length < 2 || elevations.length != points.length) {
+    return null;
+  }
+  var ascent = 0.0;
+  var descent = 0.0;
+  var low = elevations.first;
+  var high = elevations.first;
+  for (var i = 1; i < elevations.length; i++) {
+    final delta = elevations[i] - elevations[i - 1];
+    if (delta > 0) {
+      ascent += delta;
+    } else {
+      descent -= delta;
+    }
+    if (elevations[i] < low) low = elevations[i];
+    if (elevations[i] > high) high = elevations[i];
+  }
+  final measure = PolylineMeasure(points);
+  const maxSamples = 60;
+  final count = elevations.length;
+  final picked = count <= maxSamples
+      ? [for (var i = 0; i < count; i++) i]
+      : [
+          for (var k = 0; k < maxSamples; k++)
+            ((k * (count - 1)) / (maxSamples - 1)).round(),
+        ];
+  return ElevationSummary(
+    ascent: ascent,
+    descent: descent,
+    min: low,
+    max: high,
+    samples: [for (final i in picked) (measure.alongAtIndex(i), elevations[i])],
+  );
+}
