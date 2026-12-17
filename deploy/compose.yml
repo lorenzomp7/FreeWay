@@ -19,6 +19,10 @@ services:
       LIMITE_MESE_TRAFFIC: "3900"
       LIMITE_MESE_TRANSIT: "1800"
       LIMITE_MESE_SEARCH: "22500"
+      # Foto delle segnalazioni (tools/traffic-worker/foto.mjs): file nel
+      # volume, al massimo 5 GB.
+      FOTO_DIR: /data/foto
+      FOTO_MAX_GB: "5"
     # I contatori dei tetti restano fra un deploy e l'altro.
     volumes: [freeway-data:/data]
     mem_limit: 256m

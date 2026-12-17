@@ -41,6 +41,9 @@ services:
         value: "100"
       - key: LIMITE_MESE_SEARCH
         value: "1250"
+      # Nessun FOTO_DIR: Render Free non ha un disco che resta, quindi senza
+      # disco /api/foto risponde 503 «Foto non disponibili ora» (le foto stanno
+      # solo sulla VM).
       # Segreti: li copia dai secret di GitHub il workflow «Chiavi su Render» (.github/workflows/chiavi-render.yml).
       - key: HERE_API_KEY
         sync: false

@@ -12,6 +12,8 @@
 //   GET /here/transit?origin=&destination=
 //                                       mezzi accessibili HERE (formato MOTIS)
 //   GET /here/search?q=&at=lat,lng      ricerca di indirizzi e luoghi HERE
+//   POST|GET|DELETE /api/foto/<id>      foto delle segnalazioni (foto.mjs): salvate
+//                                       in FOTO_DIR, solo sulla VM (senza: 503)
 //   GET /health                         salute del server (senza accesso)
 //
 // Le richieste a HERE passano dai tetti di limits.mjs: per persona al giorno
@@ -22,6 +24,7 @@
 //   HERE_API_KEY         segreto: chiave API di HERE
 //   ALLOWED_ORIGINS      siti che possono usarlo, separati da virgole
 //   FIREBASE_PROJECT_ID  progetto Firebase dei token accettati
+//   FOTO_DIR, FOTO_MAX_GB cartella delle foto e spazio massimo in GB (foto.mjs)
 //   LIMITE_*             tetti (vedi limits.mjs)
 //   CONTATORI            i contatori dei tetti (server.mjs)
 //   STAFFETTA            solo su Render con VM_HEALTH_URL (server.mjs e
@@ -30,6 +33,7 @@
 //                        risponde 503 «Riserva in attesa». Senza, come prima.
 
 import { AuthError, bearerToken, googleKeys, verifyIdToken } from './auth.mjs';
+import { handleFoto } from './foto.mjs';
 import * as here from './here.mjs';
 import { Contatori, limitsFrom } from './limits.mjs';
 
@@ -111,8 +115,8 @@ function corsHeaders(origin) {
   if (!origin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -323,9 +327,17 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }
+
+    // Foto delle segnalazioni: prima della staffetta (la riserva senza disco
+    // risponde da sola 503 «Foto non disponibili ora») e del 405 (qui si usano
+    // anche POST e DELETE). Il controllo dell'account lo fa foto.mjs: il GET è
+    // pubblico.
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/foto/')) {
+      return handleFoto(request, env, url.pathname.slice('/api/foto/'.length), corsHeaders(origin));
+    }
     if (request.method !== 'GET') return textResponse(405, 'Metodo non ammesso', origin);
 
-    const url = new URL(request.url);
     const endpoint = HERE_ENDPOINTS[url.pathname];
     if (url.pathname !== '/' && !endpoint) return textResponse(404, 'Indirizzo sconosciuto', origin);
 

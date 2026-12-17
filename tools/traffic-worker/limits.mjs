@@ -9,11 +9,13 @@
 // Arrivati a un tetto il Worker smette di chiamare HERE: l'app usa i servizi
 // di sempre (ORS, Valhalla, OSRM, Transitous, Photon).
 
-export const SERVICES = ['routing', 'traffic', 'transit', 'search'];
+export const SERVICES = ['routing', 'traffic', 'transit', 'search', 'foto'];
 
 /** Valori predefiniti; si cambiano con le variabili LIMITE_* (deploy/compose.yml, render.yaml). */
 export const DEFAULTS = {
   perUserDay: 30,
+  // Foto che una persona può inviare in un giorno (/api/foto, foto.mjs).
+  fotoPerUserDay: 10,
   perMonth: { routing: 4500, traffic: 4400, transit: 2000, search: 25000 },
 };
 

@@ -132,7 +132,8 @@ test('risponde all\'app con un account, senza mai mostrare la chiave', async () 
   const response = await ask('/?points=45.54,10.22|45.55,10.23', env, { auth: await token() });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
-  assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Authorization');
+  assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type');
+  assert.equal(response.headers.get('Access-Control-Allow-Methods'), 'GET, POST, DELETE, OPTIONS');
   const body = await response.text();
   assert.ok(!body.includes('chiave-segreta'));
   assert.equal(JSON.parse(body).points.length, 2);

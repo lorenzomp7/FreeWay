@@ -13,7 +13,8 @@
 // Variabili (deploy/compose.yml per la VM, render.yaml per Render):
 // ALLOWED_ORIGINS, FIREBASE_PROJECT_ID, LIMITE_* (limits.mjs), i segreti
 // HERE_API_KEY e TOMTOM_KEY e il nome del server SERVER_NAME ("vm" o
-// "render"), mostrato da /health.
+// "render"), mostrato da /health. Anche FOTO_DIR e FOTO_MAX_GB (foto.mjs)
+// arrivano al Worker con le altre variabili (workerEnv).
 //
 // Staffetta (standby.mjs), solo su Render: VM_HEALTH_URL è l'indirizzo della
 // /health della VM (lo scrive il workflow «Staffetta HERE su Render», mai nella
@@ -189,6 +190,29 @@ export function avviaStaffetta(vars, { log = console.log } = {}) {
   return { standby, stop: () => clearInterval(timer) };
 }
 
+/** Corpo massimo di una POST: una foto (foto.mjs). */
+export const MAX_BODY_BYTES = 1_000_000;
+
+/** Il corpo di [req], o null se supera [MAX_BODY_BYTES] (il resto si scarta). */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > MAX_BODY_BYTES) resolve(null);
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        resolve(null);
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 /** Il server HTTP: ogni richiesta passa a worker.mjs. */
 export function createServer(env) {
   return http.createServer(async (req, res) => {
@@ -197,9 +221,21 @@ export function createServer(env) {
       for (const [k, v] of Object.entries(req.headers)) {
         if (typeof v === 'string') headers.set(k, v);
       }
+      // Il corpo si legge solo nelle POST (le foto, foto.mjs): oltre 1 MB si
+      // risponde 413 subito, senza tenere in memoria il resto.
+      let body;
+      if (req.method === 'POST') {
+        body = await readBody(req);
+        if (!body) {
+          res.writeHead(413, { 'Content-Type': 'text/plain', Connection: 'close' });
+          res.end('Foto troppo grande (massimo 1 MB)');
+          return;
+        }
+      }
       const request = new Request(new URL(req.url ?? '/', 'http://freeway.local'), {
         method: req.method,
         headers,
+        body,
       });
       const pending = [];
       const response = await worker.fetch(request, env, { waitUntil: (p) => pending.push(p) });

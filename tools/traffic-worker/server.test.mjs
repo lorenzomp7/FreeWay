@@ -295,3 +295,79 @@ test('il Dockerfile copia tutti i moduli che server.mjs importa', () => {
     assert.ok(!f.endsWith('.test.mjs') && f !== 'test-tokens.mjs', `${f} non serve nell'immagine`);
   }
 });
+
+/** Un JPEG di prova minimo (solo SOI, SOF0 e SOS): 64 x 48 pixel. */
+const MINI_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x30, 0x00, 0x40, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
+  0x01, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9,
+]);
+
+test('POST: il corpo arriva al Worker e la foto resta nella cartella', async () => {
+  resetKeyCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'freeway-foto-'));
+  // Firestore finto: la segnalazione è di «persona» (start risponde con questo a ogni richiesta).
+  const s = await start(
+    { FOTO_DIR: path.join(dir, 'foto') },
+    tempFile(),
+    { fields: { userId: { stringValue: 'persona' } } },
+  );
+  try {
+    const auth = { Authorization: `Bearer ${await token({ sub: 'persona' })}`, 'Content-Type': 'image/jpeg', Origin: ORIGIN };
+    const r = await fetch(`${s.base}/api/foto/abc123`, { method: 'POST', headers: auth, body: MINI_JPEG });
+    assert.equal(r.status, 201);
+    assert.deepEqual(await r.json(), { file: 'abc123.jpg', larghezza: 64, altezza: 48 });
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'foto', 'abc123.jpg')), MINI_JPEG);
+    // L'ultima richiesta a Firestore è la scrittura con il token della persona.
+    assert.ok(s.asked.some((u) => u.includes('/segnalazioni/abc123?updateMask.fieldPaths=foto')));
+  } finally {
+    await s.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST sopra 1 MB: 413 subito, anche senza account', async () => {
+  resetKeyCache();
+  const s = await start({ FOTO_DIR: path.join(os.tmpdir(), 'freeway-foto-mai-creata') }, tempFile());
+  try {
+    const r = await fetch(`${s.base}/api/foto/abc123`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', Origin: ORIGIN },
+      body: Buffer.alloc(1_000_001, 1),
+    });
+    assert.equal(r.status, 413);
+    assert.equal(await r.text(), 'Foto troppo grande (massimo 1 MB)');
+    assert.deepEqual(s.asked, []);
+  } finally {
+    await s.close();
+  }
+});
+
+test('CORS: la richiesta preliminare ammette POST e DELETE con Authorization e Content-Type', async () => {
+  resetKeyCache();
+  const s = await start({}, tempFile());
+  try {
+    const r = await fetch(`${s.base}/api/foto/abc123`, {
+      method: 'OPTIONS',
+      headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(r.status, 204);
+    assert.equal(r.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+    assert.match(r.headers.get('Access-Control-Allow-Methods'), /POST/);
+    assert.match(r.headers.get('Access-Control-Allow-Methods'), /DELETE/);
+    assert.equal(r.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type');
+  } finally {
+    await s.close();
+  }
+});
+
+test('senza FOTO_DIR (Render) /api/foto risponde 503', async () => {
+  resetKeyCache();
+  const s = await start({}, tempFile());
+  try {
+    const r = await s.get('/api/foto/abc123');
+    assert.equal(r.status, 503);
+    assert.equal(await r.text(), 'Foto non disponibili ora');
+  } finally {
+    await s.close();
+  }
+});
