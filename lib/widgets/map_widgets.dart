@@ -44,6 +44,8 @@ class MapControls extends StatelessWidget {
     this.onToggleParking,
     this.showsParking = false,
     this.isLoadingParking = false,
+    this.onToggleCoverage,
+    this.showsCoverage = false,
     this.onVoiceReport,
     this.isListening = false,
     this.compass,
@@ -59,6 +61,11 @@ class MapControls extends StatelessWidget {
   final VoidCallback? onToggleParking;
   final bool showsParking;
   final bool isLoadingParking;
+
+  /// Mostra o nasconde lo strato «Copertura» (celle di 200 m con
+  /// segnalazioni e conferme recenti).
+  final VoidCallback? onToggleCoverage;
+  final bool showsCoverage;
 
   /// Pulsante della bussola, sopra lo zoom; `null` per nasconderlo.
   final Widget? compass;
@@ -181,6 +188,26 @@ class MapControls extends StatelessWidget {
                   : 'Mostra i parcheggi per disabili',
               isLoading: isLoadingParking,
               color: showsParking ? Colors.white : AppPalette.parkingBlue,
+            ),
+          ),
+        ],
+        if (onToggleCoverage != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: decoration().copyWith(
+              color: showsCoverage ? AppPalette.tertiary : null,
+            ),
+            child: Semantics(
+              toggled: showsCoverage,
+              child: MapControlButton(
+                icon: Icons.grid_on_rounded,
+                onPressed: onToggleCoverage!,
+                tooltip: showsCoverage
+                    ? 'Nascondi la copertura dei dati'
+                    : 'Mostra la copertura dei dati',
+                color: showsCoverage ? Colors.white : AppPalette.tertiary,
+              ),
             ),
           ),
         ],

@@ -347,4 +347,40 @@ void main() {
       );
     });
   });
+
+  group('pulsante «Copertura» (voce 8)', () {
+    Widget withCoverage({required bool shown, required VoidCallback onTap}) =>
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomRight,
+              child: MapControls(
+                onZoomIn: () {},
+                onZoomOut: () {},
+                onLocate: () {},
+                isLocating: false,
+                onToggleCoverage: onTap,
+                showsCoverage: shown,
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('mostra e nasconde la copertura dei dati', (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(withCoverage(shown: false, onTap: () => taps++));
+      expect(find.byTooltip('Mostra la copertura dei dati'), findsOneWidget);
+      await tester.tap(find.byTooltip('Mostra la copertura dei dati'));
+      expect(taps, 1);
+
+      await tester.pumpWidget(withCoverage(shown: true, onTap: () => taps++));
+      expect(find.byTooltip('Nascondi la copertura dei dati'), findsOneWidget);
+      expect(find.byTooltip('Mostra la copertura dei dati'), findsNothing);
+    });
+
+    testWidgets('senza il callback il pulsante non c\'è', (tester) async {
+      await tester.pumpWidget(controls());
+      expect(find.byTooltip('Mostra la copertura dei dati'), findsNothing);
+    });
+  });
 }

@@ -177,6 +177,16 @@ class _MapScreenState extends State<MapScreen>
 
   /// Livello della mappa con i parcheggi per disabili nella zona inquadrata.
   bool _showParkingLayer = false;
+
+  /// Strato facoltativo «Copertura»: celle di 200 m colorate in base alle
+  /// segnalazioni e conferme degli ultimi 30 giorni, calcolate sugli ostacoli
+  /// già in memoria (nessuna lettura in più). Si vede da zoom 13: più
+  /// lontano la mappa non è abbastanza dettagliata per leggerlo.
+  bool _showCoverageLayer = false;
+  static const double _coverageMinZoom = 13;
+  List<Obstacle>? _coverageSource;
+  DateTime? _coverageDay;
+  List<CoverageCell> _coverageCells = const [];
   bool _isLoadingParkings = false;
   List<DisabledParking> _layerParkings = [];
   Timer? _parkingDebounce;
@@ -505,8 +515,14 @@ class _MapScreenState extends State<MapScreen>
       if (_userGestures.contains(event.source)) _cameraAnimation?.stop();
       final moved =
           event.camera.center != _center || event.camera.zoom != _zoom;
+      // Lo strato «Copertura» compare e sparisce a zoom 13.
+      final coverageChanged =
+          _showCoverageLayer &&
+          (_zoom >= _coverageMinZoom) !=
+              (event.camera.zoom >= _coverageMinZoom);
       _center = event.camera.center;
       _zoom = event.camera.zoom;
+      if (coverageChanged) setState(() {});
       if (moved) _mapAnnouncer.cameraMoved();
       _onMapRotated(event);
     });
@@ -1427,6 +1443,35 @@ class _MapScreenState extends State<MapScreen>
       parkings: parkings,
       preferences: _routePrefs,
     );
+  }
+
+  // --- Strato «Copertura» -----------------------------------------------
+
+  /// Solo `setState`: le celle si calcolano dagli ostacoli già in memoria,
+  /// senza chiamare il servizio degli ostacoli.
+  void _toggleCoverageLayer() {
+    setState(() => _showCoverageLayer = !_showCoverageLayer);
+  }
+
+  /// Le celle da disegnare, ricalcolate solo se cambiano gli ostacoli in
+  /// memoria o il giorno (la finestra è di 30 giorni).
+  List<Polygon<Object>> _coveragePolygons() {
+    if (!_showCoverageLayer || _zoom < _coverageMinZoom) return const [];
+    final today = DateUtils.dateOnly(DateTime.now());
+    if (!identical(_allObstacles, _coverageSource) || _coverageDay != today) {
+      _coverageSource = _allObstacles;
+      _coverageDay = today;
+      _coverageCells = coverageCells(_allObstacles, DateTime.now());
+    }
+    return [
+      for (final cell in _coverageCells)
+        Polygon(
+          points: cell.corners,
+          color: AppPalette.tertiary.withValues(alpha: cell.level.opacity),
+          borderColor: AppPalette.tertiary.withValues(alpha: 0.35),
+          borderStrokeWidth: 1,
+        ),
+    ];
   }
 
   // --- Parcheggi per disabili sulla mappa ---------------------------------
@@ -3992,6 +4037,9 @@ class _MapScreenState extends State<MapScreen>
     final VoidCallback? onToggleParking = choosing != null
         ? null
         : _toggleParkingLayer;
+    final VoidCallback? onToggleCoverage = choosing != null
+        ? null
+        : _toggleCoverageLayer;
     // A voce si segnala anche durante la navigazione, senza mani.
     final VoidCallback? onVoiceReport =
         _speechInput.isSupported && choosing == null && Backend.userId != null
@@ -4008,6 +4056,7 @@ class _MapScreenState extends State<MapScreen>
             buttons:
                 1 +
                 (onToggleParking == null ? 0 : 1) +
+                (onToggleCoverage == null ? 0 : 1) +
                 (onReport == null ? 0 : 1) +
                 (onVoiceReport == null ? 0 : 1),
             bottomCardTop: _bottomCardTop,
@@ -4301,6 +4350,8 @@ class _MapScreenState extends State<MapScreen>
           onToggleParking: onToggleParking,
           showsParking: _showParkingLayer,
           isLoadingParking: _isLoadingParkings,
+          onToggleCoverage: onToggleCoverage,
+          showsCoverage: _showCoverageLayer,
           onVoiceReport: onVoiceReport,
           isListening: _isListening,
         ),
@@ -4646,6 +4697,10 @@ class _MapScreenState extends State<MapScreen>
         tileProvider: RouteTileProvider(_offlineRoute),
       ),
     ];
+
+    // Sotto i percorsi e i marcatori.
+    final coverage = _coveragePolygons();
+    if (coverage.isNotEmpty) layers.add(PolygonLayer(polygons: coverage));
 
     if (_routes.isNotEmpty) {
       final polylines = <Polyline<Object>>[
