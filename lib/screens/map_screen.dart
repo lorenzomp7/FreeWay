@@ -28,6 +28,7 @@ import '../services/guest_session.dart';
 import '../services/here_service.dart';
 import '../services/disabled_parking_service.dart';
 import '../services/contribution_log_service.dart';
+import '../services/data_coverage.dart';
 import '../services/entrance_report_service.dart';
 import '../services/geo_utils.dart';
 import '../services/geocoding_service.dart';
@@ -4429,6 +4430,7 @@ class _MapScreenState extends State<MapScreen>
             ignoredPreferencesText: _travelMode == TravelMode.walking
                 ? kStepsNotAvoidedText
                 : kIgnoredPreferencesText,
+            recentChecks: _recentChecks(),
           ),
         ),
       );
@@ -4594,6 +4596,34 @@ class _MapScreenState extends State<MapScreen>
       _marks = warningMapMarks(route);
     }
     return _marks;
+  }
+
+  // Controlli recenti lungo il percorso scelto (riga «Dati sul fondo …»):
+  // si ricalcolano solo se cambiano il percorso o gli ostacoli in memoria,
+  // non a ogni ricostruzione. Nessuna lettura di rete.
+  List<LatLng>? _checksPoints;
+  List<Obstacle>? _checksSource;
+  int _checks = 0;
+
+  /// Segnalazioni e conferme degli ultimi 30 giorni entro 30 m dal percorso
+  /// scelto; in auto solo dal parcheggio in poi (il tratto in sedia a
+  /// rotelle). `null` senza percorso scelto.
+  int? _recentChecks() {
+    if (_routes.isEmpty || _selectedRouteIndex >= _routes.length) return null;
+    final route = _routes[_selectedRouteIndex];
+    if (route.dataCoverage == null) return null;
+    if (!identical(route.points, _checksPoints) ||
+        !identical(_allObstacles, _checksSource)) {
+      _checksPoints = route.points;
+      _checksSource = _allObstacles;
+      final walk = route.usesCar
+          ? route.points.sublist(
+              math.min(route.driveEndIndex + 1, route.points.length),
+            )
+          : route.points;
+      _checks = recentChecksAlong(walk, _allObstacles, DateTime.now());
+    }
+    return _checks;
   }
 
   Widget _buildMap(BuildContext context) {

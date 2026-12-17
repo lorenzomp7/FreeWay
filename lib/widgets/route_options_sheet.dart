@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/route_option.dart';
 import '../models/transit.dart';
 import '../services/along_route_service.dart';
+import '../services/data_coverage.dart' show coverageText;
 import '../services/map_announcements.dart' show metersFromStartText;
 import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
@@ -55,6 +56,7 @@ class RouteOptionsSheet extends StatelessWidget {
     this.arrivalWarning,
     this.now,
     this.ignoredPreferencesText = kIgnoredPreferencesText,
+    this.recentChecks,
   });
 
   final List<RouteOption> routes;
@@ -107,6 +109,11 @@ class RouteOptionsSheet extends StatelessWidget {
   /// Avviso sotto le schede quando il percorso scelto non rispetta le
   /// opzioni ([RouteOption.ignoresPreferences]).
   final String ignoredPreferencesText;
+
+  /// Segnalazioni e conferme degli ultimi 30 giorni entro 30 m dal percorso
+  /// scelto, per la riga «Dati sul fondo per il … · … controlli recenti»;
+  /// `null` se non ancora calcolati (si legge «nessun controllo recente»).
+  final int? recentChecks;
 
   @override
   Widget build(BuildContext context) {
@@ -305,6 +312,14 @@ class RouteOptionsSheet extends StatelessWidget {
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].dataLevel != null)
               _DataSourceNote(route: routes[selectedIndex]),
+            if (selectedIndex < routes.length &&
+                routes[selectedIndex].dataCoverage != null)
+              CoverageNote(
+                text: coverageText(
+                  routes[selectedIndex].dataCoverage!,
+                  recentChecks ?? 0,
+                ),
+              ),
             // Come l'avviso delle indicazioni accessibili di Google Maps.
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
@@ -1115,6 +1130,37 @@ class _DataSourceNote extends StatelessWidget {
       child: Row(
         children: [
           Icon(Icons.dns_outlined, size: 13, color: colors.textTertiary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 11.5,
+                color: colors.textTertiary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// «Dati sul fondo per il 45% del tragitto · 3 controlli recenti»: quanto
+/// sono completi i dati del percorso scelto.
+class CoverageNote extends StatelessWidget {
+  const CoverageNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
+      child: Row(
+        children: [
+          Icon(Icons.fact_check_outlined, size: 13, color: colors.textTertiary),
           const SizedBox(width: 6),
           Expanded(
             child: Text(

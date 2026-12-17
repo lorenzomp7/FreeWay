@@ -697,4 +697,72 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('copertura dei dati nella scheda (voce 8)', () {
+    testWidgets('CoverageNote mostra il testo esatto', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: CoverageNote(
+              text: 'Dati sul fondo per il 45% del tragitto · '
+                  '3 controlli recenti',
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text(
+          'Dati sul fondo per il 45% del tragitto · 3 controlli recenti',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('la scheda la mostra solo per un percorso con la copertura', (
+      tester,
+    ) async {
+      final covered = route(
+        provider: 'openrouteservice',
+        level: RouteDataLevel.complete,
+        terrain: true,
+      )..dataCoverage = const RouteDataCoverage(surface: 0.45);
+      Widget sheet(RouteOption r, {int? checks}) => MaterialApp(
+        home: Scaffold(
+          body: RouteOptionsSheet(
+            routes: [r],
+            selectedIndex: 0,
+            onSelect: (_) {},
+            onStart: () {},
+            onClose: () {},
+            recentChecks: checks,
+          ),
+        ),
+      );
+      await tester.pumpWidget(sheet(covered, checks: 3));
+      expect(
+        find.text(
+          'Dati sul fondo per il 45% del tragitto · 3 controlli recenti',
+        ),
+        findsOneWidget,
+      );
+      // Senza il conteggio (ancora non calcolato): nessun controllo.
+      await tester.pumpWidget(sheet(covered));
+      expect(
+        find.text(
+          'Dati sul fondo per il 45% del tragitto · nessun controllo recente',
+        ),
+        findsOneWidget,
+      );
+      // Valhalla, OSRM, HERE: nessuna copertura, nessuna riga.
+      await tester.pumpWidget(
+        sheet(
+          route(provider: 'osrm', level: RouteDataLevel.unverified),
+          checks: 3,
+        ),
+      );
+      expect(find.textContaining('Dati sul fondo'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
