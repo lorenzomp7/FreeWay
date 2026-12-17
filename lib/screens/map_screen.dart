@@ -2504,13 +2504,42 @@ class _MapScreenState extends State<MapScreen>
       );
       return;
     }
-    final draft = preset ?? await showReportObstacleSheet(context);
-    if (draft == null || !mounted) return;
+    if (preset != null) {
+      // Tipo detto a voce: niente scheda, si invia direttamente.
+      await _submitReport(point, preset);
+      return;
+    }
+    // La scheda resta aperta finché la segnalazione non è inviata (o salvata
+    // sul telefono): se non parte si può riprovare senza ricompilarla.
+    await showReportObstacleSheet(
+      context,
+      onSubmit: (draft) => _submitReport(point, draft),
+    );
+  }
+
+  /// Motivo del rifiuto di una segnalazione, per «La segnalazione non è stata
+  /// accettata: …».
+  static String _rejectedReason(Object error) {
+    if (error is FirebaseException) {
+      return error.code == 'permission-denied'
+          ? "le regole del database l'hanno rifiutata (per esempio una "
+                'segnalazione meno di 30 s dopo l\'ultima)'
+          : error.message ?? error.code;
+    }
+    return error.toString();
+  }
+
+  /// Invia la segnalazione [draft] in [point]: controlla i duplicati e la
+  /// posizione e la salva. `true` se la scheda può chiudersi (inviata, salvata
+  /// sul telefono perché senza rete, o scelta un'altra strada); `false` se
+  /// non è partita e la scheda resta aperta.
+  Future<bool> _submitReport(LatLng point, ReportDraft draft) async {
+    if (!mounted) return true;
     final type = draft.type;
     final userId = Backend.userId;
     if (userId == null) {
       if (_isGuest) _askToSignIn();
-      return;
+      return true;
     }
 
     final duplicate = findDuplicate(_visibleDocs, point, type);
@@ -2524,57 +2553,83 @@ class _MapScreenState extends State<MapScreen>
         haversineDistance(duplicate.position, point),
         canConfirm: canConfirm,
       );
-      if (choice == null || !mounted) return;
+      if (choice == null || !mounted) return true;
       if (choice == DuplicateChoice.confirmExisting) {
         await _confirmObstacle(group, userId);
-        return;
+        return true;
       }
     }
 
     // Lontano dal punto scelto: la segnalazione resta «Segnalata da remoto»
     // finché qualcuno non la conferma sul posto.
     final remote = await _voteBand(point) == VoteBand.remote;
-    if (!mounted) return;
+    if (!mounted) return true;
     final before = _myContributions();
-    bool photoSaved;
+    final SaveWait saved;
     try {
-      // C'è un utente, quindi c'è anche il servizio dati.
-      photoSaved = await _obstacleService!.add(
-        point,
-        type,
-        userId,
-        photo: draft.photo,
-        impact: draft.impact,
-        remote: remote,
+      // C'è un utente, quindi c'è anche il servizio dati. Senza rete la
+      // conferma non arriva: dopo ObstacleService.confirmTimeout la
+      // segnalazione si dice salvata sul telefono.
+      saved = await ObstacleService.waitForSave(
+        _obstacleService!.add(
+          point,
+          type,
+          userId,
+          photo: draft.photo,
+          impact: draft.impact,
+          remote: remote,
+        ),
+        onLateError: (error) {
+          if (!mounted) return;
+          _showError(
+            'La segnalazione non è stata accettata: '
+            '${_rejectedReason(error)}',
+            Icons.error_outline_rounded,
+          );
+        },
       );
       _lastReportAt = DateTime.now();
+    } on ArgumentError catch (error) {
+      // Foto che ha ancora l'Exif: non è partito niente.
+      if (!mounted) return false;
+      _showError('${error.message}', Icons.error_outline_rounded);
+      return false;
     } on FirebaseException catch (error) {
-      if (!mounted) return;
+      if (!mounted) return false;
       _showError(
         error.code == 'permission-denied'
             ? 'Hai appena fatto una segnalazione: riprova tra qualche secondo.'
             : 'Non è stato possibile salvare la segnalazione. Riprova.',
         Icons.error_outline_rounded,
       );
-      return;
+      return false;
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return false;
       _showError(
         'Non è stato possibile salvare la segnalazione. Riprova.',
         Icons.error_outline_rounded,
       );
-      return;
+      return false;
     }
-    if (!mounted) return;
-    if (!photoSaved) {
+    if (!mounted) return true;
+    if (saved.queued) {
+      _showSnack(
+        'Segnalazione salvata sul telefono: verrà inviata quando torni online',
+        iconColor: AppColors.of(context).info,
+        icon: Icons.cloud_upload_outlined,
+      );
+      return true;
+    }
+    final photoProblem = saved.photoProblem;
+    if (photoProblem != null) {
       _showThanks(
-        'Ostacolo segnalato, ma la foto non è stata salvata. Grazie per il '
-        'contributo!',
+        'Ostacolo segnalato, ma la foto non è stata salvata: $photoProblem. '
+        'Grazie per il contributo!',
         before,
         iconColor: AppColors.of(context).warning,
         icon: Icons.no_photography_outlined,
       );
-      return;
+      return true;
     }
     if (remote) {
       _showThanks(
@@ -2589,9 +2644,10 @@ class _MapScreenState extends State<MapScreen>
         iconColor: AppColors.of(context).info,
         icon: Icons.info_outline_rounded,
       );
-      return;
+      return true;
     }
     _showThanks('Ostacolo segnalato. Grazie per il contributo!', before);
+    return true;
   }
 
   /// La posizione recente, se c'è, senza chiederne una nuova.
@@ -4658,6 +4714,7 @@ class _MapScreenState extends State<MapScreen>
                     icon: obstacle.icon,
                     count: obstacle.reporterCount,
                     label: obstacleMarkerLabel(obstacle, DateTime.now()),
+                    pending: obstacle.pending,
                     onTap: () => _openObstacle(obstacle),
                   ),
                 ),

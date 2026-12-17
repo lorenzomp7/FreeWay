@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
@@ -145,6 +147,127 @@ void main() {
     expect(find.text(typical), findsOneWidget);
     await send(tester);
     expect(draft?.impact, isNull);
+  });
+
+  group('invio con onSubmit', () {
+    /// Apre la scheda con un invio che si completa a mano.
+    Future<void> openWithSubmit(
+      WidgetTester tester,
+      ReportSubmit onSubmit,
+      void Function(ReportDraft?) result,
+    ) async {
+      tester.view.physicalSize = const Size(800, 2600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () async => result(
+                    await showReportObstacleSheet(
+                      context,
+                      onSubmit: onSubmit,
+                    ),
+                  ),
+                  child: const Text('apri'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('apri'));
+      await tester.pumpAndSettle();
+    }
+
+    FilledButton sendButton(WidgetTester tester) => tester.widget<FilledButton>(
+      find.byWidgetPredicate((w) => w is FilledButton),
+    );
+
+    OutlinedButton cancelButton(WidgetTester tester) =>
+        tester.widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, 'Annulla'),
+        );
+
+    testWidgets('durante l\'invio i pulsanti sono disattivati e c\'è «Invio…»', (
+      tester,
+    ) async {
+      final pending = Completer<bool>();
+      final sent = <ReportDraft>[];
+      await openWithSubmit(tester, (draft) {
+        sent.add(draft);
+        return pending.future;
+      }, (_) {});
+      await tester.tap(find.text(step));
+      await tester.pump();
+      expect(sendButton(tester).onPressed, isNotNull);
+      await tester.tap(find.text('Invia segnalazione'));
+      await tester.pump();
+
+      expect(find.text('Invio…'), findsOneWidget);
+      expect(find.text('Invia segnalazione'), findsNothing);
+      expect(sendButton(tester).onPressed, isNull);
+      expect(cancelButton(tester).onPressed, isNull);
+      // Un secondo tocco non manda niente.
+      await tester.tap(find.text('Invio…'), warnIfMissed: false);
+      await tester.pump();
+      expect(sent.map((d) => d.type), [step]);
+      pending.complete(true);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('onSubmit true chiude la scheda con la bozza', (tester) async {
+      ReportDraft? draft;
+      await openWithSubmit(tester, (_) async => true, (d) => draft = d);
+      await tester.tap(find.text(potholes));
+      await tester.pump();
+      await tester.tap(find.text('Invia segnalazione'));
+      await tester.pumpAndSettle();
+      expect(find.text('Segnala un ostacolo'), findsNothing);
+      expect(draft?.type, potholes);
+    });
+
+    testWidgets('onSubmit false lascia la scheda aperta e si può riprovare', (
+      tester,
+    ) async {
+      var calls = 0;
+      ReportDraft? draft;
+      await openWithSubmit(tester, (_) async => ++calls > 1, (d) => draft = d);
+      await tester.tap(find.text(step));
+      await tester.pump();
+      await tester.tap(find.text('Invia segnalazione'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Segnala un ostacolo'), findsOneWidget);
+      expect(
+        find.textContaining('La segnalazione non è stata inviata'),
+        findsOneWidget,
+      );
+      expect(find.text('Invia segnalazione'), findsOneWidget);
+      expect(sendButton(tester).onPressed, isNotNull);
+      expect(cancelButton(tester).onPressed, isNotNull);
+      expect(selected(tester, blocksLabel), isTrue, reason: 'scelte conservate');
+
+      await tester.tap(find.text('Invia segnalazione'));
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.text('Segnala un ostacolo'), findsNothing);
+      expect(draft?.type, step);
+    });
+
+    testWidgets('un errore in onSubmit conta come invio non riuscito', (
+      tester,
+    ) async {
+      await openWithSubmit(tester, (_) async => throw StateError('x'), (_) {});
+      await tester.tap(find.text(step));
+      await tester.pump();
+      await tester.tap(find.text('Invia segnalazione'));
+      await tester.pumpAndSettle();
+      expect(find.text('Segnala un ostacolo'), findsOneWidget);
+      expect(find.textContaining('non è stata inviata'), findsOneWidget);
+    });
   });
 
   test('initialImpactFor: blocca, rallenta o niente', () {

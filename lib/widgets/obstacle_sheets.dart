@@ -53,15 +53,22 @@ Future<Uint8List?> pickReportPhoto(ImageSource source) async {
   return cleaned;
 }
 
+/// Invia la segnalazione [draft]: `true` se è fatta (il foglio si chiude),
+/// `false` se non è partita (il foglio resta aperto e si può riprovare).
+typedef ReportSubmit = Future<bool> Function(ReportDraft draft);
+
 /// Chiede il tipo di ostacolo da segnalare e una foto facoltativa;
-/// restituisce `null` se annullato.
+/// restituisce `null` se annullato. Con [onSubmit] il foglio resta aperto
+/// durante l'invio («Invio…», pulsanti disattivati) e si chiude solo se
+/// [onSubmit] dà `true`; senza, si chiude subito con la bozza.
 Future<ReportDraft?> showReportObstacleSheet(
   BuildContext context, {
   PhotoPicker pickPhoto = pickReportPhoto,
+  ReportSubmit? onSubmit,
 }) {
   return showAppBottomSheet<ReportDraft>(
     context,
-    (_) => ReportObstacleSheet(pickPhoto: pickPhoto),
+    (_) => ReportObstacleSheet(pickPhoto: pickPhoto, onSubmit: onSubmit),
   );
 }
 
@@ -316,9 +323,16 @@ String timeAgo(DateTime date, {DateTime? now}) {
 }
 
 class ReportObstacleSheet extends StatefulWidget {
-  const ReportObstacleSheet({super.key, this.pickPhoto = pickReportPhoto});
+  const ReportObstacleSheet({
+    super.key,
+    this.pickPhoto = pickReportPhoto,
+    this.onSubmit,
+  });
 
   final PhotoPicker pickPhoto;
+
+  /// Vedi [showReportObstacleSheet]; `null`: si chiude subito con la bozza.
+  final ReportSubmit? onSubmit;
 
   @override
   State<ReportObstacleSheet> createState() => _ReportObstacleSheetState();
@@ -328,6 +342,13 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
   String? _selected;
   Uint8List? _photo;
   bool _pickingPhoto = false;
+
+  /// Invio in corso: i pulsanti sono disattivati finché [ReportSubmit] non
+  /// risponde.
+  bool _sending = false;
+
+  /// L'ultimo invio non è partito: il foglio dice di riprovare.
+  bool _sendFailed = false;
 
   /// Risposta a «Si passa?»: proposta dal tipo finché non la si tocca.
   ObstacleImpact? _impact;
@@ -394,6 +415,41 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
         ),
       ),
     );
+  }
+
+  Future<void> _submit() async {
+    final type = _selected;
+    if (type == null || _sending) return;
+    final draft = ReportDraft(
+      type,
+      photo: _photo,
+      // Solo una risposta data davvero.
+      impact: _impactTouched ? _impact : null,
+    );
+    final onSubmit = widget.onSubmit;
+    if (onSubmit == null) {
+      Navigator.of(context).pop(draft);
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _sendFailed = false;
+    });
+    var done = false;
+    try {
+      done = await onSubmit(draft);
+    } catch (_) {
+      done = false;
+    }
+    if (!mounted) return;
+    if (done) {
+      Navigator.of(context).pop(draft);
+    } else {
+      setState(() {
+        _sending = false;
+        _sendFailed = true;
+      });
+    }
   }
 
   Future<void> _addPhoto(ImageSource source) async {
@@ -543,66 +599,90 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
     }
     items.add(_photoSection(context, colors));
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: screen.height * 0.85),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Center(child: DragHandle()),
-          const SheetHeader(
-            title: 'Segnala un ostacolo',
-            subtitle: 'Cosa rende difficile il passaggio in questo punto?',
-            icon: Icons.report_problem_outlined,
-          ),
-          Flexible(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-              children: items,
+    return PopScope(
+      // Durante l'invio il foglio non si chiude con «indietro» o toccando fuori.
+      canPop: !_sending,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screen.height * 0.85),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Center(child: DragHandle()),
+            const SheetHeader(
+              title: 'Segnala un ostacolo',
+              subtitle: 'Cosa rende difficile il passaggio in questo punto?',
+              icon: Icons.report_problem_outlined,
             ),
-          ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              border: Border(top: BorderSide(color: colors.border)),
+            Flexible(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                children: items,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_selected != null) _impactQuestion(context, colors),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('Annulla'),
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                border: Border(top: BorderSide(color: colors.border)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_selected != null) _impactQuestion(context, colors),
+                  if (_sendFailed)
+                    Semantics(
+                      liveRegion: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'La segnalazione non è stata inviata. '
+                          'Riprova oppure annulla.',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.danger),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: _selected == null || _pickingPhoto
-                            ? null
-                            : () => Navigator.of(context).pop(
-                                ReportDraft(
-                                  _selected!,
-                                  photo: _photo,
-                                  // Solo una risposta data davvero.
-                                  impact: _impactTouched ? _impact : null,
-                                ),
-                              ),
-                        icon: const Icon(Icons.send_rounded, size: 18),
-                        label: const Text('Invia segnalazione'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _sending
+                              ? null
+                              : () => Navigator.of(context).pop(),
+                          child: const Text('Annulla'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Semantics(
+                          liveRegion: true,
+                          child: FilledButton.icon(
+                            onPressed: _selected == null ||
+                                    _pickingPhoto ||
+                                    _sending
+                                ? null
+                                : _submit,
+                            icon: Icon(
+                              _sending
+                                  ? Icons.hourglass_top_rounded
+                                  : Icons.send_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _sending ? 'Invio…' : 'Invia segnalazione',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
