@@ -566,6 +566,8 @@ class RoutingService {
       'instructions': true,
       'units': 'm',
       'extra_info': kOrsExtraInfo,
+      // Le quote di ogni punto per il profilo altimetrico: stessa chiamata.
+      'elevation': true,
       // OpenRouteService dà alternative solo tra due punti.
       if (alternatives && waypoints.length == 2)
         'alternative_routes': {
@@ -700,6 +702,7 @@ class RoutingService {
               ))
           .toList();
       if (points.length < 2) continue;
+      final elevations = _orsElevations(geometry['coordinates'] as List);
 
       final properties = feature['properties'] as Map<String, dynamic>;
       final summary =
@@ -739,6 +742,7 @@ class RoutingService {
         index: i,
       );
       route.provider = 'openrouteservice';
+      route.elevations = elevations;
       final extras = properties['extras'];
       if (extras is Map<String, dynamic>) {
         route
@@ -747,6 +751,17 @@ class RoutingService {
           ..hasTerrainData = true;
       }
       result.add(route);
+    }
+    return result;
+  }
+
+  /// Le quote (terza coordinata) di ogni punto; vuota se manca anche in un
+  /// solo punto.
+  static List<double> _orsElevations(List coordinates) {
+    final result = <double>[];
+    for (final c in coordinates) {
+      if (c is! List || c.length < 3 || c[2] is! num) return const [];
+      result.add((c[2] as num).toDouble());
     }
     return result;
   }

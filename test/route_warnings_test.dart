@@ -295,6 +295,7 @@ void main() {
     ).getRoutes(const LatLng(45.54, 10.22), const LatLng(45.54, 10.226), []);
 
     expect(body?['extra_info'], kOrsExtraInfo);
+    expect(body?['elevation'], isTrue);
     expect(routes.first.distance, 520);
     expect(routes.first.hasTerrainData, isTrue);
     expect(routes.first.warnings, isEmpty);
@@ -600,6 +601,82 @@ void main() {
         RouteWarningKind.steepUp,
       ]);
       expect(places.first.label, 'a 100 m: 10 m di gradini o scale');
+    });
+  });
+
+  group('quote di OpenRouteService (voce 7)', () {
+    Future<RouteOption> fetch(List<List<num>> coordinates) async {
+      final client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'type': 'FeatureCollection',
+            'features': [
+              {
+                'type': 'Feature',
+                'geometry': {'type': 'LineString', 'coordinates': coordinates},
+                'properties': {
+                  'summary': {'distance': 600, 'duration': 500},
+                  'segments': [],
+                  'extras': {
+                    'waytype': extra([
+                      [0, 2, 7],
+                    ]),
+                    'steepness': extra([
+                      [0, 2, 0],
+                    ]),
+                    'surface': extra([
+                      [0, 2, 3],
+                    ]),
+                  },
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final routes = await RoutingService(
+        client: client,
+        orsApiKey: 'k',
+      ).getRoutes(const LatLng(45.54, 10.22), const LatLng(45.54, 10.226), []);
+      return routes.first;
+    }
+
+    test('le quote si leggono se ci sono per ogni punto', () async {
+      final route = await fetch([
+        [10.2200, 45.5400, 100],
+        [10.2230, 45.5400, 105.5],
+        [10.2260, 45.5400, 103],
+      ]);
+      expect(route.points, hasLength(3));
+      expect(route.elevations, [100, 105.5, 103]);
+    });
+
+    test('senza la terza coordinata la lista è vuota', () async {
+      final route = await fetch([
+        [10.2200, 45.5400],
+        [10.2230, 45.5400],
+        [10.2260, 45.5400],
+      ]);
+      expect(route.elevations, isEmpty);
+    });
+
+    test('con una quota mancante la lista è vuota', () async {
+      final route = await fetch([
+        [10.2200, 45.5400, 100],
+        [10.2230, 45.5400],
+        [10.2260, 45.5400, 103],
+      ]);
+      expect(route.elevations, isEmpty);
+    });
+
+    test('withPace conserva le quote', () async {
+      final route = await fetch([
+        [10.2200, 45.5400, 100],
+        [10.2230, 45.5400, 105],
+        [10.2260, 45.5400, 103],
+      ]);
+      expect(route.withPace(0.75).elevations, [100, 105, 103]);
     });
   });
 }

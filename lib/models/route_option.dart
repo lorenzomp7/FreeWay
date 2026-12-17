@@ -387,6 +387,10 @@ class RouteOption {
   /// posizione (OpenRouteService; per Valhalla solo le scale).
   List<TerrainSpan> terrainSpans = const [];
 
+  /// Quota in metri di ogni punto di [points] (OpenRouteService con
+  /// `elevation`); vuota se il servizio non la dà.
+  List<double> elevations = const [];
+
   /// `true` se il servizio ha fornito pendenze e fondi stradali: senza questi
   /// dati (OSRM) l'assenza di avvisi non vuol dire che non ci siano difficoltà.
   bool hasTerrainData = false;
@@ -462,6 +466,7 @@ class RouteOption {
       ..label = label
       ..warnings = warnings
       ..terrainSpans = terrainSpans
+      ..elevations = elevations
       ..hasTerrainData = hasTerrainData
       ..ignoresPreferences = ignoresPreferences
       ..provider = provider

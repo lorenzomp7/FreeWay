@@ -476,6 +476,8 @@ void main() {
         [end.longitude, end.latitude],
       ]);
       expect(body['instructions'], isTrue);
+      // Le quote servono al profilo altimetrico (stessa chiamata, nessun costo).
+      expect(body['elevation'], isTrue);
       expect(body['alternative_routes'], isNotNull);
       final options = body['options'] as Map;
       expect(options['avoid_features'], ['steps']);
@@ -498,6 +500,10 @@ void main() {
       expect(
         RoutingService.orsRequestBody(const [start, end]),
         isNot(contains('options')),
+      );
+      expect(
+        RoutingService.orsRequestBody(const [start, end])['elevation'],
+        isTrue,
       );
     });
   });
