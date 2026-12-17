@@ -638,4 +638,63 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('profilo altimetrico nella scheda (voce 7)', () {
+    testWidgets('ElevationProfile ha un\'etichetta testuale', (tester) async {
+      final handle = tester.ensureSemantics();
+      const summary = ElevationSummary(
+        ascent: 12,
+        descent: 2,
+        min: 100,
+        max: 110,
+        samples: [(0, 100), (10, 105), (20, 103), (30, 110)],
+      );
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: ElevationProfile(summary: summary)),
+        ),
+      );
+      expect(find.text('Sale di 12 m · scende di 2 m'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Profilo altimetrico: sale di 12 m, scende di 2 m'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
+
+    testWidgets('la scheda mostra il profilo solo con le quote', (
+      tester,
+    ) async {
+      final withElevation = route(
+        provider: 'openrouteservice',
+        level: RouteDataLevel.complete,
+        terrain: true,
+      )..elevations = const [100, 110];
+      Widget sheet(RouteOption r) => MaterialApp(
+        home: Scaffold(
+          body: RouteOptionsSheet(
+            routes: [r],
+            selectedIndex: 0,
+            onSelect: (_) {},
+            onStart: () {},
+            onClose: () {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(sheet(withElevation));
+      expect(find.text('Sale di 10 m · scende di 0 m'), findsOneWidget);
+      await tester.pumpWidget(
+        sheet(
+          route(
+            provider: 'openrouteservice',
+            level: RouteDataLevel.complete,
+            terrain: true,
+          ),
+        ),
+      );
+      expect(find.textContaining('Sale di'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

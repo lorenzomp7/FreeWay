@@ -354,4 +354,43 @@ void main() {
       expect(obstacleShortName('Testo vecchio', plural: true), 'ostacoli');
     });
   });
+
+  group('profilo altimetrico', () {
+    test('salita, discesa, minimo e massimo', () {
+      final summary = elevationSummary(
+        [100, 105, 103, 110],
+        points.take(4).toList(),
+      )!;
+      expect(summary.ascent, 12);
+      expect(summary.descent, 2);
+      expect(summary.min, 100);
+      expect(summary.max, 110);
+      expect(summary.samples, hasLength(4));
+      expect(summary.samples.first.$1, 0);
+      expect(summary.samples.last.$1, closeTo(30, 1));
+      expect(summary.text, 'Sale di 12 m · scende di 2 m');
+      expect(
+        summary.semanticsLabel,
+        'Profilo altimetrico: sale di 12 m, scende di 2 m',
+      );
+    });
+
+    test('quote assenti o di lunghezza diversa: nessun profilo', () {
+      expect(elevationSummary(const [], points), isNull);
+      expect(elevationSummary([1, 2, 3], points), isNull);
+      expect(elevationSummary([5], [points.first]), isNull);
+    });
+
+    test('al massimo 60 campioni, con primo e ultimo punto', () {
+      final many = [
+        for (var i = 0; i < 500; i++) LatLng(45.54, 10.22 + i * 0.000128),
+      ];
+      final summary = elevationSummary([
+        for (var i = 0; i < 500; i++) i.toDouble(),
+      ], many)!;
+      expect(summary.samples.length, lessThanOrEqualTo(60));
+      expect(summary.samples.first.$2, 0);
+      expect(summary.samples.last.$2, 499);
+    });
+  });
 }
