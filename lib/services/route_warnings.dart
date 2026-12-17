@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/route_option.dart';
 import 'geo_utils.dart';
+import 'map_announcements.dart' show metersFromStartText;
 
 /// Dati aggiuntivi chiesti a OpenRouteService per ogni percorso.
 const List<String> kOrsExtraInfo = ['steepness', 'surface', 'waytype'];
@@ -60,6 +61,18 @@ int steepnessLowerBound(int cls) => switch (cls.abs()) {
   3 => 7,
   4 => 10,
   _ => 16,
+};
+
+/// Pendenza massima, in %, di una classe `steepness`; `null` per la classe
+/// ±5, che non ha limite («oltre il 16%»).
+@visibleForTesting
+int? steepnessUpperBound(int cls) => switch (cls.abs()) {
+  0 => 0,
+  1 => 4,
+  2 => 7,
+  3 => 10,
+  4 => 16,
+  _ => null,
 };
 
 /// `true` se la classe [cls] (positiva in salita, negativa in discesa)
@@ -329,4 +342,124 @@ double _length(List<LatLng> points, int from, int to) {
     meters += haversineDistance(points[i], points[i + 1]);
   }
   return meters;
+}
+
+/// Un punto dell'elenco «a 350 m: …»: un tratto o una posizione di un avviso.
+@immutable
+class WarningPlace {
+  const WarningPlace(this.warning, this.along, this.segment);
+
+  final RouteWarning warning;
+
+  /// Metri dalla partenza (inizio del tratto o posizione).
+  final double along;
+
+  /// Il tratto; `null` per gli avvisi che hanno solo una posizione.
+  final WarningSegment? segment;
+
+  /// Testo a schermo, per esempio «a 350 m: 40 m di salita al 7–10%».
+  String get label => segment == null
+      ? warningPositionLabel(warning, along)
+      : warningSegmentLabel(warning, segment!);
+
+  /// Testo per il lettore di schermo, senza trattini.
+  String get semantics => segment == null
+      ? warningPositionSemantics(warning, along)
+      : warningSegmentSemantics(warning, segment!);
+}
+
+/// I tratti e le posizioni di tutti gli [warnings], in ordine di distanza
+/// dalla partenza (a parità, l'ordine degli avvisi).
+List<WarningPlace> warningPlaces(List<RouteWarning> warnings) {
+  final places = <WarningPlace>[
+    for (final warning in warnings) ...[
+      for (final segment in warning.segments)
+        WarningPlace(warning, segment.from, segment),
+      for (final along in warning.positions) WarningPlace(warning, along, null),
+    ],
+  ];
+  // Il sort di Dart non è stabile: l'indice rende l'ordine ripetibile.
+  final order = {for (var i = 0; i < places.length; i++) places[i]: i};
+  places.sort((a, b) {
+    final byAlong = a.along.compareTo(b.along);
+    return byAlong != 0 ? byAlong : order[a]!.compareTo(order[b]!);
+  });
+  return places;
+}
+
+String _lengthText(double meters) => meters >= 1000
+    ? '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km'
+    : '${(meters / 5).ceil() * 5} m';
+
+String _slopeRange(int cls, {required bool spoken}) {
+  final lower = steepnessLowerBound(cls);
+  final upper = steepnessUpperBound(cls);
+  if (upper == null) return 'oltre il $lower%';
+  return spoken ? 'dal $lower al $upper%' : 'al $lower–$upper%';
+}
+
+/// «a 350 m: 40 m di salita al 7–10%».
+String warningSegmentLabel(RouteWarning warning, WarningSegment segment) {
+  final what = switch (warning.kind) {
+    RouteWarningKind.steps => 'gradini o scale',
+    RouteWarningKind.construction => 'tratto in costruzione',
+    RouteWarningKind.steepUp => 'salita ${_slopeRange(segment.value, spoken: false)}',
+    RouteWarningKind.steepDown =>
+      'discesa ${_slopeRange(segment.value, spoken: false)}',
+    RouteWarningKind.moderateSlope =>
+      '${segment.value < 0 ? 'discesa' : 'salita'} '
+          '${_slopeRange(segment.value, spoken: false)}',
+    RouteWarningKind.roughSurface =>
+      'fondo sconnesso (${roughSurfaceName(segment.value) ?? warning.detail})',
+    _ => warning.shortLabel.toLowerCase(),
+  };
+  return 'a ${metersFromStartText(segment.from)}: '
+      '${_lengthText(segment.meters)} di $what';
+}
+
+/// Per il lettore di schermo: «Salita ripida a 350 m dalla partenza, per
+/// 40 m, dal 7 al 10%».
+String warningSegmentSemantics(RouteWarning warning, WarningSegment segment) {
+  final where = 'a ${metersFromStartText(segment.from)} dalla partenza, '
+      'per ${_lengthText(segment.meters)}';
+  return switch (warning.kind) {
+    RouteWarningKind.steps => 'Gradini o scale $where',
+    RouteWarningKind.construction => 'Tratto in costruzione $where',
+    RouteWarningKind.steepUp =>
+      'Salita ripida $where, ${_slopeRange(segment.value, spoken: true)}',
+    RouteWarningKind.steepDown =>
+      'Discesa ripida $where, ${_slopeRange(segment.value, spoken: true)}',
+    RouteWarningKind.moderateSlope =>
+      '${segment.value < 0 ? 'Discesa' : 'Salita'} $where, '
+          '${_slopeRange(segment.value, spoken: true)}',
+    RouteWarningKind.roughSurface =>
+      'Fondo sconnesso '
+          '(${roughSurfaceName(segment.value) ?? warning.detail}) $where',
+    _ => '${warning.shortLabel} $where',
+  };
+}
+
+/// «a 120 m: cordolo da scendere di 4 cm» (cordoli e cantieri, che hanno
+/// solo una posizione).
+String warningPositionLabel(RouteWarning warning, double along) {
+  final what = switch (warning.kind) {
+    RouteWarningKind.highKerb => 'cordolo ${warning.detail}'.trim(),
+    RouteWarningKind.roadIncident => 'cantiere o chiusura stradale',
+    _ => warning.shortLabel.toLowerCase(),
+  };
+  return 'a ${metersFromStartText(along)}: $what';
+}
+
+/// Per il lettore di schermo: «Cordolo da scendere di 4 cm a 120 m dalla
+/// partenza».
+String warningPositionSemantics(RouteWarning warning, double along) {
+  final where = 'a ${metersFromStartText(along)} dalla partenza';
+  return switch (warning.kind) {
+    RouteWarningKind.highKerb => 'Cordolo ${warning.detail} $where'.replaceAll(
+      '  ',
+      ' ',
+    ),
+    RouteWarningKind.roadIncident => 'Cantiere o chiusura stradale $where',
+    _ => '${warning.shortLabel} $where',
+  };
 }

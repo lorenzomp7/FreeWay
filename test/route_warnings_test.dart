@@ -435,4 +435,171 @@ void main() {
       expect(kerb.shifted(500, 30).positions, [120]);
     });
   });
+
+  group('etichette dei tratti (voce 7)', () {
+    test('salita: «a 350 m: 40 m di salita al 7–10%»', () {
+      const warning = RouteWarning(RouteWarningKind.steepUp, 40);
+      const segment = WarningSegment(
+        fromIndex: 1,
+        toIndex: 5,
+        from: 350,
+        to: 390,
+        value: 3,
+      );
+      expect(
+        warningSegmentLabel(warning, segment),
+        'a 350 m: 40 m di salita al 7–10%',
+      );
+      expect(
+        warningSegmentSemantics(warning, segment),
+        'Salita ripida a 350 m dalla partenza, per 40 m, dal 7 al 10%',
+      );
+    });
+
+    test('discesa e classe più alta', () {
+      const warning = RouteWarning(RouteWarningKind.steepDown, 60);
+      const segment = WarningSegment(
+        fromIndex: 0,
+        toIndex: 3,
+        from: 1200,
+        to: 1260,
+        value: -5,
+      );
+      expect(
+        warningSegmentLabel(warning, segment),
+        'a 1,2 km: 60 m di discesa oltre il 16%',
+      );
+      expect(
+        warningSegmentSemantics(warning, segment),
+        'Discesa ripida a 1,2 km dalla partenza, per 60 m, oltre il 16%',
+      );
+    });
+
+    test('pendenza entro i limiti: salita o discesa dal segno', () {
+      const warning = RouteWarning(RouteWarningKind.moderateSlope, 40);
+      const up = WarningSegment(
+        fromIndex: 0,
+        toIndex: 2,
+        from: 100,
+        to: 140,
+        value: 2,
+      );
+      const down = WarningSegment(
+        fromIndex: 0,
+        toIndex: 2,
+        from: 100,
+        to: 140,
+        value: -2,
+      );
+      expect(
+        warningSegmentLabel(warning, up),
+        'a 100 m: 40 m di salita al 4–7%',
+      );
+      expect(
+        warningSegmentLabel(warning, down),
+        'a 100 m: 40 m di discesa al 4–7%',
+      );
+    });
+
+    test('fondo sconnesso e gradini', () {
+      const rough = RouteWarning(RouteWarningKind.roughSurface, 20);
+      const gravel = WarningSegment(
+        fromIndex: 0,
+        toIndex: 2,
+        from: 100,
+        to: 120,
+        value: 10,
+      );
+      expect(
+        warningSegmentLabel(rough, gravel),
+        'a 100 m: 20 m di fondo sconnesso (ghiaia)',
+      );
+      const steps = RouteWarning(RouteWarningKind.steps, 10);
+      const stairs = WarningSegment(
+        fromIndex: 0,
+        toIndex: 1,
+        from: 20,
+        to: 30,
+      );
+      expect(
+        warningSegmentLabel(steps, stairs),
+        'a 20 m: 10 m di gradini o scale',
+      );
+      expect(
+        warningSegmentSemantics(steps, stairs),
+        'Gradini o scale a 20 m dalla partenza, per 10 m',
+      );
+    });
+
+    test('lavori e lunghezze sopra il chilometro', () {
+      const warning = RouteWarning(RouteWarningKind.construction, 1500);
+      const segment = WarningSegment(
+        fromIndex: 0,
+        toIndex: 9,
+        from: 0,
+        to: 1500,
+      );
+      expect(
+        warningSegmentLabel(warning, segment),
+        'a 0 m: 1,5 km di tratto in costruzione',
+      );
+    });
+
+    test('cordoli e cantieri hanno solo la posizione', () {
+      const kerb = RouteWarning(
+        RouteWarningKind.highKerb,
+        0,
+        detail: 'da scendere di 4 cm',
+        count: 1,
+        limit: '3 cm',
+        positions: [120],
+      );
+      expect(warningPositionLabel(kerb, 120), 'a 120 m: cordolo da scendere di 4 cm');
+      expect(
+        warningPositionSemantics(kerb, 120),
+        'Cordolo da scendere di 4 cm a 120 m dalla partenza',
+      );
+      const incident = RouteWarning(
+        RouteWarningKind.roadIncident,
+        0,
+        count: 1,
+        positions: [800],
+      );
+      expect(
+        warningPositionLabel(incident, 800),
+        'a 800 m: cantiere o chiusura stradale',
+      );
+    });
+
+    test('warningPlaces ordina per distanza dalla partenza', () {
+      const up = RouteWarning(
+        RouteWarningKind.steepUp,
+        40,
+        segments: [
+          WarningSegment(fromIndex: 0, toIndex: 4, from: 350, to: 390, value: 3),
+        ],
+      );
+      const steps = RouteWarning(
+        RouteWarningKind.steps,
+        10,
+        segments: [
+          WarningSegment(fromIndex: 0, toIndex: 1, from: 100, to: 110),
+        ],
+      );
+      const kerb = RouteWarning(
+        RouteWarningKind.highKerb,
+        0,
+        detail: 'da salire di 5 cm',
+        positions: [200],
+      );
+      final places = warningPlaces([up, steps, kerb]);
+      expect(places.map((p) => p.along), [100, 200, 350]);
+      expect(places.map((p) => p.warning.kind), [
+        RouteWarningKind.steps,
+        RouteWarningKind.highKerb,
+        RouteWarningKind.steepUp,
+      ]);
+      expect(places.first.label, 'a 100 m: 10 m di gradini o scale');
+    });
+  });
 }
