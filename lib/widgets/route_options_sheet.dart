@@ -10,6 +10,8 @@ import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
 import '../services/route_cost.dart';
 import '../services/route_cost_tuning.dart';
+import '../services/route_explain.dart'
+    show DetourExplanation, detourExplanation;
 import '../services/route_warnings.dart'
     show WarningPlace, warningPlaces;
 import '../services/transit_service.dart' show TransitService;
@@ -120,6 +122,9 @@ class RouteOptionsSheet extends StatelessWidget {
     final explanation = scored == null || scored.dataLevel == null
         ? null
         : costExplanation(scored, routes);
+    // Il consigliato confrontato col più corto: in aggiunta alla riga dei
+    // minuti in più, che lo confronta col più veloce.
+    final detour = scored == null ? null : detourExplanation(scored, routes);
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
@@ -284,6 +289,7 @@ class RouteOptionsSheet extends StatelessWidget {
                 ),
               ),
             if (explanation != null) CostExplanationNote(text: explanation),
+            if (detour != null) DetourBox(detour: detour),
             if (selectedIndex < routes.length &&
                 routes[selectedIndex].warnings.isNotEmpty)
               RouteWarningsList(warnings: routes[selectedIndex].warnings),
@@ -836,6 +842,60 @@ class CostExplanationNote extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Il riquadro «Più lungo di 300 m per evitare: gradino in Via Roma, 2 auto
+/// sul marciapiede»: perché il percorso consigliato è più lungo del più
+/// corto. Il lettore di schermo lo legge come testo, senza annunciarlo da
+/// solo quando cambia.
+class DetourBox extends StatelessWidget {
+  const DetourBox({super.key, required this.detour});
+
+  final DetourExplanation detour;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
+      child: Semantics(
+        label: detour.text,
+        excludeSemantics: true,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: colors.surfaceElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.straighten_rounded,
+                  size: 14,
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  detour.text,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

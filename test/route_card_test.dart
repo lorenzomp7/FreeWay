@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/services/route_explain.dart';
 import 'package:freeway/theme/app_theme.dart';
 import 'package:freeway/widgets/route_options_sheet.dart';
 import 'package:latlong2/latlong.dart';
@@ -568,6 +569,73 @@ void main() {
         findsNothing,
       );
       handle.dispose();
+    });
+  });
+
+  group('riquadro «Più lungo di … per evitare» (voce 7)', () {
+    testWidgets('DetourBox mostra e legge il testo', (tester) async {
+      final handle = tester.ensureSemantics();
+      const detour = DetourExplanation(
+        extraMeters: 300,
+        avoided: ['gradino in Via Roma', '2 auto sul marciapiede'],
+      );
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: DetourBox(detour: detour)),
+        ),
+      );
+      const text =
+          'Più lungo di 300 m per evitare: gradino in Via Roma, '
+          '2 auto sul marciapiede';
+      expect(find.text(text), findsOneWidget);
+      expect(find.bySemanticsLabel(text), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
+
+    testWidgets('nella scheda compare insieme a «+4 min per evitare»', (
+      tester,
+    ) async {
+      final step = Obstacle(
+        id: 'g',
+        position: const LatLng(45.54, 10.223),
+        type: 'Gradino che rende impossibile il passaggio',
+      );
+      RouteOption option(double meters, double seconds) => RouteOption(
+        points: const [LatLng(45.54, 10.22), LatLng(45.54, 10.226)],
+        distance: meters,
+        duration: seconds,
+        steps: const [],
+        index: 0,
+      )..dataLevel = RouteDataLevel.complete;
+      final avoiding = option(690, 621)
+        ..label = 'Consigliato'
+        ..isRecommended = true;
+      final shortest = option(470, 423)
+        ..obstaclesOnRoute = [ObstacleOnRoute(step, 235, 1, blocks: true)]
+        ..obstacleCount = 1
+        ..blockingCount = 1;
+      Widget sheet(int selected) => MaterialApp(
+        home: Scaffold(
+          body: RouteOptionsSheet(
+            routes: [avoiding, shortest],
+            selectedIndex: selected,
+            onSelect: (_) {},
+            onStart: () {},
+            onClose: () {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(sheet(0));
+      expect(find.text('+4 min per evitare 1 ostacolo'), findsOneWidget);
+      expect(
+        find.text('Più lungo di 220 m per evitare: gradino'),
+        findsOneWidget,
+      );
+      // Sul percorso più corto non c'è niente da spiegare.
+      await tester.pumpWidget(sheet(1));
+      expect(find.textContaining('Più lungo di'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }
