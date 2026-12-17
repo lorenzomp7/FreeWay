@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/obstacle.dart';
 import 'geo_utils.dart';
+import 'photo_api.dart';
 import 'photo_privacy.dart';
 import 'vote_band.dart';
 
@@ -18,11 +19,20 @@ typedef SaveAttempt = ({bool photo, bool impact, bool remote});
 /// Tipo di voto su una segnalazione.
 enum VoteKind { confirm, notThere, pass, thank, resolve }
 
+/// Esito dell'attesa di [ObstacleService.waitForSave]: [queued] se dopo
+/// [ObstacleService.confirmTimeout] il server non aveva ancora confermato (la
+/// segnalazione è salvata sul telefono e partirà quando c'è la rete);
+/// [photoProblem] è il motivo per cui la foto non è stata salvata, se è
+/// successo entro l'attesa.
+typedef SaveWait = ({bool queued, String? photoProblem});
+
 /// Lettura e scrittura delle segnalazioni condivise su Firestore.
 class ObstacleService {
-  ObstacleService(this._firestore);
+  ObstacleService(this._firestore, {PhotoApi? photos})
+    : _photoApi = photos ?? PhotoApi();
 
   final FirebaseFirestore _firestore;
+  final PhotoApi _photoApi;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
 
   CollectionReference<Map<String, dynamic>> get _collection =>
@@ -32,7 +42,8 @@ class ObstacleService {
   void listen(void Function(List<Obstacle> obstacles) onChanged) {
     _subscription = _collection
         .orderBy('timestamp', descending: true)
-        .snapshots()
+        // Anche i cambi di stato «in attesa di invio» → confermata.
+        .snapshots(includeMetadataChanges: true)
         .listen((snapshot) {
       onChanged(snapshot.docs.map(Obstacle.fromDoc).toList());
     });
@@ -57,8 +68,12 @@ class ObstacleService {
   /// La foto [bytes] è abbastanza piccola per essere inviata.
   static bool photoFits(Uint8List bytes) => bytes.length <= maxPhotoBytes;
 
-  /// Foto di una segnalazione, o `null` se non c'è o non si riesce a leggere.
-  Future<Uint8List?> loadPhoto(String id) async {
+  /// Foto di [obstacle], o `null` se non c'è o non si riesce a leggere: le
+  /// foto nuove (`photoFile`) stanno sul server delle foto, le vecchie in
+  /// `foto/{id}` su Firestore.
+  Future<Uint8List?> loadPhoto(Obstacle obstacle) async {
+    if (obstacle.photoFile != null) return _photoApi.download(obstacle.id);
+    final id = obstacle.id;
     try {
       final snapshot = await _photos.doc(id).get();
       final data = snapshot.data()?['data'];
@@ -105,9 +120,18 @@ class ObstacleService {
   /// originale. Con le regole nuove anche questo secondo tentativo viene
   /// rifiutato, quindi il limite di frequenza resta valido.
   ///
-  /// Con [photo] la foto va in `foto/{id}` nella stessa scrittura. Se le
-  /// regole pubblicate non conoscono ancora le foto, la segnalazione si salva
-  /// senza e il risultato è `false`; altrimenti `true`.
+  /// Una [photo] (già ripulita da `cleanPhoto`: se ha ancora l'Exif si
+  /// lancia un [ArgumentError] prima di ogni scrittura) non va più in
+  /// `foto/{id}`: la segnalazione si salva senza foto e, dopo la conferma del
+  /// server, la foto parte verso il server delle foto, che la attacca alla
+  /// segnalazione. Il risultato è `null` se la foto è stata salvata (o non
+  /// c'era), altrimenti il motivo per cui non è stata salvata.
+  ///
+  /// Senza rete la scrittura resta in coda sul telefono e il Future non
+  /// finisce finché il server non risponde: [waitForSave] aspetta al massimo
+  /// [confirmTimeout]. Se intanto è passato [confirmTimeout] e le regole
+  /// rifiutano la scrittura, l'errore arriva così com'è, senza i tentativi di
+  /// ripiego (la segnalazione compare già sulla mappa del telefono).
   ///
   /// Con [impact] (la risposta a «Si passa?») si salva anche il campo
   /// `impact`; se le regole pubblicate non lo conoscono ancora, la
@@ -116,7 +140,7 @@ class ObstacleService {
   /// conoscono ancora, la segnalazione si salva senza. I tentativi, finché
   /// le regole rifiutano: tutto, senza «da remoto», solo foto, solo
   /// risposta, nessuna delle due, formato originale.
-  Future<bool> add(
+  Future<String?> add(
     LatLng position,
     String type,
     String userId, {
@@ -164,18 +188,71 @@ class ObstacleService {
       return batch;
     }
 
-    return saveWithFallback(
-      photo: photo != null,
-      impact: hasImpact,
-      remote: remote,
-      commit: (attempt) => combined(
-        withPhoto: attempt.photo,
-        withImpact: attempt.impact,
-        withRemote: attempt.remote,
-      ).commit(),
-      legacy: () =>
-          doc.set(reportData(position, type, userId, withCategory: false)),
+    // Oltre confirmTimeout senza risposta la scrittura è in coda sul telefono:
+    // un rifiuto delle regole non fa ripartire i tentativi di ripiego.
+    var queued = false;
+    final timer = Timer(confirmTimeout, () => queued = true);
+    try {
+      await saveWithFallback(
+        photo: false,
+        impact: hasImpact,
+        remote: remote,
+        stopFallback: () => queued,
+        commit: (attempt) => combined(
+          withPhoto: attempt.photo,
+          withImpact: attempt.impact,
+          withRemote: attempt.remote,
+        ).commit(),
+        legacy: () =>
+            doc.set(reportData(position, type, userId, withCategory: false)),
+      );
+    } finally {
+      timer.cancel();
+    }
+    if (photo == null) return null;
+    return _photoApi.upload(doc.id, photo);
+  }
+
+  /// Dopo quanto tempo senza conferma del server una segnalazione si dice
+  /// «salvata sul telefono» (senza rete la conferma non arriva).
+  static const Duration confirmTimeout = Duration(seconds: 5);
+
+  /// Aspetta il salvataggio [save] (il Future di [add]) al massimo [timeout].
+  /// Se il server conferma prima, restituisce `queued: false` e il motivo per
+  /// cui la foto non è stata salvata (`null` se è andata bene); un errore
+  /// arrivato prima si rilancia. Se invece passa [timeout] restituisce subito
+  /// `queued: true` e chiama [onQueued]: la segnalazione è in coda sul
+  /// telefono. Un errore che arriva dopo (per esempio le regole la rifiutano
+  /// quando torna la rete) va a [onLateError].
+  static Future<SaveWait> waitForSave(
+    Future<String?> save, {
+    Duration timeout = confirmTimeout,
+    void Function()? onQueued,
+    void Function(Object error)? onLateError,
+  }) {
+    final result = Completer<SaveWait>();
+    var timedOut = false;
+    final timer = Timer(timeout, () {
+      timedOut = true;
+      onQueued?.call();
+      result.complete((queued: true, photoProblem: null));
+    });
+    save.then(
+      (photoProblem) {
+        if (timedOut) return;
+        timer.cancel();
+        result.complete((queued: false, photoProblem: photoProblem));
+      },
+      onError: (Object error, StackTrace stack) {
+        if (timedOut) {
+          onLateError?.call(error);
+          return;
+        }
+        timer.cancel();
+        result.completeError(error, stack);
+      },
     );
+    return result.future;
   }
 
   /// I tentativi di salvataggio, dal più completo: tutto (anche «da
@@ -198,13 +275,15 @@ class ObstacleService {
   /// Prova i [saveAttempts] con [commit] finché le regole pubblicate li
   /// rifiutano (`permission-denied`); se li rifiutano tutti salva con
   /// [legacy] nel formato originale. Ogni altro errore passa al chiamante.
-  /// Restituisce `false` solo se c'era una foto ([photo]) e non è stata
-  /// salvata.
+  /// Con [stopFallback] che restituisce `true` un `permission-denied` passa al
+  /// chiamante senza altri tentativi. Restituisce `false` solo se c'era una
+  /// foto ([photo]) e non è stata salvata.
   @visibleForTesting
   static Future<bool> saveWithFallback({
     required bool photo,
     required bool impact,
     bool remote = false,
+    bool Function()? stopFallback,
     required Future<void> Function(SaveAttempt attempt) commit,
     required Future<void> Function() legacy,
   }) async {
@@ -218,6 +297,7 @@ class ObstacleService {
         return !photo || attempt.photo;
       } on FirebaseException catch (error) {
         if (error.code != 'permission-denied') rethrow;
+        if (stopFallback?.call() ?? false) rethrow;
       }
     }
     await legacy();

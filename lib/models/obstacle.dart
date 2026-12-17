@@ -197,6 +197,8 @@ class Obstacle {
     this.photoHidden = false,
     this.photoFlagRegistered = false,
     this.photoReview,
+    this.photoFile,
+    this.pending = false,
   }) : _storedCategory = category;
 
   /// Più segnalazioni dello stesso problema raggruppate in lettura (vedi
@@ -282,6 +284,8 @@ class Obstacle {
       photoHidden: photo?.photoHidden ?? false,
       photoFlagRegistered: photo?.photoFlagRegistered ?? false,
       photoReview: photo?.photoReview,
+      photoFile: photo?.photoFile,
+      pending: docs.any((d) => d.pending),
       members: List.unmodifiable(docs),
     );
   }
@@ -370,6 +374,15 @@ class Obstacle {
   /// `'rimossa'`.
   final String? photoReview;
 
+  /// Nome del file della foto sul server delle foto (campo `foto.file`);
+  /// `null` per le foto vecchie, che stanno in `foto/{id}` su Firestore.
+  final String? photoFile;
+
+  /// Scritta sul telefono ma non ancora confermata dal server (per esempio
+  /// senza rete): l'app la mostra «In attesa di invio». Un gruppo lo è se
+  /// almeno una delle sue segnalazioni lo è.
+  final bool pending;
+
   final String? _storedCategory;
 
   /// Le segnalazioni raggruppate in questo ostacolo; vuoto per una
@@ -432,10 +445,18 @@ class Obstacle {
   ];
 
   factory Obstacle.fromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    return Obstacle.fromMap(doc.id, doc.data());
+    return Obstacle.fromMap(
+      doc.id,
+      doc.data(),
+      pending: doc.metadata.hasPendingWrites,
+    );
   }
 
-  factory Obstacle.fromMap(String id, Map<String, dynamic> data) {
+  factory Obstacle.fromMap(
+    String id,
+    Map<String, dynamic> data, {
+    bool pending = false,
+  }) {
     final timestamp = data['timestamp'];
     final confirmed = data['lastConfirmedAt'];
     final notThere = data['lastNotThereAt'];
@@ -482,6 +503,11 @@ class Obstacle {
           review,
         _ => null,
       },
+      photoFile: switch (data['foto']) {
+        {'file': final String file} when file.isNotEmpty => file,
+        _ => null,
+      },
+      pending: pending,
     );
   }
 

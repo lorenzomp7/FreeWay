@@ -66,7 +66,7 @@ Future<ReportDraft?> showReportObstacleSheet(
 }
 
 /// Carica la foto di una segnalazione.
-typedef PhotoLoader = Future<Uint8List?> Function(String obstacleId);
+typedef PhotoLoader = Future<Uint8List?> Function(Obstacle obstacle);
 
 /// Azione scelta nella scheda di un ostacolo.
 enum ObstacleAction {
@@ -841,7 +841,7 @@ class ObstacleDetailsSheet extends StatelessWidget {
                             if (photoHiddenForMe)
                               const HiddenPhotoPlaceholder()
                             else ...[
-                              ObstaclePhoto(load: () => loadPhoto!(photoDoc.id)),
+                              ObstaclePhoto(load: () => loadPhoto!(photoDoc)),
                               if (photoDoc.photoHidden)
                                 _infoRow(
                                   context,
@@ -856,6 +856,12 @@ class ObstacleDetailsSheet extends StatelessWidget {
                             const SizedBox(height: 12),
                           ],
                           Text(obstacle.type, style: textTheme.titleMedium),
+                          if (obstacle.pending)
+                            _infoRow(
+                              context,
+                              Icons.cloud_upload_outlined,
+                              'In attesa di invio',
+                            ),
                           if (obstacle.reporterCount >= 2)
                             _infoRow(
                               context,

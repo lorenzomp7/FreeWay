@@ -1047,11 +1047,17 @@ class ObstacleMarker extends StatelessWidget {
     required this.onTap,
     this.label = 'Ostacolo',
     this.count = 1,
+    this.pending = false,
   });
 
   final Color color;
   final IconData icon;
   final VoidCallback onTap;
+
+  /// Scritta sul telefono ma non ancora confermata dal server: una piccola
+  /// nuvola in basso a destra (ferma, senza animazioni) e la voce «in attesa
+  /// di invio» per i lettori di schermo.
+  final bool pending;
 
   /// Descrizione letta dai lettori di schermo.
   final String label;
@@ -1064,7 +1070,7 @@ class ObstacleMarker extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: label,
+      label: pending ? '$label, in attesa di invio' : label,
       hint: 'Apri i dettagli',
       onTap: onTap,
       excludeSemantics: true,
@@ -1092,6 +1098,25 @@ class ObstacleMarker extends StatelessWidget {
               alignment: Alignment.center,
               children: [
                 Icon(icon, color: Colors.white, size: 16),
+                if (pending)
+                  Positioned(
+                    bottom: -8,
+                    right: -8,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: color, width: 1.5),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.cloud_upload_outlined,
+                        color: color,
+                        size: 10,
+                      ),
+                    ),
+                  ),
                 if (count >= 2)
                   Positioned(
                     top: -9,

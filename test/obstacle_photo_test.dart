@@ -44,6 +44,44 @@ void main() {
     );
   });
 
+  test('photoFile si legge da foto.file; le foto vecchie non ce l\'hanno', () {
+    final data = {
+      'lat': 45.5,
+      'lng': 10.2,
+      'type': 'Gradino',
+      'hasPhoto': true,
+    };
+    final fresh = Obstacle.fromMap('a', {
+      ...data,
+      'foto': {'file': 'a.jpg', 'larghezza': 1280, 'altezza': 853},
+    });
+    expect(fresh.photoFile, 'a.jpg');
+    expect(Obstacle.fromMap('b', data).photoFile, isNull);
+    expect(Obstacle.fromMap('c', {...data, 'foto': 'strano'}).photoFile, isNull);
+    expect(
+      Obstacle.fromMap('d', {
+        ...data,
+        'foto': {'larghezza': 10},
+      }).photoFile,
+      isNull,
+    );
+  });
+
+  test('pending: da solo, e un gruppo lo è se lo è un qualunque documento', () {
+    Obstacle make(String id, {bool pending = false}) => Obstacle.fromMap(
+      id,
+      {'lat': 45.5, 'lng': 10.2, 'type': 'Gradino'},
+      pending: pending,
+    );
+    expect(make('a').pending, isFalse);
+    expect(make('a', pending: true).pending, isTrue);
+    expect(Obstacle.merged([make('a'), make('b')]).pending, isFalse);
+    final group = Obstacle.merged([make('a'), make('b', pending: true)]);
+    expect(group.isGroup, isTrue);
+    expect(group.pending, isTrue);
+    expect(Obstacle.merged([make('a', pending: true), make('b')]).pending, isTrue);
+  });
+
   test('le foto troppo grandi non passano il limite delle regole', () {
     expect(ObstacleService.photoFits(pixel), isTrue);
     expect(ObstacleService.photoFits(Uint8List(1000000)), isTrue);
@@ -87,8 +125,8 @@ void main() {
     tester,
   ) async {
     final loaded = <String>[];
-    Future<Uint8List?> load(String id) async {
-      loaded.add(id);
+    Future<Uint8List?> load(Obstacle obstacle) async {
+      loaded.add(obstacle.id);
       return pixel;
     }
 

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/obstacle.dart';
+import 'photo_api.dart';
 
 // Segnalazione di foto e segnalazioni non affidabili (punti 33 e 59).
 //
@@ -106,9 +107,11 @@ typedef ModerationFlag = ({
 });
 
 class ModerationService {
-  ModerationService(this._firestore);
+  ModerationService(this._firestore, {PhotoApi? photos})
+    : _photoApi = photos ?? PhotoApi();
 
   final FirebaseFirestore _firestore;
+  final PhotoApi _photoApi;
 
   /// Intervallo minimo tra due segnalazioni di contenuti, come nelle regole.
   static const Duration flagInterval = Duration(seconds: 30);
@@ -362,7 +365,10 @@ class ModerationService {
 
   /// «Elimina la foto»: la foto si cancella, la segnalazione resta; poi le
   /// segnalazioni della foto si archiviano, così esce da «Da controllare».
-  Future<void> deletePhoto(String reportId) async {
+  /// Se la foto sta sul server delle foto ([onServer], le foto nuove) dopo la
+  /// scrittura se ne chiede la cancellazione: `false` se il file è rimasto
+  /// sul server (la foto però non si vede più).
+  Future<bool> deletePhoto(String reportId, {bool onServer = true}) async {
     final batch = _firestore.batch()
       ..delete(_firestore.collection('foto').doc(reportId))
       ..update(_reports.doc(reportId), {
@@ -373,6 +379,7 @@ class ModerationService {
       });
     await batch.commit();
     await _deleteFlags(reportId, photoOnly: true);
+    return !onServer || await _photoApi.delete(reportId);
   }
 
   /// «Togli la segnalazione dalla mappa»: diventa risolta a nome

@@ -193,6 +193,55 @@ void main() {
       expect(find.text('Ringraziato da 3 persone'), findsOneWidget);
     });
 
+    testWidgets('«In attesa di invio» nella scheda solo se la segnalazione lo è', (
+      tester,
+    ) async {
+      Obstacle make({required bool pending}) => Obstacle(
+        id: 'q',
+        position: const LatLng(45.54, 10.22),
+        type: step,
+        userId: 'io',
+        pending: pending,
+      );
+      await tester.pumpWidget(sheet(make(pending: true)));
+      expect(find.text('In attesa di invio'), findsOneWidget);
+      await tester.pumpWidget(sheet(make(pending: false)));
+      expect(find.text('In attesa di invio'), findsNothing);
+    });
+
+    testWidgets('il marker in attesa ha la nuvola e lo dice ai lettori di schermo', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      Widget marker({required bool pending}) => MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: ObstacleMarker(
+                color: Colors.red,
+                icon: Icons.stairs_rounded,
+                label: 'Ostacolo: $step',
+                pending: pending,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(marker(pending: true));
+      expect(find.byIcon(Icons.cloud_upload_outlined), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Ostacolo: $step, in attesa di invio'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(marker(pending: false));
+      expect(find.byIcon(Icons.cloud_upload_outlined), findsNothing);
+      expect(find.bySemanticsLabel('Ostacolo: $step'), findsOneWidget);
+      handle.dispose();
+    });
+
     testWidgets('il marker mostra quante persone hanno segnalato', (
       tester,
     ) async {
@@ -241,8 +290,8 @@ void main() {
 
     testWidgets('foto nascosta: agli altri non si carica', (tester) async {
       final loaded = <String>[];
-      Future<Uint8List?> load(String id) async {
-        loaded.add(id);
+      Future<Uint8List?> load(Obstacle obstacle) async {
+        loaded.add(obstacle.id);
         return null;
       }
 
@@ -256,8 +305,8 @@ void main() {
 
     testWidgets("l'autore vede la sua foto in revisione", (tester) async {
       final loaded = <String>[];
-      Future<Uint8List?> load(String id) async {
-        loaded.add(id);
+      Future<Uint8List?> load(Obstacle obstacle) async {
+        loaded.add(obstacle.id);
         return null;
       }
 

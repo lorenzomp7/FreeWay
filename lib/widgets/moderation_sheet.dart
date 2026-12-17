@@ -75,13 +75,21 @@ class _ModerationSheetState extends State<ModerationSheet> {
     });
   }
 
-  Future<void> _run(Future<void> Function() action, String done) async {
+  /// Esegue [action] e mostra [done]; se [warning] restituisce un testo,
+  /// mostra quello (l'azione è riuscita ma con un avviso).
+  Future<void> _run(
+    Future<void> Function() action,
+    String done, {
+    String? Function()? warning,
+  }) async {
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final navigator = Navigator.of(context);
     try {
       await action();
-      messenger?.showSnackBar(SnackBar(content: Text(done)));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(warning?.call() ?? done)),
+      );
       navigator.pop();
     } catch (_) {
       if (!mounted) return;
@@ -150,7 +158,7 @@ class _ModerationSheetState extends State<ModerationSheet> {
           Text(moderationSummary(r), style: textTheme.bodySmall),
           const SizedBox(height: 12),
           if (r.hasPhoto && loadPhoto != null) ...[
-            ObstaclePhoto(load: () => loadPhoto(r.id)),
+            ObstaclePhoto(load: () => loadPhoto(r)),
             const SizedBox(height: 12),
           ],
           Text('Motivi', style: textTheme.titleSmall),
@@ -206,10 +214,22 @@ class _ModerationSheetState extends State<ModerationSheet> {
             OutlinedButton.icon(
               onPressed: _busy
                   ? null
-                  : () => _run(
-                      () => widget.service.deletePhoto(r.id),
-                      'Foto eliminata.',
-                    ),
+                  : () {
+                      var fileDeleted = true;
+                      _run(
+                        () async {
+                          fileDeleted = await widget.service.deletePhoto(
+                            r.id,
+                            onServer: r.photoFile != null,
+                          );
+                        },
+                        'Foto eliminata.',
+                        warning: () => fileDeleted
+                            ? null
+                            : 'Foto tolta, ma il file sul server non è stato '
+                                  'cancellato: riprova',
+                      );
+                    },
               icon: const Icon(Icons.hide_image_outlined, size: 18),
               label: const Text('Elimina la foto'),
             ),

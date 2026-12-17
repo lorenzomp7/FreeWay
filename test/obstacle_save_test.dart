@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -18,6 +19,7 @@ Future<(bool, List<SaveAttempt>, bool)> run({
   required bool impact,
   bool remote = false,
   Set<SaveAttempt> rejected = const {},
+  bool Function()? stopFallback,
 }) async {
   final tried = <SaveAttempt>[];
   var legacy = false;
@@ -25,6 +27,7 @@ Future<(bool, List<SaveAttempt>, bool)> run({
     photo: photo,
     impact: impact,
     remote: remote,
+    stopFallback: stopFallback,
     commit: (attempt) async {
       tried.add(attempt);
       if (rejected.contains(attempt)) throw denied();
@@ -198,6 +201,112 @@ void exifTests() {
           ),
         ),
       );
+    });
+  });
+    test('con stopFallback vero il rifiuto delle regole non ripiega', () async {
+      final tried = <SaveAttempt>[];
+      await expectLater(
+        ObstacleService.saveWithFallback(
+          photo: false,
+          impact: true,
+          stopFallback: () => true,
+          commit: (attempt) async {
+            tried.add(attempt);
+            throw denied();
+          },
+          legacy: () async => fail('Non doveva ripiegare'),
+        ),
+        throwsA(
+          isA<FirebaseException>().having(
+            (e) => e.code,
+            'code',
+            'permission-denied',
+          ),
+        ),
+      );
+      expect(tried, [impactOnly]);
+    });
+
+    test('con stopFallback falso si ripiega come prima', () async {
+      final (saved, tried, legacy) = await run(
+        photo: false,
+        impact: true,
+        rejected: {impactOnly, neither},
+        stopFallback: () => false,
+      );
+      expect(saved, isTrue);
+      expect(tried, [impactOnly, neither]);
+      expect(legacy, isTrue);
+    });
+  });
+
+  group('waitForSave', () {
+    const shortWait = Duration(milliseconds: 10);
+
+    test('conferma prima del tempo: non è in coda', () async {
+      var queuedCalls = 0;
+      final result = await ObstacleService.waitForSave(
+        Future.value(null),
+        timeout: const Duration(seconds: 5),
+        onQueued: () => queuedCalls++,
+      );
+      expect(result.queued, isFalse);
+      expect(result.photoProblem, isNull);
+      expect(queuedCalls, 0);
+    });
+
+    test('conferma prima del tempo con il motivo della foto', () async {
+      final result = await ObstacleService.waitForSave(
+        Future.value('foto non disponibili ora'),
+        timeout: const Duration(seconds: 5),
+      );
+      expect(result.queued, isFalse);
+      expect(result.photoProblem, 'foto non disponibili ora');
+    });
+
+    test('senza conferma entro il tempo: in coda', () async {
+      final save = Completer<String?>();
+      var queuedCalls = 0;
+      final result = await ObstacleService.waitForSave(
+        save.future,
+        timeout: shortWait,
+        onQueued: () => queuedCalls++,
+      );
+      expect(result.queued, isTrue);
+      expect(result.photoProblem, isNull);
+      expect(queuedCalls, 1);
+      // La conferma in ritardo non cambia niente e non dà errori.
+      save.complete(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(queuedCalls, 1);
+    });
+
+    test('errore in ritardo: va a onLateError', () async {
+      final save = Completer<String?>();
+      final late = <Object>[];
+      final result = await ObstacleService.waitForSave(
+        save.future,
+        timeout: shortWait,
+        onLateError: late.add,
+      );
+      expect(result.queued, isTrue);
+      final error = denied();
+      save.completeError(error);
+      await Future<void>.delayed(Duration.zero);
+      expect(late, [error]);
+    });
+
+    test('errore prima del tempo: si rilancia e onLateError non parte', () async {
+      final late = <Object>[];
+      await expectLater(
+        ObstacleService.waitForSave(
+          Future<String?>.error(denied()),
+          timeout: const Duration(seconds: 5),
+          onLateError: late.add,
+        ),
+        throwsA(isA<FirebaseException>()),
+      );
+      expect(late, isEmpty);
     });
   });
 }
