@@ -11,6 +11,11 @@ sito e le regole Firestore.
   Overpass, Firestore, navigazione, voce). È qui che vanno i test.
 - `lib/models/`, `lib/screens/`, `lib/widgets/`: dati e interfaccia.
 - `firestore.rules` + `firestore_tests/`: regole di sicurezza e relativi test.
+- Foto delle segnalazioni: l'app le ripulisce (`photo_privacy.dart`: senza Exif,
+  1280 px, JPEG q80) e le manda alla VM con `photo_api.dart` → `/api/foto/<id>`
+  (`tools/traffic-worker/foto.mjs`, cartella `FOTO_DIR`, tetto `FOTO_MAX_GB`; senza
+  `FOTO_DIR`, come su Render, risponde 503). Le foto vecchie restano in Firestore
+  `foto/{id}`.
 - `tool/`: script di build e degli strumenti per agenti; `tools/agents/`: Playwright QA.
 - `docs/`: [dati e flussi di navigazione](docs/dati-navigazione-flussi.md),
   [Firebase](docs/firebase-setup.md), [strumenti per agenti](docs/agent-tools.md).

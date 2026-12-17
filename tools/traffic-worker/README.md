@@ -114,6 +114,17 @@ credenziali): senza, nel browser il risveglio fallirebbe sempre.
 | `/here/transit` | HERE Public Transit API v8, `accessibility=wheelchair` | mezzi accessibili quando Transitous non risponde o non trova nulla |
 | `/here/search` | HERE Geocoding & Search API v7 | ricerca quando Photon non trova nulla |
 | `/?points=` | TomTom Flow Segment Data | «Meno traffico» (solo con `TOMTOM_KEY`) |
+| `/api/foto/<id>` | file sulla VM (`foto.mjs`) | `POST` salva la foto JPEG (al massimo 1 MB) di una propria segnalazione e la attacca al documento di Firestore con il token dell'autore; `GET` la legge (senza account; se nascosta solo autore e amministratore); `DELETE` cancella il file se la foto non è più in uso |
+
+### Foto: `/api/foto/<id>`
+
+I file stanno in `FOTO_DIR` (sulla VM `/data/foto`, nel volume `freeway-data`) come
+`<id>.jpg`, per al massimo `FOTO_MAX_GB` GB (5 sulla VM). Senza `FOTO_DIR`, come su
+Render (nessun disco che resta), ogni richiesta riceve 503 «Foto non disponibili
+ora». Il server non ha chiavi di servizio: scrive su Firestore con il token
+dell'utente, quindi valgono le regole di `firestore.rules`. Una persona può
+salvare 10 foto al giorno. Ordine dei controlli del `POST`: account, JPEG,
+dimensione, segnalazione (propria e senza foto), spazio, tetto giornaliero.
 
 ## Tetti per restare gratis
 

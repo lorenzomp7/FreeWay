@@ -161,8 +161,11 @@ class AccountDataService {
       'limiti': plain(limits),
       'suQuestoDispositivo': plain(device),
       'nota':
-          'Le foto delle segnalazioni sono nella collezione "foto" con lo '
-          'stesso id della segnalazione. La posizione GPS non viene salvata '
+          'Le foto vecchie delle segnalazioni sono nella collezione "foto" con '
+          'lo stesso id della segnalazione; quelle nuove non stanno più in '
+          'quella raccolta ma sul server delle foto di FreeWay (il campo '
+          '"foto" della segnalazione ne dice il file) e sono pubblicate senza '
+          'posizione né dati del telefono. La posizione GPS non viene salvata '
           'sui server di FreeWay: dei voti si salva solo se erano dati sul '
           'posto o da lontano (in quale elenco è il tuo codice).',
     };
