@@ -446,6 +446,48 @@ await ageFlag('r2');
 await check('limiti cancellati subito dopo una segnalazione di contenuti rifiutati', (async () => { await assertSucceeds(flag(r2, 'r2', 'f8', 'non_aggiornata', photoFlag('r2', true, false))); await assertFails(deleteDoc(doc(r2, 'limiti/r2'))); })());
 await check('limiti cancellati dopo 31 s', (async () => { await ageFlag('r2'); await assertSucceeds(deleteDoc(doc(r2, 'limiti/r2'))); })());
 
+// Foto nuove: il server delle foto le attacca alla segnalazione con il token dell'autore.
+const attach = (db, id, extra = {}) => updateDoc(doc(db, 'segnalazioni/' + id), { foto: { file: id + '.jpg', larghezza: 1280, altezza: 853 }, hasPhoto: true, ...extra });
+const att = ctx('att', 'password');
+const att2 = ctx('att2', 'password');
+const attGuest = ctx('attg', 'anonymous');
+for (const id of ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9', 'n10', 'n11']) await seed(id, base('att'));
+await seed('n12', base('att', { photoReview: 'rimossa', hasPhoto: false }));
+await seed('n13', base('attg'));
+await seed('n14', base('att', { hasPhoto: true, foto: { file: 'n14.jpg', larghezza: 10, altezza: 10 } }));
+await check('l\'autore attacca la foto nuova', assertSucceeds(attach(att, 'n1')));
+await check('la foto nuova si legge dal documento', (async () => { const data = await raw('n1'); if (data.hasPhoto !== true || data.foto.file !== 'n1.jpg') throw new Error('foto non attaccata'); })());
+await check('un\'altra persona non attacca la foto', assertFails(attach(att2, 'n2')));
+await check('l\'ospite non attacca la foto', assertFails(attach(attGuest, 'n13')));
+await check('non autenticato non attacca la foto', assertFails(attach(anon, 'n3')));
+await check('foto già presente: non si sostituisce', assertFails(attach(att, 'n1', { foto: { file: 'n1.jpg', larghezza: 640, altezza: 480 } })));
+await check('foto già presente (vecchia con foto/{id}): non si attacca', assertFails(attach(att, 'n14')));
+await check('file con un altro nome rifiutato', assertFails(attach(att, 'n4', { foto: { file: 'altro.jpg', larghezza: 1280, altezza: 853 } })));
+await check('file di un\'altra segnalazione rifiutato', assertFails(attach(att, 'n4', { foto: { file: 'n5.jpg', larghezza: 1280, altezza: 853 } })));
+await check('foto senza hasPhoto rifiutata', assertFails(updateDoc(doc(att, 'segnalazioni/n4'), { foto: { file: 'n4.jpg', larghezza: 1280, altezza: 853 } })));
+await check('hasPhoto senza foto rifiutato', assertFails(updateDoc(doc(att, 'segnalazioni/n4'), { hasPhoto: true })));
+await check('hasPhoto false con la foto rifiutato', assertFails(attach(att, 'n4', { hasPhoto: false })));
+await check('altri campi insieme alla foto rifiutati', assertFails(attach(att, 'n6', { type: 'Altro' })));
+await check('campo estraneo dentro foto rifiutato', assertFails(attach(att, 'n7', { foto: { file: 'n7.jpg', larghezza: 1280, altezza: 853, extra: 1 } })));
+await check('foto senza altezza rifiutata', assertFails(attach(att, 'n7', { foto: { file: 'n7.jpg', larghezza: 1280 } })));
+await check('larghezza zero rifiutata', assertFails(attach(att, 'n8', { foto: { file: 'n8.jpg', larghezza: 0, altezza: 853 } })));
+await check('altezza oltre 10000 rifiutata', assertFails(attach(att, 'n8', { foto: { file: 'n8.jpg', larghezza: 1280, altezza: 10001 } })));
+await check('larghezza non intera rifiutata', assertFails(attach(att, 'n9', { foto: { file: 'n9.jpg', larghezza: 1280.5, altezza: 853 } })));
+await check('altezza testuale rifiutata', assertFails(attach(att, 'n9', { foto: { file: 'n9.jpg', larghezza: 1280, altezza: '853' } })));
+await check('foto che non è una mappa rifiutata', assertFails(attach(att, 'n9', { foto: 'n9.jpg' })));
+await check('dopo il controllo dell\'amministratore non si attacca una foto nuova', assertFails(attach(att, 'n12')));
+await check('foto attaccata insieme a un voto rifiutata', assertFails(attach(att, 'n10', { lastConfirmedAt: serverTimestamp() })));
+await check('altri campi nella segnalazione di un altro non si attaccano', assertFails(attach(att2, 'n11', { photoHidden: false })));
+// L'amministratore toglie la foto nuova: hasPhoto false e foto resta.
+await check('l\'amministratore toglie la foto nuova (hasPhoto false)', assertSucceeds(updateDoc(doc(adminDb, 'segnalazioni/n1'), { hasPhoto: false, photoReview: 'rimossa', photoReviewedAt: serverTimestamp() })));
+await check('dopo la rimozione l\'autore non attacca un\'altra foto', assertFails(attach(att, 'n1', { foto: { file: 'n1.jpg', larghezza: 640, altezza: 480 } })));
+await check('un utente non toglie la foto nuova altrui', assertFails(updateDoc(doc(att2, 'segnalazioni/n14'), { hasPhoto: false })));
+await check('segnalazione nuova senza foto accettata (la foto arriva dopo)', (async () => { await fresh(); await assertSucceeds(add(alice, 'alice', 'nn1')); })());
+await check('foto nuova non si crea insieme alla segnalazione', (async () => { await fresh(); await assertFails(add(alice, 'alice', 'nn2', report('alice', { hasPhoto: true, foto: { file: 'nn2.jpg', larghezza: 1280, altezza: 853 } }))); })());
+// Foto vecchie in foto/{id}: invariate.
+await check('foto vecchia: la segnalazione con foto/{id} resta accettata', (async () => { await fresh(); await assertSucceeds(addWithPhoto(alice, 'alice', 'old1')); })());
+await check('foto vecchia: si legge ancora', assertSucceeds(getDoc(doc(anon, 'foto/old1'))));
+
 await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));
 await env.cleanup();
 console.log(`\n${ok} passati, ${fail} falliti`);

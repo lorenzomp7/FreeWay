@@ -374,6 +374,31 @@ service cloud.firestore {
         && isAdmin();
     }
 
+    // Foto nuova attaccata alla propria segnalazione: la scrive il server delle
+    // foto (tools/traffic-worker/foto.mjs) con il token dell'autore, dopo aver
+    // salvato il file sulla VM. Solo una volta (né foto né hasPhoto prima, né
+    // controllo dell'amministratore), solo foto e hasPhoto insieme e con il
+    // file <id>.jpg. Chi toglie la foto (amministratore) mette hasPhoto false e
+    // lascia foto: così non si può attaccarne un'altra.
+    function validPhotoAttach(reportId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let after = request.resource.data;
+      return changed.hasOnly(['foto', 'hasPhoto'])
+        && changed.hasAll(['foto', 'hasPhoto'])
+        && !isGuest()
+        && resource.data.userId == request.auth.uid
+        && !('foto' in resource.data)
+        && !resource.data.get('hasPhoto', false)
+        && !('photoReview' in resource.data)
+        && after.hasPhoto == true
+        && after.foto is map
+        && after.foto.keys().hasOnly(['file', 'larghezza', 'altezza'])
+        && after.foto.keys().hasAll(['file', 'larghezza', 'altezza'])
+        && after.foto.file == reportId + '.jpg'
+        && after.foto.larghezza is int && after.foto.larghezza > 0 && after.foto.larghezza <= 10000
+        && after.foto.altezza is int && after.foto.altezza > 0 && after.foto.altezza <= 10000;
+    }
+
     // --- Modifiche di una segnalazione -------------------------------------
     // Ogni scrittura si controlla con una sola famiglia di regole, scelta
     // dai campi che cambia: così la verifica resta breve (Firestore valuta
@@ -384,7 +409,8 @@ service cloud.firestore {
     // «Archivia» due volte) è ammessa solo all'amministratore.
     function validReportUpdate(reportId) {
       let keys = request.resource.data.diff(resource.data).affectedKeys();
-      return keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
+      return keys.hasAny(['foto']) ? validPhotoAttach(reportId)
+        : (keys.hasAny(['lastConfirmedAt']) ? validConfirmation()
         : (keys.hasAny(['lastNotThereAt']) ? validNotThere()
         : (keys.hasAny(['lastPassVoteAt']) ? validPassVote()
         : (keys.hasAny(['lastRemoteVoteAt']) ? validRemoteVote()
@@ -397,7 +423,7 @@ service cloud.firestore {
           ? validPhotoChange(reportId)
         : (keys.hasAny(['unreliableBy']) ? validUnreliableChange(reportId)
         : (keys.size() == 0 ? isAdmin()
-        : (keys.size() == 1 && validWithdrawal(keys)))))))))));
+        : (keys.size() == 1 && validWithdrawal(keys))))))))))));
     }
 
     // Voto da remoto: conferma, «non c'è più» o «si passa?».
