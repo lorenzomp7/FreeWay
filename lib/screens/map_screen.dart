@@ -2517,18 +2517,6 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  /// Motivo del rifiuto di una segnalazione, per «La segnalazione non è stata
-  /// accettata: …».
-  static String _rejectedReason(Object error) {
-    if (error is FirebaseException) {
-      return error.code == 'permission-denied'
-          ? "le regole del database l'hanno rifiutata (per esempio una "
-                'segnalazione meno di 30 s dopo l\'ultima)'
-          : error.message ?? error.code;
-    }
-    return error.toString();
-  }
-
   /// Invia la segnalazione [draft] in [point]: controlla i duplicati e la
   /// posizione e la salva. `true` se la scheda può chiudersi (inviata, salvata
   /// sul telefono perché senza rete, o scelta un'altra strada); `false` se
@@ -2570,21 +2558,27 @@ class _MapScreenState extends State<MapScreen>
       // C'è un utente, quindi c'è anche il servizio dati. Senza rete la
       // conferma non arriva: dopo ObstacleService.confirmTimeout la
       // segnalazione si dice salvata sul telefono.
-      saved = await ObstacleService.waitForSave(
-        _obstacleService!.add(
-          point,
-          type,
-          userId,
-          photo: draft.photo,
-          impact: draft.impact,
-          remote: remote,
-        ),
+      saved = await _obstacleService!.add(
+        point,
+        type,
+        userId,
+        photo: draft.photo,
+        impact: draft.impact,
+        remote: remote,
         onLateError: (error) {
           if (!mounted) return;
           _showError(
             'La segnalazione non è stata accettata: '
-            '${_rejectedReason(error)}',
+            '${ObstacleService.rejectedReason(error)}',
             Icons.error_outline_rounded,
+          );
+        },
+        // La foto parte alla conferma: se poi non riesce, lo si dice.
+        onLatePhotoProblem: (problem) {
+          if (!mounted) return;
+          _showError(
+            'La foto non è stata salvata. Motivo: $problem',
+            Icons.no_photography_outlined,
           );
         },
       );
@@ -2614,7 +2608,11 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted) return true;
     if (saved.queued) {
       _showSnack(
-        'Segnalazione salvata sul telefono: verrà inviata quando torni online',
+        draft.photo == null
+            ? 'Segnalazione salvata sul telefono: verrà inviata quando torni '
+                  'online'
+            : 'Segnalazione salvata sul telefono: verrà inviata quando torni '
+                  'online (la foto, solo con l\'app aperta)',
         iconColor: AppColors.of(context).info,
         icon: Icons.cloud_upload_outlined,
       );
@@ -2623,8 +2621,8 @@ class _MapScreenState extends State<MapScreen>
     final photoProblem = saved.photoProblem;
     if (photoProblem != null) {
       _showThanks(
-        'Ostacolo segnalato, ma la foto non è stata salvata: $photoProblem. '
-        'Grazie per il contributo!',
+        'Ostacolo segnalato, ma la foto non è stata salvata. Motivo: '
+        '$photoProblem. Grazie per il contributo!',
         before,
         iconColor: AppColors.of(context).warning,
         icon: Icons.no_photography_outlined,
@@ -3129,7 +3127,12 @@ class _MapScreenState extends State<MapScreen>
     if (confirmed != true || !mounted) return;
     try {
       for (final d in own) {
-        await _obstacleService?.remove(d.id, userId, hasPhoto: d.hasPhoto);
+        await _obstacleService?.remove(
+          d.id,
+          userId,
+          hasPhoto: d.hasPhoto,
+          photoOnServer: d.photoFile != null,
+        );
       }
       if (!mounted) return;
       _showSnack(

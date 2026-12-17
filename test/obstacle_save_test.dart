@@ -243,12 +243,14 @@ void main() {
 
   group('waitForSave', () {
     const shortWait = Duration(milliseconds: 10);
+    const longWait = Duration(seconds: 5);
+    const settle = Duration(milliseconds: 60);
 
     test('conferma prima del tempo: non è in coda', () async {
       var queuedCalls = 0;
       final result = await ObstacleService.waitForSave(
-        Future.value(null),
-        timeout: const Duration(seconds: 5),
+        Future<void>.value(),
+        timeout: longWait,
         onQueued: () => queuedCalls++,
       );
       expect(result.queued, isFalse);
@@ -258,18 +260,58 @@ void main() {
 
     test('conferma prima del tempo con il motivo della foto', () async {
       final result = await ObstacleService.waitForSave(
-        Future.value('foto non disponibili ora'),
-        timeout: const Duration(seconds: 5),
+        Future<void>.value(),
+        upload: () async => 'foto non disponibili ora',
+        timeout: longWait,
       );
       expect(result.queued, isFalse);
       expect(result.photoProblem, 'foto non disponibili ora');
     });
 
+    test('la foto parte solo dopo la conferma', () async {
+      final commit = Completer<void>();
+      var uploads = 0;
+      final result = ObstacleService.waitForSave(
+        commit.future,
+        upload: () async {
+          uploads++;
+          return null;
+        },
+        timeout: longWait,
+      );
+      await Future<void>.delayed(settle);
+      expect(uploads, 0);
+      commit.complete();
+      expect((await result).queued, isFalse);
+      expect(uploads, 1);
+    });
+
+    test('invio lento: i 5 secondi valgono solo per la conferma', () async {
+      // Il commit è confermato subito, la foto impiega più del tempo massimo.
+      final upload = Completer<String?>();
+      var queuedCalls = 0;
+      var done = false;
+      final result = ObstacleService.waitForSave(
+        Future<void>.value(),
+        upload: () => upload.future,
+        timeout: shortWait,
+        onQueued: () => queuedCalls++,
+      ).whenComplete(() => done = true);
+      await Future<void>.delayed(settle);
+      expect(done, isFalse);
+      expect(queuedCalls, 0);
+      upload.complete('Spazio per le foto esaurito');
+      final saved = await result;
+      expect(saved.queued, isFalse);
+      expect(saved.photoProblem, 'Spazio per le foto esaurito');
+      expect(queuedCalls, 0);
+    });
+
     test('senza conferma entro il tempo: in coda', () async {
-      final save = Completer<String?>();
+      final commit = Completer<void>();
       var queuedCalls = 0;
       final result = await ObstacleService.waitForSave(
-        save.future,
+        commit.future,
         timeout: shortWait,
         onQueued: () => queuedCalls++,
       );
@@ -277,37 +319,111 @@ void main() {
       expect(result.photoProblem, isNull);
       expect(queuedCalls, 1);
       // La conferma in ritardo non cambia niente e non dà errori.
-      save.complete(null);
+      commit.complete();
       await Future<void>.delayed(Duration.zero);
       expect(queuedCalls, 1);
     });
 
-    test('errore in ritardo: va a onLateError', () async {
-      final save = Completer<String?>();
-      final lateErrors = <Object>[];
+    test('in coda: la foto parte alla conferma e un problema avvisa', () async {
+      final commit = Completer<void>();
+      final upload = Completer<String?>();
+      var uploads = 0;
+      final problems = <String>[];
       final result = await ObstacleService.waitForSave(
-        save.future,
+        commit.future,
+        upload: () {
+          uploads++;
+          return upload.future;
+        },
+        timeout: shortWait,
+        onLatePhotoProblem: problems.add,
+      );
+      expect(result.queued, isTrue);
+      expect(uploads, 0);
+      commit.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(uploads, 1);
+      expect(problems, isEmpty);
+      upload.complete('foto non disponibili ora');
+      await Future<void>.delayed(Duration.zero);
+      expect(problems, ['foto non disponibili ora']);
+    });
+
+    test('in coda: se la foto va bene non avvisa nessuno', () async {
+      final commit = Completer<void>();
+      final problems = <String>[];
+      await ObstacleService.waitForSave(
+        commit.future,
+        upload: () async => null,
+        timeout: shortWait,
+        onLatePhotoProblem: problems.add,
+      );
+      commit.complete();
+      await Future<void>.delayed(settle);
+      expect(problems, isEmpty);
+    });
+
+    test('errore in ritardo: va a onLateError e la foto non parte', () async {
+      final commit = Completer<void>();
+      final lateErrors = <Object>[];
+      var uploads = 0;
+      final result = await ObstacleService.waitForSave(
+        commit.future,
+        upload: () async {
+          uploads++;
+          return null;
+        },
         timeout: shortWait,
         onLateError: lateErrors.add,
       );
       expect(result.queued, isTrue);
       final error = denied();
-      save.completeError(error);
+      commit.completeError(error);
       await Future<void>.delayed(Duration.zero);
       expect(lateErrors, [error]);
+      expect(uploads, 0);
     });
 
-    test('errore prima del tempo: si rilancia e onLateError non parte', () async {
+    test('errore prima del tempo: si rilancia e la foto non parte', () async {
       final lateErrors = <Object>[];
+      var uploads = 0;
       await expectLater(
         ObstacleService.waitForSave(
-          Future<String?>.error(denied()),
-          timeout: const Duration(seconds: 5),
+          Future<void>.error(denied()),
+          upload: () async {
+            uploads++;
+            return null;
+          },
+          timeout: longWait,
           onLateError: lateErrors.add,
         ),
         throwsA(isA<FirebaseException>()),
       );
       expect(lateErrors, isEmpty);
+      expect(uploads, 0);
+    });
+  });
+
+  group('rejectedReason', () {
+    test('permission-denied: parole semplici, con il limite di 30 secondi', () {
+      final reason = ObstacleService.rejectedReason(denied());
+      expect(reason, contains('30 secondi'));
+      expect(reason, startsWith("il database l'ha rifiutata"));
+    });
+
+    test('mai il testo inglese dell\'errore', () {
+      final other = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'unavailable',
+        message: 'The service is currently unavailable.',
+      );
+      expect(ObstacleService.rejectedReason(other), isNot(contains('service')));
+      expect(
+        ObstacleService.rejectedReason(StateError('Bad state: x')),
+        isNot(contains('Bad state')),
+      );
+      expect(ObstacleService.rejectedReason(other), isNotEmpty);
+      expect(ObstacleService.rejectedReason(Exception('x')), isNotEmpty);
     });
   });
 }

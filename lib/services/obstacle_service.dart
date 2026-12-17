@@ -22,17 +22,24 @@ enum VoteKind { confirm, notThere, pass, thank, resolve }
 /// Esito dell'attesa di [ObstacleService.waitForSave]: [queued] se dopo
 /// [ObstacleService.confirmTimeout] il server non aveva ancora confermato (la
 /// segnalazione è salvata sul telefono e partirà quando c'è la rete);
-/// [photoProblem] è il motivo per cui la foto non è stata salvata, se è
-/// successo entro l'attesa.
+/// [photoProblem] è il motivo per cui la foto non è stata salvata (solo se la
+/// segnalazione è stata confermata: con [queued] la foto parte più tardi e un
+/// problema si segnala con `onLatePhotoProblem`).
 typedef SaveWait = ({bool queued, String? photoProblem});
 
 /// Lettura e scrittura delle segnalazioni condivise su Firestore.
 class ObstacleService {
-  ObstacleService(this._firestore, {PhotoApi? photos})
-    : _photoApi = photos ?? PhotoApi();
+  ObstacleService(
+    this._firestore, {
+    PhotoApi? photos,
+    this.confirmWithin = confirmTimeout,
+  }) : _photoApi = photos ?? PhotoApi();
 
   final FirebaseFirestore _firestore;
   final PhotoApi _photoApi;
+
+  /// Attesa della conferma di Firestore in [add] (nei test si accorcia).
+  final Duration confirmWithin;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
 
   CollectionReference<Map<String, dynamic>> get _collection =>
@@ -122,16 +129,20 @@ class ObstacleService {
   ///
   /// Una [photo] (già ripulita da `cleanPhoto`: se ha ancora l'Exif si
   /// lancia un [ArgumentError] prima di ogni scrittura) non va più in
-  /// `foto/{id}`: la segnalazione si salva senza foto e, dopo la conferma del
-  /// server, la foto parte verso il server delle foto, che la attacca alla
-  /// segnalazione. Il risultato è `null` se la foto è stata salvata (o non
-  /// c'era), altrimenti il motivo per cui non è stata salvata.
+  /// `foto/{id}`: la segnalazione si salva senza foto e, solo dopo la conferma
+  /// del server, la foto parte verso il server delle foto, che la attacca alla
+  /// segnalazione. Il risultato è un [SaveWait]: con la segnalazione
+  /// confermata, [SaveWait.photoProblem] è `null` se la foto è stata salvata
+  /// (o non c'era), altrimenti il motivo; l'invio della foto non ha il limite
+  /// di [confirmWithin].
   ///
-  /// Senza rete la scrittura resta in coda sul telefono e il Future non
-  /// finisce finché il server non risponde: [waitForSave] aspetta al massimo
-  /// [confirmTimeout]. Se intanto è passato [confirmTimeout] e le regole
-  /// rifiutano la scrittura, l'errore arriva così com'è, senza i tentativi di
-  /// ripiego (la segnalazione compare già sulla mappa del telefono).
+  /// Senza rete la scrittura resta in coda sul telefono e il Future di
+  /// Firestore non finisce finché il server non risponde: dopo
+  /// [confirmWithin] [add] restituisce `queued: true` (e chiama [onQueued]).
+  /// La foto parte appena la scrittura si conferma; se non riesce, avvisa
+  /// [onLatePhotoProblem]. Se intanto le regole rifiutano la scrittura,
+  /// l'errore va a [onLateError] senza i tentativi di ripiego (la
+  /// segnalazione compare già sulla mappa del telefono).
   ///
   /// Con [impact] (la risposta a «Si passa?») si salva anche il campo
   /// `impact`; se le regole pubblicate non lo conoscono ancora, la
@@ -140,13 +151,16 @@ class ObstacleService {
   /// conoscono ancora, la segnalazione si salva senza. I tentativi, finché
   /// le regole rifiutano: tutto, senza «da remoto», solo foto, solo
   /// risposta, nessuna delle due, formato originale.
-  Future<String?> add(
+  Future<SaveWait> add(
     LatLng position,
     String type,
     String userId, {
     Uint8List? photo,
     ObstacleImpact? impact,
     bool remote = false,
+    void Function()? onQueued,
+    void Function(Object error)? onLateError,
+    void Function(String problem)? onLatePhotoProblem,
   }) async {
     // Prima di ogni scrittura: una foto con l'Exif (posizione, modello del
     // telefono) non parte mai.
@@ -188,47 +202,56 @@ class ObstacleService {
       return batch;
     }
 
-    // Oltre confirmTimeout senza risposta la scrittura è in coda sul telefono:
+    // Oltre confirmWithin senza risposta la scrittura è in coda sul telefono:
     // un rifiuto delle regole non fa ripartire i tentativi di ripiego.
     var queued = false;
-    final timer = Timer(confirmTimeout, () => queued = true);
-    try {
-      await saveWithFallback(
-        photo: false,
-        impact: hasImpact,
-        remote: remote,
-        stopFallback: () => queued,
-        commit: (attempt) => combined(
-          withPhoto: attempt.photo,
-          withImpact: attempt.impact,
-          withRemote: attempt.remote,
-        ).commit(),
-        legacy: () =>
-            doc.set(reportData(position, type, userId, withCategory: false)),
-      );
-    } finally {
-      timer.cancel();
-    }
-    if (photo == null) return null;
-    return _photoApi.upload(doc.id, photo);
+    final commit = saveWithFallback(
+      photo: false,
+      impact: hasImpact,
+      remote: remote,
+      stopFallback: () => queued,
+      commit: (attempt) => combined(
+        withPhoto: attempt.photo,
+        withImpact: attempt.impact,
+        withRemote: attempt.remote,
+      ).commit(),
+      legacy: () =>
+          doc.set(reportData(position, type, userId, withCategory: false)),
+    );
+    return waitForSave(
+      commit,
+      upload: photo == null ? null : () => _photoApi.upload(doc.id, photo),
+      timeout: confirmWithin,
+      onQueued: () {
+        queued = true;
+        onQueued?.call();
+      },
+      onLateError: onLateError,
+      onLatePhotoProblem: onLatePhotoProblem,
+    );
   }
 
   /// Dopo quanto tempo senza conferma del server una segnalazione si dice
   /// «salvata sul telefono» (senza rete la conferma non arriva).
   static const Duration confirmTimeout = Duration(seconds: 5);
 
-  /// Aspetta il salvataggio [save] (il Future di [add]) al massimo [timeout].
-  /// Se il server conferma prima, restituisce `queued: false` e il motivo per
-  /// cui la foto non è stata salvata (`null` se è andata bene); un errore
-  /// arrivato prima si rilancia. Se invece passa [timeout] restituisce subito
-  /// `queued: true` e chiama [onQueued]: la segnalazione è in coda sul
-  /// telefono. Un errore che arriva dopo (per esempio le regole la rifiutano
-  /// quando torna la rete) va a [onLateError].
+  /// Aspetta la conferma [commit] (la scrittura della segnalazione) al
+  /// massimo [timeout]. Se il server conferma prima, e c'è una foto, parte
+  /// [upload] e si aspetta senza limite di tempo: restituisce `queued: false`
+  /// e il motivo per cui la foto non è stata salvata (`null` se è andata
+  /// bene); un errore di [commit] arrivato prima si rilancia e la foto non
+  /// parte. Se invece passa [timeout] restituisce subito `queued: true` e
+  /// chiama [onQueued]: la segnalazione è in coda sul telefono. Quando poi si
+  /// conferma, [upload] parte e un suo problema va a [onLatePhotoProblem]; un
+  /// errore di [commit] che arriva dopo (per esempio le regole la rifiutano
+  /// quando torna la rete) va a [onLateError] e la foto non parte.
   static Future<SaveWait> waitForSave(
-    Future<String?> save, {
+    Future<void> commit, {
+    Future<String?> Function()? upload,
     Duration timeout = confirmTimeout,
     void Function()? onQueued,
     void Function(Object error)? onLateError,
+    void Function(String problem)? onLatePhotoProblem,
   }) {
     final result = Completer<SaveWait>();
     var timedOut = false;
@@ -237,22 +260,47 @@ class ObstacleService {
       onQueued?.call();
       result.complete((queued: true, photoProblem: null));
     });
-    save.then(
-      (photoProblem) {
-        if (timedOut) return;
-        timer.cancel();
-        result.complete((queued: false, photoProblem: photoProblem));
-      },
-      onError: (Object error, StackTrace stack) {
+    unawaited(() async {
+      try {
+        await commit;
+      } catch (error, stack) {
         if (timedOut) {
           onLateError?.call(error);
-          return;
+        } else {
+          timer.cancel();
+          result.completeError(error, stack);
         }
-        timer.cancel();
-        result.completeError(error, stack);
-      },
-    );
+        return;
+      }
+      // Confermata: il tempo massimo vale fin qui, non per la foto.
+      timer.cancel();
+      String? problem;
+      if (upload != null) {
+        try {
+          problem = await upload();
+        } catch (_) {
+          problem = PhotoApi.unavailable;
+        }
+      }
+      if (!timedOut) {
+        result.complete((queued: false, photoProblem: problem));
+      } else if (problem != null) {
+        onLatePhotoProblem?.call(problem);
+      }
+    }());
     return result.future;
+  }
+
+  /// Motivo del rifiuto di una segnalazione, in parole semplici, per «La
+  /// segnalazione non è stata accettata: …». Mai il testo inglese dell'errore.
+  static String rejectedReason(Object error) {
+    if (error is FirebaseException) {
+      return error.code == 'permission-denied'
+          ? "il database l'ha rifiutata: forse hai segnalato meno di 30 "
+                "secondi dopo l'ultima"
+          : 'il database non ha risposto come previsto';
+    }
+    return 'è successo un errore imprevisto';
   }
 
   /// I tentativi di salvataggio, dal più completo: tutto (anche «da
@@ -538,13 +586,26 @@ class ObstacleService {
       await batch.commit();
     } on FirebaseException catch (error) {
       if (error.code != 'permission-denied' || obstacle.isGroup) rethrow;
-      await remove(obstacle.id, userId, hasPhoto: obstacle.hasPhoto);
+      await remove(
+        obstacle.id,
+        userId,
+        hasPhoto: obstacle.hasPhoto,
+        photoOnServer: obstacle.photoFile != null,
+      );
     }
   }
 
   /// Rimuove una segnalazione aggiornando `limiti/{uid}`; con regole più
-  /// vecchie che non conoscono `limiti` ripiega sulla sola rimozione.
-  Future<void> remove(String id, String userId, {bool hasPhoto = false}) async {
+  /// vecchie che non conoscono `limiti` ripiega sulla sola rimozione. Con
+  /// [hasPhoto] cancella anche `foto/{id}` (foto vecchie); con [photoOnServer]
+  /// (foto nuova) chiede poi alla VM di cancellare il file, finché il token
+  /// dell'autore è valido: un errore lì non blocca la rimozione.
+  Future<void> remove(
+    String id,
+    String userId, {
+    bool hasPhoto = false,
+    bool photoOnServer = false,
+  }) async {
     final batch = _firestore.batch()
       ..delete(_collection.doc(id))
       ..set(
@@ -558,6 +619,13 @@ class ObstacleService {
     } on FirebaseException catch (error) {
       if (error.code != 'permission-denied') rethrow;
       await _collection.doc(id).delete();
+    }
+    if (photoOnServer) {
+      try {
+        await _photoApi.delete(id);
+      } catch (_) {
+        // Il file orfano non deve impedire la rimozione.
+      }
     }
   }
 
