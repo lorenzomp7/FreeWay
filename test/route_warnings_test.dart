@@ -300,4 +300,139 @@ void main() {
     expect(routes.first.warnings, isEmpty);
     expect(routes.last.warnings.single.kind, RouteWarningKind.steps);
   });
+
+  group('segmenti degli avvisi (voce 7)', () {
+    RouteWarning byKind(List<RouteWarning> list, RouteWarningKind kind) =>
+        list.firstWhere((w) => w.kind == kind);
+
+    test('gli avvisi conservano indici e distanza dalla partenza', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 5, 0],
+          [5, 13, 4],
+          [13, 20, 0],
+        ]),
+      }, points);
+      final segment = byKind(warnings, RouteWarningKind.steepUp).segments.single;
+      expect(segment.fromIndex, 5);
+      expect(segment.toIndex, 13);
+      expect(segment.from, closeTo(50, 1));
+      expect(segment.to, closeTo(130, 1));
+      expect(segment.value, 4);
+      expect(segment.meters, closeTo(80, 1));
+    });
+
+    test('un avviso su più tratti ha un segmento per tratto, in ordine', () {
+      final warnings = parseRouteWarnings({
+        'waytype': extra([
+          [0, 2, 8],
+          [2, 10, 3],
+          [10, 12, 8],
+          [12, 20, 3],
+        ]),
+      }, points);
+      final steps = byKind(warnings, RouteWarningKind.steps);
+      expect(steps.segments, hasLength(2));
+      expect(steps.segments[0].from, closeTo(0, 1));
+      expect(steps.segments[1].from, closeTo(100, 1));
+      expect(steps.meters, closeTo(40, 1));
+    });
+
+    test('tratti contigui dello stesso avviso si uniscono', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [5, 8, 3],
+          [8, 13, 4],
+        ]),
+      }, points);
+      final up = byKind(warnings, RouteWarningKind.steepUp);
+      expect(up.segments, hasLength(1));
+      expect(up.segments.single.from, closeTo(50, 1));
+      expect(up.segments.single.to, closeTo(130, 1));
+      expect(up.segments.single.value, 4);
+      expect(up.meters, closeTo(80, 1));
+    });
+
+    test('salita e discesa moderate non si uniscono', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 4, 2],
+          [4, 8, -2],
+        ]),
+      }, points);
+      final moderate = byKind(warnings, RouteWarningKind.moderateSlope);
+      expect(moderate.segments, hasLength(2));
+      expect(moderate.segments[0].value, 2);
+      expect(moderate.segments[1].value, -2);
+    });
+
+    test('i metri del totale non cambiano', () {
+      final warnings = parseRouteWarnings({
+        'waytype': extra([
+          [0, 2, 3],
+          [2, 3, 8],
+          [3, 20, 7],
+        ]),
+        'steepness': extra([
+          [0, 5, 0],
+          [5, 13, 4],
+          [13, 15, -2],
+          [15, 20, 0],
+        ]),
+        'surface': extra([
+          [0, 10, 3],
+          [10, 12, 10],
+          [12, 14, 5],
+          [14, 20, 3],
+        ]),
+      }, points);
+      expect(byKind(warnings, RouteWarningKind.steps).meters, closeTo(10, 0.5));
+      expect(byKind(warnings, RouteWarningKind.steepUp).meters, closeTo(80, 1));
+      expect(
+        byKind(warnings, RouteWarningKind.roughSurface).meters,
+        closeTo(40, 1),
+      );
+    });
+
+    test('avviso sotto soglia: nessun segmento', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [0, 2, 2], // 20 m al 4-7%: sotto i 30 m
+        ]),
+      }, points);
+      expect(warnings, isEmpty);
+    });
+
+    test('un avviso senza segmenti resta valido (cordoli, cantieri)', () {
+      const kerb = RouteWarning(
+        RouteWarningKind.highKerb,
+        0,
+        positions: [120],
+      );
+      expect(kerb.segments, isEmpty);
+      expect(kerb.positions, [120]);
+    });
+
+    test('shifted sposta solo i segmenti, non le posizioni', () {
+      final warnings = parseRouteWarnings({
+        'steepness': extra([
+          [5, 13, 4],
+        ]),
+      }, points);
+      final up = byKind(warnings, RouteWarningKind.steepUp);
+      final moved = up.shifted(500, 30);
+      expect(moved.segments.single.fromIndex, 35);
+      expect(moved.segments.single.toIndex, 43);
+      expect(moved.segments.single.from, closeTo(550, 1));
+      expect(moved.segments.single.to, closeTo(630, 1));
+      expect(moved.meters, up.meters);
+
+      const kerb = RouteWarning(
+        RouteWarningKind.highKerb,
+        0,
+        positions: [120],
+      );
+      expect(kerb.shifted(500, 30).positions, [120]);
+    });
+  });
 }
