@@ -1037,6 +1037,60 @@ IconData routeWarningIcon(RouteWarningKind kind) {
   }
 }
 
+/// Colore di un tipo di avviso sulla mappa (linea del tratto e icona).
+Color routeWarningColor(RouteWarningKind kind) {
+  switch (kind) {
+    case RouteWarningKind.steps:
+      return AppPalette.warningSteps;
+    case RouteWarningKind.steepUp:
+    case RouteWarningKind.steepDown:
+      return AppPalette.warningSteep;
+    case RouteWarningKind.moderateSlope:
+      return AppPalette.warningSlope;
+    case RouteWarningKind.roughSurface:
+      return AppPalette.warningRough;
+    case RouteWarningKind.construction:
+    case RouteWarningKind.busyRoad:
+      return AppPalette.warningWorks;
+    case RouteWarningKind.highKerb:
+      return AppPalette.warningKerb;
+    case RouteWarningKind.roadIncident:
+      return AppPalette.warningIncident;
+  }
+}
+
+/// L'icona di un avviso a metà del suo tratto sulla mappa: un cerchio bianco
+/// con il bordo e l'icona del colore del tipo. Non si tocca; il lettore di
+/// schermo legge [label] («Salita ripida a 350 m dalla partenza, …»).
+class WarningMapIcon extends StatelessWidget {
+  const WarningMapIcon({super.key, required this.kind, required this.label});
+
+  final RouteWarningKind kind;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = routeWarningColor(kind);
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: IgnorePointer(
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 2.5),
+            boxShadow: const [
+              BoxShadow(color: Color(0x40000000), blurRadius: 3),
+            ],
+          ),
+          child: Icon(routeWarningIcon(kind), size: 16, color: color),
+        ),
+      ),
+    );
+  }
+}
+
 /// Elenco delle difficoltà del percorso selezionato, come gli avvisi
 /// "This route has stairs" di Google Maps.
 class RouteWarningsList extends StatelessWidget {

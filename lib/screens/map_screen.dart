@@ -55,6 +55,7 @@ import '../services/opening_hours.dart';
 import '../services/place_accessibility_service.dart';
 import '../services/recent_places_service.dart';
 import '../services/route_cost.dart';
+import '../services/route_explain.dart';
 import '../services/saved_places_service.dart';
 import '../services/routing_service.dart';
 import '../services/transit_service.dart';
@@ -4568,6 +4569,33 @@ class _MapScreenState extends State<MapScreen>
     ];
   }
 
+  // Segni degli avvisi del percorso scelto, ricalcolati solo se cambia il
+  // percorso o i suoi avvisi (non a ogni ricostruzione della mappa).
+  RouteOption? _marksRoute;
+  List<RouteWarning>? _marksWarnings;
+  List<WarningMapMark> _marks = const [];
+
+  /// I tratti colorati e le icone degli avvisi del percorso scelto: solo nella
+  /// scelta del percorso, non durante la navigazione né con i mezzi pubblici.
+  List<WarningMapMark> _warningMarks() {
+    if (_isNavigating ||
+        _routes.isEmpty ||
+        _selectedRouteIndex >= _routes.length) {
+      return const [];
+    }
+    final route = _routes[_selectedRouteIndex];
+    if (route.usesTransit || !identical(route.points, _routePoints)) {
+      return const [];
+    }
+    if (!identical(route, _marksRoute) ||
+        !identical(route.warnings, _marksWarnings)) {
+      _marksRoute = route;
+      _marksWarnings = route.warnings;
+      _marks = warningMapMarks(route);
+    }
+    return _marks;
+  }
+
   Widget _buildMap(BuildContext context) {
     final brightness = Theme.of(context).brightness;
 
@@ -4603,6 +4631,22 @@ class _MapScreenState extends State<MapScreen>
         ..._selectedRoutePolylines(),
       ];
       layers.add(PolylineLayer(polylines: polylines));
+      // I tratti difficili del percorso scelto, sopra la linea del percorso.
+      final marks = _warningMarks();
+      final warningLines = <Polyline<Object>>[
+        for (final mark in marks)
+          if (mark.points.length >= 2)
+            Polyline(
+              points: mark.points,
+              strokeWidth: 8,
+              color: routeWarningColor(mark.kind),
+              borderColor: Colors.white,
+              borderStrokeWidth: 2.5,
+            ),
+      ];
+      if (warningLines.isNotEmpty) {
+        layers.add(PolylineLayer(polylines: warningLines));
+      }
     } else if (_routePoints.isNotEmpty) {
       layers.add(
         PolylineLayer(
@@ -4667,6 +4711,28 @@ class _MapScreenState extends State<MapScreen>
         ),
       ),
     );
+
+    final warningMarks = _warningMarks();
+    if (warningMarks.isNotEmpty) {
+      layers.add(
+        MarkerLayer(
+          rotate: true,
+          markers: [
+            for (final mark in warningMarks)
+              Marker(
+                point: mark.center,
+                width: 28,
+                height: 28,
+                rotate: true,
+                child: WarningMapIcon(
+                  kind: mark.kind,
+                  label: mark.place.semantics,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
 
     layers.add(
       MarkerLayer(

@@ -14,6 +14,17 @@ class AppPalette {
   static const Color userBlue = Color(0xFF2E7CF6);
   static const Color alternativeRoute = Color(0xFF98A2B3);
 
+  /// Colori dei tratti difficili sulla mappa, uno per tipo di avviso:
+  /// diversi dal rosso del percorso e leggibili (almeno 3:1) con il bordo
+  /// bianco. Il tipo si capisce anche dall'icona, non solo dal colore.
+  static const Color warningSteps = Color(0xFF6A1B9A);
+  static const Color warningSteep = Color(0xFFE65100);
+  static const Color warningSlope = Color(0xFF00796B);
+  static const Color warningRough = Color(0xFF795548);
+  static const Color warningWorks = Color(0xFF455A64);
+  static const Color warningKerb = Color(0xFF1B5E20);
+  static const Color warningIncident = Color(0xFF283593);
+
   /// Tratto da fare in auto e parcheggi per disabili (blu dei cartelli).
   static const Color driveRoute = Color(0xFF1F4FA8);
   static const Color parkingBlue = Color(0xFF0B57D0);
