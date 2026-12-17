@@ -73,6 +73,18 @@ void main() {
       expect(hasExifSegment(bytes), isFalse);
     });
 
+    test('trova l\'Exif anche dopo un segmento JFIF (APP0) e byte di riempimento',
+        () {
+      final bytes = Uint8List.fromList([
+        0xFF, 0xD8,
+        0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, // APP0 (JFIF), lunghezza 4
+        0xFF, 0xFF, // byte di riempimento
+        0xFF, 0xE1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // Exif
+        0xFF, 0xDA, 0x00, 0x02,
+      ]);
+      expect(hasExifSegment(bytes), isTrue);
+    });
+
     test('non cerca oltre l\'inizio dei dati dell\'immagine', () {
       final bytes = Uint8List.fromList([
         0xFF, 0xD8,
