@@ -714,6 +714,43 @@ void main() {
       expect(span.to, closeTo(driveLength + 30, 0.01));
     });
 
+    test('combineCarAndWalk sposta i segmenti degli avvisi, non le posizioni',
+        () {
+      final drive = RouteOption(
+        points: const [start, parkingPoint],
+        distance: 900,
+        duration: 90,
+        steps: const [],
+        index: 0,
+      );
+      final walk = RouteOption(
+        points: const [parkingPoint, end],
+        distance: 50,
+        duration: 40,
+        steps: const [],
+        index: 0,
+      )..warnings = const [
+          RouteWarning(
+            RouteWarningKind.steepUp,
+            20,
+            segments: [
+              WarningSegment(fromIndex: 0, toIndex: 1, from: 10, to: 30),
+            ],
+          ),
+          RouteWarning(RouteWarningKind.highKerb, 0, positions: [500]),
+        ];
+      final combined =
+          RoutingService.combineCarAndWalk(drive, walk, parking, 0);
+      final driveLength = haversineDistance(start, parkingPoint);
+      final segment = combined.warnings.first.segments.single;
+      expect(segment.fromIndex, 2);
+      expect(segment.toIndex, 3);
+      expect(segment.from, closeTo(driveLength + 10, 0.01));
+      expect(segment.to, closeTo(driveLength + 30, 0.01));
+      // I cordoli sono già misurati dalla partenza in auto.
+      expect(combined.warnings.last.positions, [500]);
+    });
+
     test('tra due parcheggi conta chi ha meno ostacoli che bloccano',
         () async {
       // Da A si arriva con due ostacoli «informa», da B con un gradino:

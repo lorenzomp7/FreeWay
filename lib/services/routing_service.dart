@@ -1214,7 +1214,12 @@ class RoutingService {
             blocks: hit.blocks,
           ),
       ]
-      ..warnings = walk.warnings
+      // I tratti degli avvisi si misurano dalla partenza in auto; le
+      // posizioni dei cordoli lo sono già.
+      ..warnings = [
+        for (final warning in walk.warnings)
+          warning.shifted(driveLength, drive.points.length),
+      ]
       // Anche i tratti del terreno si misurano dalla partenza in auto.
       ..terrainSpans = [
         for (final span in walk.terrainSpans) span.shifted(driveLength),
