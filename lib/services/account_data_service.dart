@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'offline/offline_route_service.dart';
+import 'photo_api.dart';
 
 /// Esito di "Elimina account e dati".
 enum DeletionResult {
@@ -20,12 +21,17 @@ enum DeletionResult {
 /// Diritti dell'interessato (GDPR) sui dati di FreeWay: copia dei propri
 /// dati (artt. 15 e 20) ed eliminazione di account e dati (art. 17).
 class AccountDataService {
-  AccountDataService({FirebaseFirestore? firestore, FirebaseAuth? auth})
-    : _firestore = firestore ?? FirebaseFirestore.instance,
-      _auth = auth ?? FirebaseAuth.instance;
+  AccountDataService({
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+    PhotoApi? photos,
+  }) : _firestore = firestore ?? FirebaseFirestore.instance,
+       _auth = auth ?? FirebaseAuth.instance,
+       _photoApi = photos ?? PhotoApi();
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
+  final PhotoApi _photoApi;
 
   /// Scritture al massimo per batch (Firestore ne accetta 500).
   static const int _batchSize = 400;
@@ -172,6 +178,33 @@ class AccountDataService {
     return const JsonEncoder.withIndent('  ').convert(data);
   }
 
+  /// La segnalazione con i dati [data] ha una foto sul server delle foto
+  /// (campo `foto` con il file), non nella vecchia collezione `foto`.
+  @visibleForTesting
+  static bool hasServerPhoto(Map<String, dynamic> data) {
+    final foto = data['foto'];
+    if (foto is! Map) return false;
+    final file = foto['file'];
+    return file is String && file.isNotEmpty;
+  }
+
+  /// Chiede al server delle foto di cancellare i file delle segnalazioni
+  /// [ids]. Un errore su una foto non ferma le altre né la cancellazione dei
+  /// dati.
+  @visibleForTesting
+  static Future<void> deleteServerPhotos(
+    PhotoApi photos,
+    Iterable<String> ids,
+  ) async {
+    for (final id in ids) {
+      try {
+        await photos.delete(id);
+      } catch (_) {
+        // Il file orfano non deve fermare l'eliminazione dell'account.
+      }
+    }
+  }
+
   /// Elimina le proprie segnalazioni (con le foto), ritira conferme, voti,
   /// "grazie" e segnalazioni di contenuti dati alle segnalazioni degli
   /// altri, cancella le risposte sugli ingressi, i viaggi condivisi, i
@@ -189,6 +222,13 @@ class AccountDataService {
         batch.delete(_firestore.collection('foto').doc(doc.id));
       }
     });
+    // Le foto nuove stanno sul server delle foto: si cancellano ora, finché
+    // il token è valido (dopo user.delete() non lo sarebbe più) e dopo le
+    // segnalazioni, perché il server cancella solo le foto non più in uso.
+    await deleteServerPhotos(_photoApi, [
+      for (final doc in own.docs)
+        if (hasServerPhoto(doc.data())) doc.id,
+    ]);
 
     // Un campo alla volta: le regole accettano solo il ritiro del proprio uid.
     for (final field in voteFields) {
