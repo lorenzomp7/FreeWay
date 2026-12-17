@@ -234,6 +234,21 @@ dalla partenza del percorso (in auto dalla partenza in macchina) e servono
 anche agli avvisi sulla mappa (punto 7) e alla linea colorata per tratti
 (punto 14, soglie `goodScore` 70 e `worstThreshold` 30).
 
+Avvisi sulla mappa e spiegazione (punto 7): ogni `RouteWarning` conserva i
+suoi tratti (`WarningSegment`: indici dei punti e metri dalla partenza; in auto
+i tratti si spostano del tratto in macchina, le `positions` dei cordoli no).
+`route_explain.dart` ricava i segni da disegnare (tratto colorato per tipo e
+icona al centro, solo nella scelta del percorso) e il riquadro «Più lungo di
+300 m per evitare: …», che confronta il consigliato col più corto e si aggiunge
+alla riga dei minuti in più (confronto col più veloce). OpenRouteService riceve
+`elevation: true` (stessa chiamata) per il profilo altimetrico.
+
+Copertura dei dati (punto 8): solo con OpenRouteService la scheda dice quanta
+parte del tragitto ha il fondo noto (`surface` diverso da 0) e quante
+segnalazioni o conferme degli ultimi 30 giorni, entro 30 m, ci sono. Lo strato
+facoltativo «Copertura» colora celle di 200 m dagli ostacoli già in memoria
+(nessuna lettura Firestore in più) e si vede da zoom 13.
+
 Il formato delle risposte di Valhalla è coperto da test con risposte
 d'esempio. Dalla sandbox di sviluppo il server non era raggiungibile: va
 provato dal vivo nel browser.
