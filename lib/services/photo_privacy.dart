@@ -20,8 +20,16 @@ Uint8List? cleanPhoto(Uint8List bytes) {
     final longSide = image.width > image.height ? image.width : image.height;
     if (longSide > kPhotoMaxSide) {
       image = image.width >= image.height
-          ? img.copyResize(image, width: kPhotoMaxSide)
-          : img.copyResize(image, height: kPhotoMaxSide);
+          ? img.copyResize(
+              image,
+              width: kPhotoMaxSide,
+              interpolation: img.Interpolation.average,
+            )
+          : img.copyResize(
+              image,
+              height: kPhotoMaxSide,
+              interpolation: img.Interpolation.average,
+            );
     }
     image.exif = img.ExifData();
     return Uint8List.fromList(img.encodeJpg(image, quality: kPhotoQuality));

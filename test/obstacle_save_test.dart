@@ -39,6 +39,9 @@ Future<(bool, List<SaveAttempt>, bool)> run({
   return (saved, tried, legacy);
 }
 
+/// Un Firestore che non si deve toccare: ogni chiamata lancia.
+class _UntouchableFirestore extends Fake implements FirebaseFirestore {}
+
 const both = (photo: true, impact: true, remote: false);
 const photoOnly = (photo: true, impact: false, remote: false);
 const impactOnly = (photo: false, impact: true, remote: false);
@@ -47,7 +50,31 @@ const everything = (photo: true, impact: true, remote: true);
 const remoteOnly = (photo: false, impact: false, remote: true);
 
 void main() {
-  exifTests();
+  group('add e l\'Exif', () {
+    test('una foto con l\'Exif viene rifiutata prima di ogni scrittura', () async {
+      final image = img.Image(width: 8, height: 8);
+      image.exif.imageIfd.orientation = 6;
+      final withExif = Uint8List.fromList(img.encodeJpg(image));
+      expect(hasExifSegment(withExif), isTrue);
+
+      final service = ObstacleService(_UntouchableFirestore());
+      await expectLater(
+        service.add(
+          const LatLng(45.5, 10.2),
+          'Gradino',
+          'utente',
+          photo: withExif,
+        ),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            ObstacleService.exifPhotoError,
+          ),
+        ),
+      );
+    });
+  });
 
   group('saveAttempts', () {
     test('foto e risposta: quattro tentativi dal più completo', () {
@@ -176,33 +203,7 @@ void main() {
         throwsA(isA<FirebaseException>()),
       );
     });
-  });
-}
 
-/// Un Firestore che non si deve toccare: ogni chiamata lancia.
-class _UntouchableFirestore extends Fake implements FirebaseFirestore {}
-
-void exifTests() {
-  group('add e l\'Exif', () {
-    test('una foto con l\'Exif viene rifiutata prima di ogni scrittura', () {
-      final image = img.Image(width: 8, height: 8);
-      image.exif.imageIfd.orientation = 6;
-      final withExif = Uint8List.fromList(img.encodeJpg(image));
-      expect(hasExifSegment(withExif), isTrue);
-
-      final service = ObstacleService(_UntouchableFirestore());
-      expect(
-        service.add(const LatLng(45.5, 10.2), 'Gradino', 'utente', photo: withExif),
-        throwsA(
-          isA<ArgumentError>().having(
-            (e) => e.message,
-            'message',
-            ObstacleService.exifPhotoError,
-          ),
-        ),
-      );
-    });
-  });
     test('con stopFallback vero il rifiuto delle regole non ripiega', () async {
       final tried = <SaveAttempt>[];
       await expectLater(
@@ -283,30 +284,30 @@ void exifTests() {
 
     test('errore in ritardo: va a onLateError', () async {
       final save = Completer<String?>();
-      final late = <Object>[];
+      final lateErrors = <Object>[];
       final result = await ObstacleService.waitForSave(
         save.future,
         timeout: shortWait,
-        onLateError: late.add,
+        onLateError: lateErrors.add,
       );
       expect(result.queued, isTrue);
       final error = denied();
       save.completeError(error);
       await Future<void>.delayed(Duration.zero);
-      expect(late, [error]);
+      expect(lateErrors, [error]);
     });
 
     test('errore prima del tempo: si rilancia e onLateError non parte', () async {
-      final late = <Object>[];
+      final lateErrors = <Object>[];
       await expectLater(
         ObstacleService.waitForSave(
           Future<String?>.error(denied()),
           timeout: const Duration(seconds: 5),
-          onLateError: late.add,
+          onLateError: lateErrors.add,
         ),
         throwsA(isA<FirebaseException>()),
       );
-      expect(late, isEmpty);
+      expect(lateErrors, isEmpty);
     });
   });
 }
