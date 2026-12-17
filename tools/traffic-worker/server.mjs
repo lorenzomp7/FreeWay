@@ -229,6 +229,8 @@ export function createServer(env) {
         if (!body) {
           res.writeHead(413, { 'Content-Type': 'text/plain', Connection: 'close' });
           res.end('Foto troppo grande (massimo 1 MB)');
+          // Il resto del corpo si scarta, senza tenerlo in memoria.
+          req.resume();
           return;
         }
       }

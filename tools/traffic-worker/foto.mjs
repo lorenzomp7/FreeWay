@@ -24,8 +24,17 @@ export const FOTO_ID = /^[A-Za-z0-9]{1,40}$/;
 /** Dimensione massima di una foto. */
 export const MAX_FOTO_BYTES = 1_000_000;
 
-/** Millisecondi per cui si ricorda una segnalazione letta da Firestore. */
-export const REPORT_CACHE_MS = 5 * 60 * 1000;
+/**
+ * Millisecondi per cui si ricorda una segnalazione letta da Firestore: poco,
+ * perché una foto nascosta o tolta smetta presto di essere servita.
+ */
+export const REPORT_CACHE_MS = 30 * 1000;
+
+/** Spazio massimo per le foto in byte: FOTO_MAX_GB, se è un numero positivo, altrimenti 5 GB. */
+export function maxFotoBytes(env) {
+  const gb = Number(env.FOTO_MAX_GB);
+  return (Number.isFinite(gb) && gb > 0 ? gb : 5) * 1e9;
+}
 
 /** Lato più lungo accettato nei campi larghezza e altezza (come le regole). */
 const MAX_SIDE = 10000;
@@ -126,7 +135,11 @@ export async function handleFoto(request, env, id, cors = {}, now = Date.now()) 
   const reply = (status, message, extra = {}) => new Response(message, { status, headers: { ...cors, ...extra } });
   if (!FOTO_ID.test(id)) return reply(400, 'Identificativo non valido');
   if (!env.FOTO_DIR) return reply(503, 'Foto non disponibili ora');
-  if (request.method === 'GET') return getFoto(request, env, id, reply, now);
+  if (request.method === 'GET') {
+    const replyGet = (status, message, extra = {}) =>
+      reply(status, message, { 'X-Content-Type-Options': 'nosniff', ...extra });
+    return getFoto(request, env, id, replyGet, now);
+  }
   if (request.method !== 'POST' && request.method !== 'DELETE') return reply(405, 'Metodo non ammesso');
 
   // POST e DELETE: serve un account.
@@ -151,23 +164,24 @@ async function postFoto(request, env, id, uid, idToken, reply) {
   if (body.length > MAX_FOTO_BYTES) return reply(413, 'Foto troppo grande (massimo 1 MB)');
   if (info.larghezza > MAX_SIDE || info.altezza > MAX_SIDE) return reply(415, 'Serve una foto JPEG');
 
-  let report;
-  try {
-    report = await getReport(env.FIREBASE_PROJECT_ID, id);
-  } catch {
-    return reply(503, 'Foto non salvata, riprova');
-  }
-  if (!report) return reply(404, 'Segnalazione non trovata');
-  if (report.userId !== uid) return reply(403, 'Solo chi ha fatto la segnalazione può aggiungere la foto');
-  if (report.hasPhoto === true || report.foto) return reply(409, 'La segnalazione ha già una foto');
+  // L'id si prenota prima di leggere Firestore: due POST insieme non passano
+  // entrambi il controllo «ha già una foto».
   if (inFlight.has(id)) return reply(409, 'La segnalazione ha già una foto');
-
   inFlight.add(id);
   try {
+    let report;
+    try {
+      report = await getReport(env.FIREBASE_PROJECT_ID, id);
+    } catch {
+      return reply(503, 'Foto non salvata, riprova');
+    }
+    if (!report) return reply(404, 'Segnalazione non trovata');
+    if (report.userId !== uid) return reply(403, 'Solo chi ha fatto la segnalazione può aggiungere la foto');
+    if (report.hasPhoto === true || report.foto) return reply(409, 'La segnalazione ha già una foto');
+
     const dir = env.FOTO_DIR;
     await fs.promises.mkdir(dir, { recursive: true });
-    const maxBytes = Number(env.FOTO_MAX_GB ?? 5) * 1e9;
-    if ((await usedBytes(dir)) + body.length > maxBytes) {
+    if ((await usedBytes(dir)) + body.length > maxFotoBytes(env)) {
       return reply(503, 'Spazio per le foto esaurito: riprova più avanti');
     }
     const verdict = await countPhoto(env, uid);
@@ -192,7 +206,7 @@ async function postFoto(request, env, id, uid, idToken, reply) {
       altezza: info.altezza,
     });
     if (!attached) {
-      await fs.promises.rm(file, { force: true }).catch(() => {});
+      await removeUnlessAttached(env, id, file);
       return reply(503, 'Foto non salvata, riprova');
     }
     reports.delete(id);
@@ -204,7 +218,28 @@ async function postFoto(request, env, id, uid, idToken, reply) {
   }
 }
 
+/**
+ * Dopo una scrittura su Firestore non riuscita cancella [file], ma solo dopo
+ * aver riletto la segnalazione: se ha già la foto (la scrittura era arrivata e
+ * si è persa la risposta) o se non si riesce a leggerla, il file resta.
+ */
+async function removeUnlessAttached(env, id, file) {
+  try {
+    const report = await getReport(env.FIREBASE_PROJECT_ID, id);
+    if (report && (report.hasPhoto === true || report.foto)) return;
+  } catch {
+    return;
+  }
+  await fs.promises.rm(file, { force: true }).catch(() => {});
+}
+
 async function getFoto(request, env, id, reply, now) {
+  // Senza il file non serve leggere Firestore.
+  try {
+    await fs.promises.access(path.join(env.FOTO_DIR, `${id}.jpg`));
+  } catch {
+    return reply(404, 'Foto non trovata');
+  }
   let report;
   try {
     report = await cachedReport(env.FIREBASE_PROJECT_ID, id, now);

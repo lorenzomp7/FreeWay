@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { resetKeyCache } from './auth.mjs';
 import { documentsUrl } from './firestore.mjs';
-import { jpegInfo, resetFotoCache } from './foto.mjs';
+import { REPORT_CACHE_MS, handleFoto, jpegInfo, maxFotoBytes, resetFotoCache } from './foto.mjs';
 import { Contatori } from './limits.mjs';
 import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
 import worker from './worker.mjs';
@@ -87,7 +87,7 @@ function setup(extraEnv = {}) {
   const reports = new Map();
   const admins = new Set();
   const calls = [];
-  const state = { patchStatus: 200 };
+  const state = { patchStatus: 200, onPatch: null };
   const realFetch = globalThis.fetch;
   const base = documentsUrl(PROJECT);
   globalThis.fetch = async (url, init = {}) => {
@@ -99,9 +99,11 @@ function setup(extraEnv = {}) {
     if (report) {
       const fields = reports.get(report[1]);
       if ((init.method ?? 'GET') === 'PATCH') {
+        state.onPatch?.(report[1]);
         if (state.patchStatus !== 200) return new Response('{}', { status: state.patchStatus });
         return new Response('{}', { status: 200 });
       }
+      if (state.failGet) throw new Error('rete');
       if (!fields) return new Response('{}', { status: 404 });
       return new Response(JSON.stringify({ fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, toValue(v)])) }));
     }
@@ -391,5 +393,122 @@ test('DELETE: il file si cancella solo se la foto non è più in uso', async () 
     assert.equal((await call(s.env, 'DELETE', 'abc', {})).status, 401);
   } finally {
     s.restore();
+  }
+});
+
+test('la segnalazione in memoria dura 30 secondi', async () => {
+  assert.equal(REPORT_CACHE_MS, 30_000);
+  const s = setup();
+  try {
+    await withStoredPhoto(s, 'abc', {});
+    const get = (now) => handleFoto(new Request('https://api.example/api/foto/abc'), s.env, 'abc', {}, now);
+    const t0 = Date.now();
+    assert.equal((await get(t0)).status, 200);
+    assert.equal((await get(t0 + 29_000)).status, 200);
+    assert.equal(s.calls.filter((c) => c.method === 'GET').length, 1);
+    assert.equal((await get(t0 + 31_000)).status, 200);
+    assert.equal(s.calls.filter((c) => c.method === 'GET').length, 2);
+  } finally {
+    s.restore();
+  }
+});
+
+test('GET: le risposte hanno X-Content-Type-Options nosniff', async () => {
+  const s = setup();
+  try {
+    await withStoredPhoto(s, 'abc', {});
+    assert.equal((await call(s.env, 'GET', 'abc')).headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal((await call(s.env, 'GET', 'assente')).headers.get('X-Content-Type-Options'), 'nosniff');
+  } finally {
+    s.restore();
+  }
+});
+
+test('GET: senza il file risponde 404 senza leggere Firestore', async () => {
+  const s = setup();
+  try {
+    s.reports.set('senzafile', { userId: 'utente-1', hasPhoto: true });
+    const response = await call(s.env, 'GET', 'senzafile');
+    assert.equal(response.status, 404);
+    assert.equal(s.calls.length, 0);
+  } finally {
+    s.restore();
+  }
+});
+
+test('POST: due richieste insieme per la stessa foto, una sola passa', async () => {
+  const s = setup();
+  try {
+    s.reports.set('abc', { userId: 'utente-1' });
+    const auth = await token();
+    const [a, b] = await Promise.all([post(s.env, 'abc', auth), post(s.env, 'abc', auth)]);
+    assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+    assert.equal(s.calls.filter((c) => c.method === 'PATCH').length, 1);
+    assert.deepEqual(fs.readdirSync(s.env.FOTO_DIR), ['abc.jpg']);
+    // Finita la prima, l'id è di nuovo libero (la segnalazione ora ha la foto).
+    s.reports.set('abc', { userId: 'utente-1', hasPhoto: true, foto: { file: 'abc.jpg' } });
+    assert.equal((await post(s.env, 'abc', auth)).status, 409);
+  } finally {
+    s.restore();
+  }
+});
+
+test('POST: attach fallito ma la segnalazione ha già la foto: il file resta', async () => {
+  const s = setup();
+  try {
+    s.reports.set('abc', { userId: 'utente-1' });
+    s.state.patchStatus = 503;
+    // La scrittura è arrivata a Firestore, ma la risposta si è persa.
+    s.state.onPatch = (id) => s.reports.set(id, { userId: 'utente-1', hasPhoto: true, foto: { file: `${id}.jpg` } });
+    const response = await post(s.env, 'abc', await token());
+    assert.equal(response.status, 503);
+    assert.deepEqual(fs.readdirSync(s.env.FOTO_DIR), ['abc.jpg']);
+  } finally {
+    s.restore();
+  }
+});
+
+test('POST: attach fallito e riletta senza foto: il file si cancella; se la rilettura non risponde resta', async () => {
+  const s = setup();
+  try {
+    s.reports.set('abc', { userId: 'utente-1' });
+    s.state.patchStatus = 503;
+    // Dopo il rifiuto la segnalazione non si legge più: meglio un file in più che uno in meno.
+    s.state.onPatch = (id) => s.reports.delete(id);
+    const response = await post(s.env, 'abc', await token());
+    assert.equal(response.status, 503);
+    assert.deepEqual(fs.readdirSync(s.env.FOTO_DIR), []);
+
+    // Se la rilettura non risponde non si sa: il file resta.
+    s.reports.set('def', { userId: 'utente-1' });
+    s.state.onPatch = () => {
+      s.state.failGet = true;
+    };
+    const unknown = await post(s.env, 'def', await token());
+    assert.equal(unknown.status, 503);
+    assert.deepEqual(fs.readdirSync(s.env.FOTO_DIR), ['def.jpg']);
+  } finally {
+    s.restore();
+  }
+});
+
+test('maxFotoBytes: FOTO_MAX_GB non numerico o non positivo vale 5', () => {
+  assert.equal(maxFotoBytes({}), 5e9);
+  assert.equal(maxFotoBytes({ FOTO_MAX_GB: 'abc' }), 5e9);
+  assert.equal(maxFotoBytes({ FOTO_MAX_GB: '0' }), 5e9);
+  assert.equal(maxFotoBytes({ FOTO_MAX_GB: '-3' }), 5e9);
+  assert.equal(maxFotoBytes({ FOTO_MAX_GB: '' }), 5e9);
+  assert.equal(maxFotoBytes({ FOTO_MAX_GB: '2' }), 2e9);
+});
+
+test('POST: con FOTO_MAX_GB non valido la foto si salva', async () => {
+  for (const value of ['abc', '0', '-1']) {
+    const s = setup({ FOTO_MAX_GB: value });
+    try {
+      s.reports.set('abc', { userId: 'utente-1' });
+      assert.equal((await post(s.env, 'abc', await token())).status, 201, value);
+    } finally {
+      s.restore();
+    }
   }
 });
