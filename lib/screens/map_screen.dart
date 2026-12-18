@@ -27,6 +27,7 @@ import '../services/backend.dart';
 import '../services/guest_session.dart';
 import '../services/here_service.dart';
 import '../services/disabled_parking_service.dart';
+import '../services/approval_service.dart';
 import '../services/contribution_log_service.dart';
 import '../services/entrance_report_service.dart';
 import '../services/geo_utils.dart';
@@ -69,6 +70,8 @@ import '../services/tts_service.dart';
 import '../services/voice_guidance.dart';
 import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
+import '../widgets/access_requests_sheet.dart';
+import '../widgets/account_sheet.dart';
 import '../widgets/along_route_widgets.dart';
 import '../widgets/contributions_sheet.dart';
 import '../widgets/map_accessibility_sheet.dart';
@@ -209,6 +212,18 @@ class _MapScreenState extends State<MapScreen>
   final ModerationService? _moderation = Backend.available
       ? ModerationService(FirebaseFirestore.instance)
       : null;
+
+  /// Registrazioni approvate dall'amministratore (punto 95).
+  final ApprovalService? _approval = Backend.available
+      ? ApprovalService(FirebaseFirestore.instance)
+      : null;
+  AccessStatus _access = AccessStatus.unknown;
+  bool _rejectedShown = false;
+  StreamSubscription<AccessStatus>? _accessSubscription;
+
+  /// Richieste di accesso in attesa (solo amministratori).
+  int _pendingRequests = 0;
+  StreamSubscription<List<AccessRequest>>? _requestsSubscription;
 
   /// L'utente è un amministratore (documento `amministratori/{uid}`): vede
   /// le foto nascoste e la voce «Da controllare».
@@ -470,12 +485,11 @@ class _MapScreenState extends State<MapScreen>
         _maybeShowWeeklyReview();
       });
       // Gli ospiti non sono mai amministratori: niente lettura.
-      final anonymous =
-          FirebaseAuth.instance.currentUser?.isAnonymous ?? true;
-      if (!anonymous) {
-        _moderation?.isAdmin(userId).then((admin) {
-          if (mounted && admin) setState(() => _isAdmin = true);
-        });
+      final user = FirebaseAuth.instance.currentUser;
+      if (user?.isAnonymous ?? true) {
+        _access = AccessStatus.guest;
+      } else {
+        _startAccessCheck(userId, user?.email);
       }
     }
     _obstacleService?.listen((obstacles) {
@@ -512,6 +526,8 @@ class _MapScreenState extends State<MapScreen>
 
   @override
   void dispose() {
+    _accessSubscription?.cancel();
+    _requestsSubscription?.cancel();
     _cameraAnimation?.stop();
     _mapAnnouncer.dispose();
     _liveRegion.dispose();
@@ -597,6 +613,72 @@ class _MapScreenState extends State<MapScreen>
   /// Ospite senza account: il servizio dati c'è ma nessuno ha fatto
   /// l'accesso. Legge tutto, ma non scrive.
   bool get _isGuest => Backend.available && Backend.userId == null;
+
+  /// Punto 95: prima l'amministratore (conta come approvato e non crea
+  /// richieste), poi lo stato di `utenti/{uid}`. Alla prima apertura, se il
+  /// server dice che la richiesta non c'è, la crea e lo dice.
+  Future<void> _startAccessCheck(String userId, String? email) async {
+    final approval = _approval;
+    final moderation = _moderation;
+    if (approval == null || moderation == null) return;
+    final admin = await moderation.isAdmin(userId);
+    if (!mounted) return;
+    if (admin) {
+      setState(() {
+        _isAdmin = true;
+        _access = AccessStatus.approved;
+      });
+      _requestsSubscription = approval.pending().listen((requests) {
+        if (mounted) setState(() => _pendingRequests = requests.length);
+      }, onError: (_) {});
+      return;
+    }
+    _accessSubscription = approval.watch(userId).listen((status) {
+      if (!mounted) return;
+      setState(() => _access = status);
+      if (status == AccessStatus.rejected && !_rejectedShown) {
+        _rejectedShown = true;
+        _showRejected();
+      }
+    }, onError: (_) {});
+    if (email != null) {
+      final created = await approval.ensureRequest(userId, email);
+      if (mounted && created) {
+        _showSnack(kPendingApproval, icon: Icons.hourglass_top_rounded);
+      }
+    }
+  }
+
+  void _showRejected() => _showSnack(
+    kRejected,
+    icon: Icons.block_outlined,
+    action: SnackBarAction(
+      label: kDeleteAccountLabel,
+      onPressed: () => showAccountSheet(context),
+    ),
+  );
+
+  /// Prima di scrivere: ospite, registrazione in attesa o rifiutata non
+  /// scrivono (lo impediscono anche le regole). Dice perché e restituisce
+  /// true; con false si può procedere.
+  bool _blockWrite() {
+    if (_isGuest || _access == AccessStatus.guest) {
+      _askToSignIn();
+      return true;
+    }
+    switch (_access) {
+      case AccessStatus.pending:
+        _showSnack(kPendingApproval, icon: Icons.hourglass_top_rounded);
+        return true;
+      case AccessStatus.rejected:
+        _showRejected();
+        return true;
+      case AccessStatus.unknown:
+      case AccessStatus.guest:
+      case AccessStatus.approved:
+        return false;
+    }
+  }
 
   /// Per l'ospite che prova a scrivere: spiega che serve un account e offre
   /// «Accedi», che riporta alla schermata di accesso.
@@ -2309,10 +2391,7 @@ class _MapScreenState extends State<MapScreen>
     }
     final destination = _endPoint;
     final userId = Backend.userId;
-    if (userId == null && _isGuest) {
-      _askToSignIn();
-      return;
-    }
+    if (_blockWrite()) return;
     if (destination == null || userId == null) return;
     final name = _endController.text.isEmpty
         ? 'destinazione'
@@ -2491,11 +2570,9 @@ class _MapScreenState extends State<MapScreen>
   /// Segnala un ostacolo in [point]. Con [preset] (per esempio un tipo
   /// detto a voce) non si apre la scheda per sceglierlo.
   Future<void> _reportObstacle(LatLng point, {ReportDraft? preset}) async {
-    // L'ospite lo scopre subito, non dopo aver compilato la scheda.
-    if (_isGuest) {
-      _askToSignIn();
-      return;
-    }
+    // L'ospite (o chi aspetta l'approvazione) lo scopre subito, non dopo
+    // aver compilato la scheda.
+    if (_blockWrite()) return;
     final wait = _secondsToWait(_lastReportAt, _reportInterval);
     if (wait != null) {
       _showError(
@@ -2509,7 +2586,7 @@ class _MapScreenState extends State<MapScreen>
     final type = draft.type;
     final userId = Backend.userId;
     if (userId == null) {
-      if (_isGuest) _askToSignIn();
+      _blockWrite();
       return;
     }
 
@@ -2690,10 +2767,7 @@ class _MapScreenState extends State<MapScreen>
       _speechInput.cancel();
       return;
     }
-    if (Backend.userId == null) {
-      if (_isGuest) _askToSignIn();
-      return;
-    }
+    if (_blockWrite() || Backend.userId == null) return;
     final point = _userLocation ?? _mapController.camera.center;
     _ttsService.stop();
     setState(() {
@@ -2928,11 +3002,14 @@ class _MapScreenState extends State<MapScreen>
       isAdmin: _isAdmin,
     );
     if (action == null || !mounted) return;
-    // L'ospite vede la scheda ma non vota né segnala.
+    // L'ospite vede la scheda ma non vota né segnala; chi aspetta
+    // l'approvazione neanche. Eliminare la propria segnalazione si può
+    // sempre (lo permettono le regole).
     if (userId == null) {
       if (_isGuest) _askToSignIn();
       return;
     }
+    if (action != ObstacleAction.delete && _blockWrite()) return;
     if (action == ObstacleAction.flag) {
       await _flagObstacle(obstacle, userId);
       return;
@@ -3026,6 +3103,17 @@ class _MapScreenState extends State<MapScreen>
   /// «Da controllare» (solo amministratori): le segnalazioni con foto
   /// nascoste o segnalate e quelle dette non affidabili, già lette dalla
   /// mappa.
+  Future<void> _openAccessRequests() async {
+    final approval = _approval;
+    final userId = Backend.userId;
+    if (approval == null || userId == null || !_isAdmin) return;
+    await showAccessRequestsSheet(
+      context,
+      requests: approval.pending(),
+      onDecide: (uid, approve) => approval.decide(uid, approve, userId),
+    );
+  }
+
   Future<void> _openModeration() async {
     final moderation = _moderation;
     final userId = Backend.userId;
@@ -3215,6 +3303,7 @@ class _MapScreenState extends State<MapScreen>
       }
       return;
     }
+    if (!_access.canWrite) return;
     final userId = Backend.userId;
     final obstacle = obstacleToVerify(
       position,
@@ -3246,7 +3335,9 @@ class _MapScreenState extends State<MapScreen>
     if (_arrivalHandled) return;
     _arrivalHandled = true;
     final destination = _endPoint;
-    if (destination == null || Backend.userId == null) {
+    if (destination == null ||
+        Backend.userId == null ||
+        !_access.canWrite) {
       return;
     }
     if (!await _arrivalPolicy.tryAsk() || !mounted) return;
@@ -4115,6 +4206,10 @@ class _MapScreenState extends State<MapScreen>
                       onSignIn: _isGuest ? GuestSession.leave : null,
                       onOpenMapAccessibility: _openMapAccessibility,
                       onOpenModeration: _isAdmin ? _openModeration : null,
+                      onOpenAccessRequests: _isAdmin
+                          ? _openAccessRequests
+                          : null,
+                      pendingRequests: _pendingRequests,
                     ),
                   ],
                 ),
