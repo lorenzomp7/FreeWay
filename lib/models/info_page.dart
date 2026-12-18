@@ -62,6 +62,8 @@ const InfoPage privacyPage = InfoPage(
         'archiviata) o finché non elimini i tuoi dati.',
     'Risposte "Com\'era l\'ingresso?": posizione, risposta, ora e codice '
         'utente.',
+    'Risposte alle domande su un luogo: luogo, tipo, posizione, risposte, '
+        'ora e codice utente.',
     'Viaggio condiviso: solo se lo attivi, la tua posizione e la '
         'destinazione vengono salvate per al massimo 4 ore e le vede chi '
         'riceve il link.',

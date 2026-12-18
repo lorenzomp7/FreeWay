@@ -71,6 +71,10 @@ class AccountDataService {
         .collection('ingressi')
         .where('userId', isEqualTo: uid)
         .get();
+    final places = await _firestore
+        .collection('luoghi')
+        .where('userId', isEqualTo: uid)
+        .get();
     final trips = await _firestore
         .collection('viaggi')
         .where('ownerId', isEqualTo: uid)
@@ -103,6 +107,9 @@ class AccountDataService {
       entrances: [
         for (final d in entrances.docs) {'id': d.id, ...d.data()},
       ],
+      placeAnswers: [
+        for (final d in places.docs) {'id': d.id, ...d.data()},
+      ],
       sharedTrips: [
         for (final d in trips.docs) {'id': d.id, ...d.data()},
       ],
@@ -124,6 +131,7 @@ class AccountDataService {
     required List<Map<String, dynamic>> ownReports,
     required Map<String, List<String>> votes,
     List<Map<String, dynamic>> entrances = const [],
+    List<Map<String, dynamic>> placeAnswers = const [],
     List<Map<String, dynamic>> sharedTrips = const [],
     List<Map<String, dynamic>> flags = const [],
     Map<String, dynamic>? limits,
@@ -156,6 +164,7 @@ class AccountDataService {
       'segnalazioni': plain(ownReports),
       'votiSulleSegnalazioniAltrui': votes,
       'risposteSugliIngressi': plain(entrances),
+      'risposteSuiLuoghi': plain(placeAnswers),
       'viaggiCondivisi': plain(sharedTrips),
       'segnalazioniDiContenuti': plain(flags),
       'limiti': plain(limits),
@@ -201,6 +210,7 @@ class AccountDataService {
 
     for (final (collection, owner) in [
       ('ingressi', 'userId'),
+      ('luoghi', 'userId'),
       ('viaggi', 'ownerId'),
       ('moderazione', 'userId'),
     ]) {
@@ -247,7 +257,8 @@ class AccountDataService {
 
   /// I limiti si cancellano solo quando i tempi minimi (30 s dall'ultima
   /// segnalazione e dall'ultima segnalazione di contenuti, 10 s dall'ultima
-  /// rimozione, 60 s dall'ultima risposta sull'ingresso) sono passati: se
+  /// rimozione, 10 s dall'ultima risposta sul luogo, 60 s dall'ultima
+  /// risposta sull'ingresso) sono passati: se
   /// serve si aspetta e si riprova una volta.
   Future<void> _deleteLimits(String uid) async {
     final ref = _firestore.collection('limiti').doc(uid);

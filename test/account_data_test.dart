@@ -26,6 +26,13 @@ void main() {
       entrances: [
         {'id': 'i1', 'answer': 'gradini'},
       ],
+      placeAnswers: [
+        {
+          'id': 'N123_u1',
+          'placeId': 'N123',
+          'answers': {'bagno': 'si'},
+        },
+      ],
       flags: [
         {
           'id': 'r9_u1',
@@ -46,6 +53,7 @@ void main() {
     expect(data['votiSulleSegnalazioniAltrui']['confirmedBy'], ['r2']);
     expect(data['votiSulleSegnalazioniAltrui']['thankedBy'], ['r3']);
     expect(data['risposteSugliIngressi'][0]['answer'], 'gradini');
+    expect(data['risposteSuiLuoghi'][0]['answers']['bagno'], 'si');
     expect(data['segnalazioniDiContenuti'][0]['reason'], 'non_aggiornata');
     expect(
       data['segnalazioniDiContenuti'][0]['timestamp'],
