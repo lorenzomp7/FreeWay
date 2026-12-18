@@ -7,9 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resetApprovalCache } from './approval.mjs';
 import { resetKeyCache } from './auth.mjs';
 import { FileStorage, MemoryCache, avviaStaffetta, createServer, workerEnv } from './server.mjs';
-import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
+import { PROJECT, firestoreResponse, jwksResponse, token } from './test-tokens.mjs';
 
 const ORIGIN = 'https://lorenzomp7.github.io';
 
@@ -23,12 +24,15 @@ function tempFile() {
  * finte. Con VM_HEALTH_URL in [vars] avvia anche la staffetta, come l'avvio
  * diretto di server.mjs; log() restituisce quello che ha scritto.
  */
-async function start(vars, file, hereBody = { results: [] }) {
+async function start(vars, file, hereBody = { results: [] }, firestore = {}) {
+  resetApprovalCache();
   const asked = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const keys = jwksResponse(url);
     if (keys) return keys;
+    const fs = firestoreResponse(url, firestore);
+    if (fs) return fs;
     const u = String(url);
     if (u.startsWith('http://127.0.0.1')) return realFetch(url, init);
     asked.push(u);
@@ -263,6 +267,23 @@ test('VM che risponde 200 senza JSON valido conta come giù', async () => {
   } finally {
     await s.close();
     await vm.close();
+  }
+});
+
+test('punto 95: in attesa 403, approvato 200 attraverso il server', async () => {
+  resetKeyCache();
+  const s = await start({}, tempFile(), { items: [] }, { utenti: { 'in-attesa': 'in_attesa', approvata: 'approvato' } });
+  try {
+    const auth = async (sub) => ({ Authorization: `Bearer ${await token({ sub })}` });
+    const waiting = await s.get('/here/search?q=piazza&at=45.54,10.22', await auth('in-attesa'));
+    assert.equal(waiting.status, 403);
+    assert.equal(await waiting.text(), 'In attesa di approvazione');
+    assert.deepEqual(s.asked, []);
+    const ok = await s.get('/here/search?q=piazza&at=45.54,10.22', await auth('approvata'));
+    assert.equal(ok.status, 200);
+    assert.equal(s.asked.length, 1);
+  } finally {
+    await s.close();
   }
 });
 

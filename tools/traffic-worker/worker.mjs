@@ -29,6 +29,7 @@
 //                        risponde, la riserva non usa HERE né TomTom e
 //                        risponde 503 «Riserva in attesa». Senza, come prima.
 
+import { checkApproval } from './approval.mjs';
 import { AuthError, bearerToken, googleKeys, verifyIdToken } from './auth.mjs';
 import * as here from './here.mjs';
 import { Contatori, limitsFrom } from './limits.mjs';
@@ -339,12 +340,16 @@ export default {
       return textResponse(503, 'Riserva in attesa: il server principale risponde', origin);
     }
 
-    // Solo chi ha un account: niente ospiti, niente account anonimi.
+    // Solo chi ha un account approvato: niente ospiti, niente account anonimi.
     let uid;
     try {
       const token = bearerToken(request);
       if (!token) throw new AuthError(401, 'Accesso richiesto');
       ({ uid } = await verifyIdToken(token, env.FIREBASE_PROJECT_ID, { keys: await googleKeys() }));
+      // Punto 95: solo chi è approvato da un amministratore (approval.mjs).
+      if (!(await checkApproval(uid, token, env.FIREBASE_PROJECT_ID))) {
+        throw new AuthError(403, 'In attesa di approvazione');
+      }
     } catch (e) {
       const status = e instanceof AuthError ? e.status : 503;
       return textResponse(status, e instanceof AuthError ? e.message : 'Accesso non verificabile', origin);

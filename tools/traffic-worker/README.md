@@ -105,6 +105,21 @@ sentinella e per il risveglio di Render dall'app) è l'unico indirizzo senza
 accesso, non contiene dati e si legge da qualunque sito (CORS `*`, senza
 credenziali): senza, nel browser il risveglio fallirebbe sempre.
 
+### Solo se approvato
+
+Un account nuovo non basta: un amministratore deve approvarlo (`approval.mjs`).
+Dopo il token il server legge con l'API REST di Firestore `utenti/{uid}` (stato
+`approvato`) e, se non lo è, `amministratori/{uid}`, usando il token dell'utente
+stesso (valgono le regole di `firestore.rules`; nessuna chiave di servizio,
+nessuna nuova variabile). Chi non è approvato riceve 403 «In attesa di
+approvazione», senza nessuna chiamata a HERE o TomTom. L'esito, anche negativo,
+resta in memoria 10 minuti (dopo un'approvazione HERE e TomTom possono arrivare
+con questo ritardo; le scritture su Firestore valgono subito). Se Firestore non
+risponde il server dà 503 «Accesso non verificabile» e non memorizza nulla.
+Con la staffetta in attesa (Render) non si legge Firestore. Se in Firestore è
+attivo App Check con applicazione forzata, le letture REST del server vengono
+rifiutate e tutti ricevono 503: controllare in console prima del rilascio.
+
 ## Servizi
 
 | Indirizzo | Servizio | Uso in FreeWay |

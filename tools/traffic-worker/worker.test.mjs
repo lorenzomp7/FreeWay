@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { APPROVAL_TTL_MS, checkApproval, resetApprovalCache } from './approval.mjs';
 import { resetKeyCache } from './auth.mjs';
 import { encodeFlexible } from './here.mjs';
 import { Contatori } from './limits.mjs';
-import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
+import { PROJECT, firestoreResponse, jwksResponse, token } from './test-tokens.mjs';
 import worker, { MAX_POINTS, allowedOrigin, distanceToLine, parsePoints, summarize } from './worker.mjs';
 
 const ORIGINS = 'https://lorenzomp7.github.io, http://localhost:8080';
@@ -111,11 +112,19 @@ async function ask(path, env, { auth, origin = 'https://lorenzomp7.github.io', m
   return worker.fetch(new Request(`https://traffico.example.workers.dev${path}`, { method, headers }), env, {});
 }
 
-/** fetch finto: chiavi di Google, TomTom e HERE; segna gli indirizzi chiesti. */
-function fakeFetch(asked, hereBody = {}) {
-  globalThis.fetch = async (url) => {
+/** Richieste a Firestore (punto 95) fatte dal fetch finto. */
+const firestoreAsked = [];
+
+/** fetch finto: chiavi di Google, Firestore, TomTom e HERE; segna gli indirizzi chiesti. */
+function fakeFetch(asked, hereBody = {}, firestore = {}) {
+  globalThis.fetch = async (url, init) => {
     const keys = jwksResponse(url);
     if (keys) return keys;
+    const fs = firestoreResponse(url, firestore);
+    if (fs) {
+      firestoreAsked.push({ url: String(url), auth: init?.headers?.Authorization });
+      return fs;
+    }
     asked.push(String(url));
     if (String(url).startsWith('https://api.tomtom.com/')) {
       return new Response(JSON.stringify(tomtom), { status: 200 });
@@ -273,6 +282,7 @@ test('staffetta in attesa: HERE e TomTom rispondono 503 senza contare, senza chi
     asked.push(String(url));
     return new Response('{}', { status: 200 });
   };
+  resetApprovalCache();
   const env = baseEnv({ STAFFETTA: staffetta(false) });
   const paths = [
     '/?points=45.54,10.22',
@@ -325,12 +335,12 @@ test('HERE che sbaglia: 503 (rifiuto vero), mai 502 come un server giù', async 
   resetKeyCache();
   const auth = await token();
   const env = baseEnv();
-  globalThis.fetch = async (url) => jwksResponse(url) ?? new Response('errore', { status: 500 });
+  globalThis.fetch = async (url) => jwksResponse(url) ?? firestoreResponse(url) ?? new Response('errore', { status: 500 });
   const bad = await ask('/here/search?q=piazza&at=45.54,10.22', env, { auth });
   assert.equal(bad.status, 503);
   assert.equal(await bad.text(), 'HERE non disponibile (500)');
   globalThis.fetch = async (url) => {
-    const keys = jwksResponse(url);
+    const keys = jwksResponse(url) ?? firestoreResponse(url);
     if (keys) return keys;
     throw new TypeError('fetch failed');
   };
@@ -349,4 +359,122 @@ test('/health mostra la staffetta', async () => {
     lastOk: 30,
   });
   assert.equal((await health(baseEnv({ STAFFETTA: staffetta(true) }))).staffetta.active, true);
+});
+
+// --- Punto 95: approvazione ---
+
+const HERE_PATH = '/here/search?q=piazza&at=45.54,10.22';
+const SEARCH_BODY = { items: [] };
+
+/** Richiesta con un utente di prova e lo stato che Firestore dichiara per lui. */
+async function askAs(uid, firestore, path = '/?points=45.54,10.22', extraEnv = {}) {
+  resetApprovalCache();
+  const asked = [];
+  firestoreAsked.length = 0;
+  fakeFetch(asked, SEARCH_BODY, firestore);
+  const response = await ask(path, baseEnv(extraEnv), { auth: await token({ sub: uid }) });
+  return { response, asked };
+}
+
+test('senza documento utenti: 403 «In attesa di approvazione», senza HERE né TomTom', async () => {
+  resetKeyCache();
+  for (const path of ['/?points=45.54,10.22', HERE_PATH]) {
+    const { response, asked } = await askAs('nuovo', { utenti: {} }, path);
+    assert.equal(response.status, 403, path);
+    assert.equal(await response.text(), 'In attesa di approvazione');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+    assert.deepEqual(asked, [], 'né HERE né TomTom');
+  }
+});
+
+test('«in attesa» e «rifiutato» ricevono 403; «approvato» 200', async () => {
+  resetKeyCache();
+  for (const stato of ['in_attesa', 'rifiutato']) {
+    const { response, asked } = await askAs('persona', { utenti: { persona: stato } });
+    assert.equal(response.status, 403, stato);
+    assert.equal(await response.text(), 'In attesa di approvazione');
+    assert.deepEqual(asked, []);
+  }
+  const ok = await askAs('persona', { utenti: { persona: 'approvato' } });
+  assert.equal(ok.response.status, 200);
+  assert.equal(ok.asked.length, 1);
+});
+
+test('un amministratore senza documento utenti passa', async () => {
+  resetKeyCache();
+  const { response } = await askAs('capo', { utenti: {}, amministratori: ['capo'] });
+  assert.equal(response.status, 200);
+  assert.ok(firestoreAsked[0].url.endsWith('/utenti/capo'));
+  assert.ok(firestoreAsked[1].url.endsWith('/amministratori/capo'));
+});
+
+test('Firestore si legge con il token dell\'utente, senza chiavi nell\'indirizzo', async () => {
+  resetKeyCache();
+  const auth = await token({ sub: 'persona' });
+  resetApprovalCache();
+  fakeFetch([], SEARCH_BODY, { utenti: { persona: 'approvato' } });
+  firestoreAsked.length = 0;
+  assert.equal((await ask('/?points=45.54,10.22', baseEnv(), { auth })).status, 200);
+  assert.equal(firestoreAsked.length, 1);
+  assert.equal(firestoreAsked[0].auth, `Bearer ${auth}`);
+  assert.ok(!firestoreAsked[0].url.includes('key='));
+});
+
+test('l\'esito resta in memoria 10 minuti', async () => {
+  resetApprovalCache();
+  let calls = 0;
+  const fetchFn = async (url) => {
+    calls++;
+    return firestoreResponse(url, { utenti: { u: 'approvato' } });
+  };
+  const t0 = 1_000_000;
+  assert.equal(await checkApproval('u', 'tok', PROJECT, { fetchFn, now: t0 }), true);
+  assert.equal(await checkApproval('u', 'tok', PROJECT, { fetchFn, now: t0 + APPROVAL_TTL_MS - 1 }), true);
+  assert.equal(calls, 1);
+  assert.equal(await checkApproval('u', 'tok', PROJECT, { fetchFn, now: t0 + APPROVAL_TTL_MS + 1000 }), true);
+  assert.equal(calls, 2);
+  // Anche chi non è approvato resta in memoria: nessuna nuova lettura.
+  assert.equal(await checkApproval('v', 'tok', PROJECT, { fetchFn, now: t0 }), false);
+  const before = calls;
+  assert.equal(await checkApproval('v', 'tok', PROJECT, { fetchFn, now: t0 + 1000 }), false);
+  assert.equal(calls, before);
+});
+
+test('Firestore che sbaglia o non risponde: 503, e non si memorizza', async () => {
+  resetKeyCache();
+  for (const failure of [
+    () => new Response('errore', { status: 500 }),
+    () => new Response('vietato', { status: 403 }),
+    () => { throw new TypeError('fetch failed'); },
+  ]) {
+    resetApprovalCache();
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      const keys = jwksResponse(url);
+      if (keys) return keys;
+      if (String(url).startsWith('https://firestore.googleapis.com/')) return failure();
+      asked.push(String(url));
+      return new Response('{}', { status: 200 });
+    };
+    const auth = await token({ sub: 'persona' });
+    const r = await ask('/?points=45.54,10.22', baseEnv(), { auth });
+    assert.equal(r.status, 503);
+    assert.equal(await r.text(), 'Accesso non verificabile');
+    assert.deepEqual(asked, []);
+    // Tornato Firestore, passa subito: l'errore non era in memoria.
+    fakeFetch([], SEARCH_BODY, { utenti: { persona: 'approvato' } });
+    assert.equal((await ask('/?points=45.54,10.22', baseEnv(), { auth })).status, 200);
+  }
+});
+
+test('staffetta in attesa: 503 senza leggere Firestore', async () => {
+  resetKeyCache();
+  resetApprovalCache();
+  const asked = [];
+  fakeFetch(asked, {}, { utenti: {} });
+  firestoreAsked.length = 0;
+  const r = await ask('/?points=45.54,10.22', baseEnv({ STAFFETTA: staffetta(false) }), { auth: await token({ sub: 'x' }) });
+  assert.equal(r.status, 503);
+  assert.equal(await r.text(), 'Riserva in attesa: il server principale risponde');
+  assert.deepEqual(firestoreAsked, []);
 });

@@ -53,3 +53,24 @@ export function jwksResponse(url) {
   if (String(url) !== JWKS_URL) return null;
   return new Response(JSON.stringify(jwks), { headers: { 'Cache-Control': 'public, max-age=3600' } });
 }
+
+/**
+ * Risposta finta di Firestore (lettura REST di un documento) agli indirizzi
+ * di utenti/{uid} e amministratori/{uid}; null per ogni altro indirizzo.
+ * [utenti] è {uid: stato}: chi non c'è risponde 404; senza [utenti] ogni
+ * persona è approvata. [amministratori] è l'elenco degli uid amministratori.
+ */
+export function firestoreResponse(url, { utenti = null, amministratori = [] } = {}) {
+  const prefix = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/`;
+  const u = String(url);
+  if (!u.startsWith(prefix)) return null;
+  const [collection, uid] = u.slice(prefix.length).split('/').map(decodeURIComponent);
+  if (collection === 'utenti') {
+    const stato = utenti === null ? 'approvato' : utenti[uid];
+    if (stato) return new Response(JSON.stringify({ fields: { stato: { stringValue: stato } } }), { status: 200 });
+  }
+  if (collection === 'amministratori' && amministratori.includes(uid)) {
+    return new Response(JSON.stringify({ fields: {} }), { status: 200 });
+  }
+  return new Response('{"error":{"code":404}}', { status: 404 });
+}
