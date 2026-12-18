@@ -288,14 +288,19 @@ class ModerationService {
   /// [uid] è un amministratore (ha un documento `amministratori/{uid}`).
   Future<bool> isAdmin(String uid) async {
     try {
-      final snapshot = await _firestore
-          .collection('amministratori')
-          .doc(uid)
-          .get();
-      return snapshot.exists;
+      return await isAdminOrThrow(uid);
     } catch (_) {
       return false;
     }
+  }
+
+  /// Come [isAdmin], ma lancia se la lettura fallisce (per ripetere).
+  Future<bool> isAdminOrThrow(String uid) async {
+    final snapshot = await _firestore
+        .collection('amministratori')
+        .doc(uid)
+        .get();
+    return snapshot.exists;
   }
 
   /// Le segnalazioni di contenuti fatte su [reportId] (solo per

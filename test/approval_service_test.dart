@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -7,7 +8,206 @@ import 'package:freeway/services/approval_service.dart';
 AccessRequest request(String uid, DateTime? at) =>
     AccessRequest(uid: uid, email: '$uid@example.test', createdAt: at);
 
+class FakeSource implements AccessSource {
+  final controller = StreamController<AccessUpdate>();
+  final calls = <String>[];
+  bool created = true;
+
+  @override
+  Stream<AccessUpdate> watchAccess(String uid) => controller.stream;
+
+  @override
+  Future<bool> ensureRequest(String uid, String email) async {
+    calls.add('$uid/$email');
+    return created;
+  }
+}
+
 void main() {
+  group('AccessUpdate.fromSnapshot', () {
+    test('documento assente dalla cache: non si sa ancora', () {
+      final u = AccessUpdate.fromSnapshot(exists: false, fromCache: true);
+      expect(u.status, AccessStatus.unknown);
+      expect(u.missingOnServer, isFalse);
+    });
+
+    test('documento assente dal server: in attesa e da creare', () {
+      final u = AccessUpdate.fromSnapshot(exists: false, fromCache: false);
+      expect(u.status, AccessStatus.pending);
+      expect(u.missingOnServer, isTrue);
+    });
+
+    test('documento presente: legge lo stato e non va creato', () {
+      final u = AccessUpdate.fromSnapshot(
+        exists: true,
+        fromCache: true,
+        stato: 'approvato',
+      );
+      expect(u.status, AccessStatus.approved);
+      expect(u.missingOnServer, isFalse);
+    });
+  });
+
+  group('AccessCheck', () {
+    late FakeSource source;
+    late List<AccessStatus> statuses;
+    var createdCount = 0;
+
+    AccessCheck make({String? email = 'a@example.test', bool Function()? notAdmin}) {
+      createdCount = 0;
+      return AccessCheck(
+        source: source,
+        uid: 'u1',
+        email: email,
+        confirmNotAdmin: notAdmin == null ? null : () async => notAdmin(),
+        onStatus: statuses.add,
+        onRequestCreated: () => createdCount++,
+      )..start();
+    }
+
+    setUp(() {
+      source = FakeSource();
+      statuses = [];
+    });
+
+    Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+    test('avvio offline: la richiesta nasce quando il server risponde', () async {
+      make();
+      source.controller.add(const AccessUpdate(AccessStatus.unknown));
+      await pump();
+      expect(source.calls, isEmpty);
+      expect(createdCount, 0);
+      source.controller.add(
+        const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+      );
+      await pump();
+      expect(source.calls, ['u1/a@example.test']);
+      expect(createdCount, 1);
+      expect(statuses, [AccessStatus.unknown, AccessStatus.pending]);
+    });
+
+    test('la richiesta si prova una sola volta', () async {
+      make();
+      for (var i = 0; i < 3; i++) {
+        source.controller.add(
+          const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+        );
+      }
+      await pump();
+      expect(source.calls, hasLength(1));
+    });
+
+    test('se la richiesta esiste già non dice «registrazione ricevuta»', () async {
+      source.created = false;
+      make();
+      source.controller.add(
+        const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+      );
+      await pump();
+      expect(source.calls, hasLength(1));
+      expect(createdCount, 0);
+    });
+
+    test('con il documento presente non crea niente', () async {
+      make();
+      source.controller.add(const AccessUpdate(AccessStatus.approved));
+      await pump();
+      expect(source.calls, isEmpty);
+    });
+
+    test('senza email non crea niente', () async {
+      make(email: null);
+      source.controller.add(
+        const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+      );
+      await pump();
+      expect(source.calls, isEmpty);
+    });
+
+    test('se non si sa se è amministratore non crea la richiesta', () async {
+      make(notAdmin: () => false);
+      source.controller.add(
+        const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+      );
+      await pump();
+      expect(source.calls, isEmpty);
+    });
+
+    test('verificato che non è amministratore, la crea', () async {
+      make(notAdmin: () => true);
+      source.controller.add(
+        const AccessUpdate(AccessStatus.pending, missingOnServer: true),
+      );
+      await pump();
+      expect(source.calls, hasLength(1));
+    });
+  });
+
+  group('retryAdminCheck', () {
+    test('ripete finché riesce', () async {
+      var n = 0;
+      final r = await retryAdminCheck(() async {
+        if (++n < 3) throw Exception('rete');
+        return true;
+      }, delay: Duration.zero);
+      expect(r, isTrue);
+      expect(n, 3);
+    });
+
+    test('dopo i tentativi falliti restituisce null, non false', () async {
+      var n = 0;
+      final r = await retryAdminCheck(() async {
+        n++;
+        throw Exception('rete');
+      }, delay: Duration.zero);
+      expect(r, isNull);
+      expect(n, 3);
+    });
+
+    test('un esito false è definitivo', () async {
+      var n = 0;
+      final r = await retryAdminCheck(() async {
+        n++;
+        return false;
+      }, delay: Duration.zero);
+      expect(r, isFalse);
+      expect(n, 1);
+    });
+  });
+
+  group('writeBlockFor', () {
+    test('ospite e stati che non scrivono', () {
+      expect(
+        writeBlockFor(isGuest: true, status: AccessStatus.approved),
+        WriteBlock.askSignIn,
+      );
+      expect(
+        writeBlockFor(isGuest: false, status: AccessStatus.guest),
+        WriteBlock.askSignIn,
+      );
+      expect(
+        writeBlockFor(isGuest: false, status: AccessStatus.pending),
+        WriteBlock.pending,
+      );
+      expect(
+        writeBlockFor(isGuest: false, status: AccessStatus.rejected),
+        WriteBlock.rejected,
+      );
+    });
+
+    test('approvato e non ancora noto scrivono', () {
+      expect(
+        writeBlockFor(isGuest: false, status: AccessStatus.approved),
+        WriteBlock.none,
+      );
+      expect(
+        writeBlockFor(isGuest: false, status: AccessStatus.unknown),
+        WriteBlock.none,
+      );
+    });
+  });
+
   group('AccessStatus.from', () {
     test('senza documento è in attesa', () {
       expect(AccessStatus.from(exists: false), AccessStatus.pending);

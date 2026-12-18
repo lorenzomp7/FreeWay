@@ -219,7 +219,7 @@ class _MapScreenState extends State<MapScreen>
       : null;
   AccessStatus _access = AccessStatus.unknown;
   bool _rejectedShown = false;
-  StreamSubscription<AccessStatus>? _accessSubscription;
+  AccessCheck? _accessCheck;
 
   /// Richieste di accesso in attesa (solo amministratori).
   int _pendingRequests = 0;
@@ -526,7 +526,7 @@ class _MapScreenState extends State<MapScreen>
 
   @override
   void dispose() {
-    _accessSubscription?.cancel();
+    _accessCheck?.cancel();
     _requestsSubscription?.cancel();
     _cameraAnimation?.stop();
     _mapAnnouncer.dispose();
@@ -615,15 +615,18 @@ class _MapScreenState extends State<MapScreen>
   bool get _isGuest => Backend.available && Backend.userId == null;
 
   /// Punto 95: prima l'amministratore (conta come approvato e non crea
-  /// richieste), poi lo stato di `utenti/{uid}`. Alla prima apertura, se il
-  /// server dice che la richiesta non c'è, la crea e lo dice.
+  /// richieste; se la verifica fallisce si ripete), poi lo stato di
+  /// `utenti/{uid}`. Quando il server dice che la richiesta non c'è (anche
+  /// dopo un avvio offline) la crea, una sola volta, e lo dice.
   Future<void> _startAccessCheck(String userId, String? email) async {
     final approval = _approval;
     final moderation = _moderation;
     if (approval == null || moderation == null) return;
-    final admin = await moderation.isAdmin(userId);
+    final admin = await retryAdminCheck(
+      () => moderation.isAdminOrThrow(userId),
+    );
     if (!mounted) return;
-    if (admin) {
+    if (admin == true) {
       setState(() {
         _isAdmin = true;
         _access = AccessStatus.approved;
@@ -633,20 +636,33 @@ class _MapScreenState extends State<MapScreen>
       }, onError: (_) {});
       return;
     }
-    _accessSubscription = approval.watch(userId).listen((status) {
-      if (!mounted) return;
-      setState(() => _access = status);
-      if (status == AccessStatus.rejected && !_rejectedShown) {
-        _rejectedShown = true;
-        _showRejected();
-      }
-    }, onError: (_) {});
-    if (email != null) {
-      final created = await approval.ensureRequest(userId, email);
-      if (mounted && created) {
-        _showSnack(kPendingApproval, icon: Icons.hourglass_top_rounded);
-      }
-    }
+    final check = AccessCheck(
+      source: approval,
+      uid: userId,
+      email: email,
+      confirmNotAdmin: admin == null
+          ? () async {
+              final again = await retryAdminCheck(
+                () => moderation.isAdminOrThrow(userId),
+              );
+              return again == false;
+            }
+          : null,
+      onStatus: (status) {
+        if (!mounted) return;
+        setState(() => _access = status);
+        if (status == AccessStatus.rejected && !_rejectedShown) {
+          _rejectedShown = true;
+          _showRejected();
+        }
+      },
+      onRequestCreated: () {
+        if (mounted) {
+          _showSnack(kPendingApproval, icon: Icons.hourglass_top_rounded);
+        }
+      },
+    )..start();
+    _accessCheck = check;
   }
 
   void _showRejected() => _showSnack(
@@ -662,20 +678,17 @@ class _MapScreenState extends State<MapScreen>
   /// scrivono (lo impediscono anche le regole). Dice perché e restituisce
   /// true; con false si può procedere.
   bool _blockWrite() {
-    if (_isGuest || _access == AccessStatus.guest) {
-      _askToSignIn();
-      return true;
-    }
-    switch (_access) {
-      case AccessStatus.pending:
+    switch (writeBlockFor(isGuest: _isGuest, status: _access)) {
+      case WriteBlock.askSignIn:
+        _askToSignIn();
+        return true;
+      case WriteBlock.pending:
         _showSnack(kPendingApproval, icon: Icons.hourglass_top_rounded);
         return true;
-      case AccessStatus.rejected:
+      case WriteBlock.rejected:
         _showRejected();
         return true;
-      case AccessStatus.unknown:
-      case AccessStatus.guest:
-      case AccessStatus.approved:
+      case WriteBlock.none:
         return false;
     }
   }
