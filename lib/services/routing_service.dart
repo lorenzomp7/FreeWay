@@ -17,6 +17,7 @@ import 'obstacle_avoidance.dart';
 import 'route_cost.dart';
 import 'route_warnings.dart';
 import 'traffic_service.dart';
+import 'valhalla_attributes.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
 
@@ -69,15 +70,21 @@ class RoutingService {
     String orsApiKey = kOrsApiKey,
     bool useValhalla = true,
     ExtraRoutes? extraRoutes,
+    bool valhallaAttributes = true,
+    Future<void> Function(Duration)? sleep,
   }) : _client = client ?? http.Client(),
        _orsApiKey = orsApiKey,
        _useValhalla = useValhalla,
-       _extraRoutes = extraRoutes;
+       _extraRoutes = extraRoutes,
+       _valhallaAttributes = valhallaAttributes,
+       _sleep = sleep ?? ((d) => Future<void>.delayed(d));
 
   final http.Client _client;
   final String _orsApiKey;
   final bool _useValhalla;
   final ExtraRoutes? _extraRoutes;
+  final bool _valhallaAttributes;
+  final Future<void> Function(Duration) _sleep;
 
   /// Raggio (in metri) entro cui un ostacolo è considerato sul percorso.
   static const double obstacleRadius = 30;
@@ -203,6 +210,13 @@ class RoutingService {
       } catch (_) {
         candidates = [];
       }
+    }
+    // Fondi sconnessi e lavori dei percorsi Valhalla (passo B della voce 2).
+    if (candidates.isNotEmpty &&
+        !walking &&
+        candidates.first.provider == 'valhalla' &&
+        _valhallaAttributes) {
+      await _annotateValhalla(candidates);
     }
     if (candidates.isEmpty) {
       try {
@@ -787,6 +801,85 @@ class RoutingService {
 
   // --- Valhalla -------------------------------------------------------------
 
+  /// Un percorso più lungo di questi caratteri (polilinea codificata) non si
+  /// chiede a `trace_attributes`: l'indirizzo del GET sarebbe troppo lungo.
+  static const int maxTracePolylineLength = 6000;
+
+  /// Tempo massimo di tutte le richieste `trace_attributes` di un calcolo.
+  static const Duration maxTraceTime = Duration(seconds: 8);
+
+  /// Aggiunge ai percorsi di Valhalla gli avvisi su scale, fondo sconnesso e
+  /// lavori, dagli attributi dei tratti (`trace_attributes`). Un percorso
+  /// alla volta, con una pausa di un secondo prima di ogni richiesta (il
+  /// server FOSSGIS accetta una richiesta al secondo). Se qualcosa va male
+  /// il percorso resta com'è, con gli avvisi dalle manovre.
+  Future<void> _annotateValhalla(List<RouteOption> routes) async {
+    final watch = Stopwatch()..start();
+    for (final route in routes) {
+      if (watch.elapsed > maxTraceTime) return;
+      try {
+        final request = valhallaTraceRequest(route.points);
+        final encoded = request['encoded_polyline'] as String;
+        if (encoded.length > maxTracePolylineLength) continue;
+        await _sleep(const Duration(seconds: 1));
+        final response = await _client
+            .get(
+              Uri.https(
+                kValhallaHost,
+                '/trace_attributes',
+                {'json': jsonEncode(request)},
+              ),
+            )
+            .timeout(const Duration(seconds: 6));
+        if (response.statusCode != 200) continue;
+        final data =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        if (data['edges'] is! List || (data['edges'] as List).isEmpty) {
+          continue;
+        }
+        final extras = valhallaExtras(data, route.points);
+        final warnings = parseRouteWarnings(extras, route.points);
+        final spans = parseTerrainSpans(extras, route.points);
+        // Senza scale negli attributi restano quelle delle manovre.
+        final hasSteps = warnings.any((w) => w.kind == RouteWarningKind.steps);
+        final oldSteps = [
+          for (final w in route.warnings)
+            if (w.kind == RouteWarningKind.steps) w,
+        ];
+        final oldStairSpans = [
+          for (final s in route.terrainSpans)
+            if (s.kind == TerrainKind.steps) s,
+        ];
+        route
+          ..warnings = [if (!hasSteps) ...oldSteps, ...warnings]
+          ..terrainSpans = [
+            if (!hasSteps) ...oldStairSpans,
+            ...spans,
+          ];
+      } catch (_) {
+        // Il percorso resta con gli avvisi dalle manovre.
+      }
+    }
+  }
+
+  /// Richiesta `/trace_attributes` di Valhalla: il tracciato del percorso
+  /// (polilinea a precisione 6) con solo uso, fondo e lunghezza dei tratti.
+  @visibleForTesting
+  static Map<String, dynamic> valhallaTraceRequest(List<LatLng> points) {
+    return {
+      'encoded_polyline': encodePolyline(points, 6),
+      'shape_match': 'edge_walk',
+      'costing': 'pedestrian',
+      'costing_options': {
+        'pedestrian': {'type': 'wheelchair'},
+      },
+      'filters': {
+        'attributes': ['edge.use', 'edge.surface', 'edge.length'],
+        'action': 'include',
+      },
+    };
+  }
+
   /// Percorsi in sedia a rotelle da Valhalla, con le alternative (solo tra
   /// due punti) e gli ostacoli come zone da evitare, in una sola richiesta.
   ///
@@ -1076,6 +1169,35 @@ class RoutingService {
       return const [];
     }
     return points;
+  }
+
+  /// Codifica una polilinea (algoritmo di Google, [precision] 6 per
+  /// Valhalla): l'inversa di [decodePolyline]. Solo aritmetica, come lì.
+  @visibleForTesting
+  static String encodePolyline(List<LatLng> points, int precision) {
+    final factor = math.pow(10, precision).toDouble();
+    final buffer = StringBuffer();
+    var lastLat = 0;
+    var lastLng = 0;
+    void write(int delta) {
+      // Zig-zag: i negativi diventano dispari.
+      var value = delta < 0 ? -delta * 2 - 1 : delta * 2;
+      while (value >= 32) {
+        buffer.writeCharCode((32 + value % 32) + 63);
+        value ~/= 32;
+      }
+      buffer.writeCharCode(value + 63);
+    }
+
+    for (final p in points) {
+      final lat = (p.latitude * factor).round();
+      final lng = (p.longitude * factor).round();
+      write(lat - lastLat);
+      write(lng - lastLng);
+      lastLat = lat;
+      lastLng = lng;
+    }
+    return buffer.toString();
   }
 
   // --- In auto fino al parcheggio per disabili ------------------------------

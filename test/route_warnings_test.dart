@@ -292,6 +292,7 @@ void main() {
     final routes = await RoutingService(
       client: client,
       orsApiKey: 'k',
+      valhallaAttributes: false,
     ).getRoutes(const LatLng(45.54, 10.22), const LatLng(45.54, 10.226), []);
 
     expect(body?['extra_info'], kOrsExtraInfo);

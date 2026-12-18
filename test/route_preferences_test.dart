@@ -111,6 +111,7 @@ void main() {
     final bodies = <Map<String, dynamic>>[];
     final service = RoutingService(
       orsApiKey: 'test-key',
+      valhallaAttributes: false,
       client: MockClient((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(orsResponse(500)), 200);
@@ -143,6 +144,7 @@ void main() {
     final bodies = <Map<String, dynamic>>[];
     final service = RoutingService(
       orsApiKey: 'test-key',
+      valhallaAttributes: false,
       client: MockClient((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(orsResponse(500)), 200);
@@ -246,6 +248,7 @@ void main() {
       final bodies = <Map<String, dynamic>>[];
       final service = RoutingService(
         orsApiKey: 'test-key',
+        valhallaAttributes: false,
         client: MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           bodies.add(body);
@@ -274,6 +277,7 @@ void main() {
   test('la velocità personale corregge i tempi, non le distanze', () async {
     final service = RoutingService(
       orsApiKey: 'test-key',
+      valhallaAttributes: false,
       client: MockClient(
         (_) async => http.Response(jsonEncode(orsResponse(500)), 200),
       ),

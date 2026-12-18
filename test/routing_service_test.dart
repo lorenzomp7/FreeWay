@@ -173,7 +173,12 @@ void main() {
         final client = MockClient(
           (request) async => http.Response(jsonEncode(twoPoints), 200),
         );
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(
+          client: client,
+          orsApiKey: 'test-key',
+          valhallaAttributes: false,
+          valhallaAttributes: false,
+        );
         final between = Obstacle(
           id: 'between',
           position: const LatLng(45.540045, 10.2230),
@@ -206,7 +211,12 @@ void main() {
           final avoids = body['options']?['avoid_polygons'] != null;
           return http.Response(jsonEncode(avoids ? detour : straight), 200);
         });
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(
+          client: client,
+          orsApiKey: 'test-key',
+          valhallaAttributes: false,
+          valhallaAttributes: false,
+        );
 
         final routes = await service.getRoutes(start, end, [obstacle]);
 
@@ -232,7 +242,12 @@ void main() {
           calls++;
           return http.Response(jsonEncode(straight), 200);
         });
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(
+          client: client,
+          orsApiKey: 'test-key',
+          valhallaAttributes: false,
+          valhallaAttributes: false,
+        );
         final passable = Obstacle(
           id: 'o1',
           position: obstacle.position,
@@ -254,7 +269,12 @@ void main() {
         calls++;
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final routes = await service.getRoutes(start, end, []);
 
@@ -271,7 +291,12 @@ void main() {
         }
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final routes = await service.getRoutes(start, end, []);
 
@@ -294,7 +319,12 @@ void main() {
         hosts.add(request.url.host);
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       expect(service.usesWheelchairProfile, isFalse);
       await service.getRoutes(start, end, []);
@@ -308,7 +338,12 @@ void main() {
         requests.add(request);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final routes = await service.getRoutes(start, end, [
         obstacle,
@@ -333,7 +368,12 @@ void main() {
         expect(request.url.path, startsWith('/routed-foot/route/v1/foot/'));
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final routes = await service.getRoutes(start, end, [
         obstacle,
@@ -362,7 +402,12 @@ void main() {
         }
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final route = (await service.getRoutes(start, end, [])).single;
 
@@ -382,6 +427,7 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
+        valhallaAttributes: false,
         useValhalla: false,
       );
       for (final obstacles in [<Obstacle>[], [obstacle]]) {
@@ -404,7 +450,12 @@ void main() {
         final client = MockClient(
           (request) async => http.Response(jsonEncode(response), 200),
         );
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(
+          client: client,
+          orsApiKey: 'test-key',
+          valhallaAttributes: false,
+          valhallaAttributes: false,
+        );
         final route = (await service.getRoutes(start, end, [])).single;
         expect(route.dataLevel, level);
         expect(route.accessibilityScore, 100);
@@ -417,7 +468,12 @@ void main() {
       final client = MockClient(
         (request) async => http.Response(jsonEncode(osrmResponse), 200),
       );
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final route = (await service.getRoutes(
         start,
         end,
@@ -529,7 +585,12 @@ void main() {
       }
       return http.Response(jsonEncode(osrmResponse), 200);
     });
-    final service = RoutingService(client: client, orsApiKey: 'test-key');
+    final service = RoutingService(
+      client: client,
+      orsApiKey: 'test-key',
+      valhallaAttributes: false,
+      valhallaAttributes: false,
+    );
     await service.getRoutes(start, end, [obstacle]);
     // Due richieste in parallelo (con le alternative e con le zone da
     // evitare), nessun ripiego senza limiti.
@@ -643,6 +704,7 @@ void main() {
       final service = RoutingService(
         client: orsWith([feature(600, -3), feature(500, 3)]),
         orsApiKey: 'test-key',
+        valhallaAttributes: false,
       );
       final routes = await service.getRoutes(
         start,
@@ -673,6 +735,7 @@ void main() {
       final service = RoutingService(
         client: orsWith([feature(500, 3)]),
         orsApiKey: 'test-key',
+        valhallaAttributes: false,
       );
       final route = (await service.getRoutes(
         start,
@@ -691,7 +754,12 @@ void main() {
         requests.add(request);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final routes = await service.getRoutes(
         start,
         end,
@@ -717,7 +785,12 @@ void main() {
         }
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final routes = await service.getRoutes(
         start,
         end,
@@ -735,7 +808,12 @@ void main() {
       final client = MockClient(
         (request) async => http.Response(jsonEncode(osrmResponse), 200),
       );
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: '',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final withSteps = await service.getRoutes(
         start,
         end,
@@ -1035,7 +1113,12 @@ void main() {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       const stop = LatLng(45.5402, 10.2230);
       await service.getRoutes(start, end, [], via: [stop]);
       expect(bodies.single['coordinates'], [
@@ -1066,7 +1149,12 @@ void main() {
 
     test('un ostacolo «informa» non si evita ma si conta', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final sign = Obstacle(id: 's', position: obstacle.position, type: signage);
 
       final route = (await service.getRoutes(start, end, [sign])).single;
@@ -1088,7 +1176,12 @@ void main() {
 
     test('con uno «blocca» il percorso lo evita', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final routes = await service.getRoutes(start, end, [obstacle]);
 
@@ -1102,7 +1195,12 @@ void main() {
 
     test('buche segnalate come «blocca» si evitano', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
       final blocked = Obstacle(
         id: 'b',
         position: obstacle.position,
@@ -1119,7 +1217,12 @@ void main() {
 
     test('chi toglie i gradini dall\'elenco non li evita più', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       final route = (await service.getRoutes(
         start,
@@ -1151,7 +1254,12 @@ void main() {
         ({...kDefaultBlockingTypes, potholes}, 2, 1),
       ]) {
         final (client, bodies) = orsClient();
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(
+          client: client,
+          orsApiKey: 'test-key',
+          valhallaAttributes: false,
+          valhallaAttributes: false,
+        );
         final routes = await service.getRoutes(
           start,
           end,
@@ -1173,6 +1281,7 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
+        valhallaAttributes: false,
         useValhalla: false,
       );
       final sign = Obstacle(
@@ -1199,7 +1308,12 @@ void main() {
           ),
       ];
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       await service.getRoutes(start, end, many);
 
@@ -1226,7 +1340,12 @@ void main() {
         type: potholes,
       );
       final (client, _) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(
+        client: client,
+        orsApiKey: 'test-key',
+        valhallaAttributes: false,
+        valhallaAttributes: false,
+      );
 
       // In sedia a rotelle: il gradino è nell'elenco predefinito, le buche
       // no.
