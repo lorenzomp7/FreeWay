@@ -14,6 +14,8 @@ class TopBar extends StatelessWidget {
     this.onOpenContributions,
     this.onOpenMapAccessibility,
     this.onOpenModeration,
+    this.onOpenAccessRequests,
+    this.pendingRequests = 0,
     this.onSignIn,
   });
 
@@ -31,6 +33,13 @@ class TopBar extends StatelessWidget {
   /// non c'è.
   final VoidCallback? onOpenModeration;
 
+  /// «Richieste di accesso» nel menu, solo per l'amministratore (punto 95);
+  /// senza, la voce non c'è.
+  final VoidCallback? onOpenAccessRequests;
+
+  /// Quante richieste aspettano: il numero compare nella voce se è > 0.
+  final int pendingRequests;
+
   /// «Accedi» per l'ospite senza account: torna alla schermata di accesso.
   /// Con questo non ci sono "Esci" e "I tuoi dati".
   final VoidCallback? onSignIn;
@@ -40,6 +49,9 @@ class TopBar extends StatelessWidget {
 
   /// Valore della voce «Da controllare» nel menu.
   static const String moderationValue = 'moderation';
+
+  /// Valore della voce «Richieste di accesso» nel menu.
+  static const String accessRequestsValue = 'access-requests';
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +87,8 @@ class TopBar extends StatelessWidget {
                 onOpenMapAccessibility?.call();
               } else if (value == moderationValue) {
                 onOpenModeration?.call();
+              } else if (value == accessRequestsValue) {
+                onOpenAccessRequests?.call();
               } else {
                 showAccountSheet(context);
               }
@@ -102,6 +116,17 @@ class TopBar extends StatelessWidget {
                   child: const _MenuRow(
                     icon: Icons.flag_outlined,
                     text: 'Da controllare',
+                  ),
+                ),
+              if (onOpenAccessRequests != null)
+                PopupMenuItem<Object>(
+                  value: accessRequestsValue,
+                  height: 46,
+                  child: _MenuRow(
+                    icon: Icons.how_to_reg_outlined,
+                    text: pendingRequests > 0
+                        ? 'Richieste di accesso ($pendingRequests)'
+                        : 'Richieste di accesso',
                   ),
                 ),
               if (onLogout != null) const PopupMenuDivider(),
