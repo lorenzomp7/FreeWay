@@ -105,7 +105,6 @@ class AccessUpdate {
 /// Ciò che serve a [AccessCheck]: l'[ApprovalService] o una finta nei test.
 abstract interface class AccessSource {
   Stream<AccessUpdate> watchAccess(String uid);
-  @override
   Future<bool> ensureRequest(String uid, String email);
 }
 
