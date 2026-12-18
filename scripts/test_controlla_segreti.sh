@@ -113,7 +113,39 @@ nuova_repo
 printf 'x\n' > "$TMP/r/lib/sparito.txt"; aggiungi; rm "$TMP/r/lib/sparito.txt"
 controlla "file tracciato ma sparito dal disco ignorato" 0 "" ""
 
-# --radice
+# QA: casi limite
+# service account in un JSON su più righe (type e private_key su righe diverse)
+nuova_repo
+printf '{\n  "type": "service_''account",\n  "project_id": "x",\n  "private_''key": "x"\n}\n' > "$TMP/r/lib/sa.json"; aggiungi
+controlla "service account su più righe" 1 "service account" ""
+# chiavi con virgolette, in YAML, in JSON e in un URL di CARTO
+tipo "chiave HERE" "{\"api""Key\" : \"${AL30}\"}"
+tipo "chiave HERE" "export HERE_API""_KEY='${AL30}'"
+tipo "chiave CARTO" "https://basemaps.cartocdn.com/x/{z}.png?ke""y=${AL30}"
+tipo "chiave openrouteservice" "ORS_API_KEY: 5b3ce3597851110001cf""6248${HEX32}"
+# più chiavi: si elencano tutte, ognuna con la sua riga
+nuova_repo
+printf 'a\n%s\nb\n%s\n' "AI""za${A35}" "gh""p_${AL36}" > "$TMP/r/lib/due.txt"; aggiungi
+out="$(esegui)"
+if grep -q "due.txt:2:" <<<"$out" && grep -q "due.txt:4:" <<<"$out"; then ok "più riscontri nello stesso file"; else ko "più riscontri: $out"; fi
+# segnaposto e valori troppo corti non sono chiavi
+nuova_repo
+cat > "$TMP/r/lib/segnaposto.txt" <<'X'
+HERE_API_KEY: ${{ secrets.HERE_API_KEY }}
+TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
+CARTO_KEY="$CARTO_KEY"
+ORS_API_KEY=
+apiKey: 'abc123'
+X
+aggiungi
+controlla "segnaposto e valori corti non sono chiavi" 0 "Nessuna chiave nei" ""
+# un nome di file con spazi e accenti viene letto
+nuova_repo
+printf '%s\n' "AI""za${A35}" > "$TMP/r/lib/file con spazi è.txt"; aggiungi
+controlla "nome di file con spazi e accenti" 1 "file con spazi è.txt" ""
+
+# --radice (su una repo pulita)
+nuova_repo; printf 'x\n' > "$TMP/r/lib/a.txt"; aggiungi
 out="$(python3 "$SCRIPT" --radice "$TMP/r" 2>&1)"; code=$?
 if [ "$code" -eq 0 ]; then ok "--radice"; else ko "--radice: $out"; fi
 

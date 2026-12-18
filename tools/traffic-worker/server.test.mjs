@@ -382,3 +382,62 @@ test('i contatori di ORS restano sul file dopo un riavvio', async () => {
     await second.close();
   }
 });
+
+// --- QA voce 105: casi limite del server HTTP --------------------------------
+
+test('corpo oltre 1 MB senza Content-Length (chunked): niente memoria piena, il server resta vivo', async () => {
+  resetKeyCache();
+  const s = await start({ ORS_API_KEY: 'chiave-ors-segreta' }, tempFile());
+  try {
+    const status = await new Promise((resolve) => {
+      const url = new URL(`${s.base}/ors/wheelchair`);
+      const req = http.request(
+        { host: url.hostname, port: url.port, path: url.pathname, method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on('error', () => resolve('chiusa'));
+      const chunk = Buffer.alloc(256 * 1024, 120);
+      for (let i = 0; i < 6; i++) req.write(chunk); // 1,5 MB
+      req.end();
+    });
+    assert.ok(status === 413 || status === 'chiusa', `stato ${status}`);
+    assert.equal(s.asked.length, 0);
+    // Dopo il rifiuto il server risponde ancora.
+    assert.equal((await fetch(`${s.base}/health`)).status, 200);
+    const ok = await s.post('/ors/wheelchair', ORS_POST, { Authorization: `Bearer ${await token()}` });
+    assert.equal(ok.status, 200);
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /ors in parallelo attraverso il server HTTP: il tetto per persona non si supera', async () => {
+  resetKeyCache();
+  const s = await start({ ORS_API_KEY: 'chiave-ors-segreta', LIMITE_UTENTE_GIORNO_ORS: '2' }, tempFile(), {}, () =>
+    new Response(ORS_REPLY, { status: 200 }),
+  );
+  try {
+    const auth = { Authorization: `Bearer ${await token()}` };
+    const risposte = await Promise.all(Array.from({ length: 8 }, () => s.post('/ors/wheelchair', ORS_POST, auth)));
+    const stati = risposte.map((r) => r.status).sort();
+    assert.deepEqual(stati, [200, 200, 429, 429, 429, 429, 429, 429]);
+    assert.equal(s.asked.filter((u) => u.includes('openrouteservice')).length, 2);
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST su un indirizzo di HERE attraverso il server: 405, il corpo non arriva a nessun servizio', async () => {
+  resetKeyCache();
+  const s = await start({ ORS_API_KEY: 'chiave-ors-segreta' }, tempFile());
+  try {
+    const r = await s.post('/here/search?q=x', ORS_POST, { Authorization: `Bearer ${await token()}` });
+    assert.equal(r.status, 405);
+    assert.equal(s.asked.length, 0);
+  } finally {
+    await s.close();
+  }
+});
