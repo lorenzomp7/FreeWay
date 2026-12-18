@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../firebase_options.dart';
+import '../models/info_page.dart';
+import '../services/open_link.dart';
 import '../services/guest_session.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -200,6 +202,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         textAlign: TextAlign.center,
                         style: textTheme.labelSmall?.copyWith(letterSpacing: 0.2),
                       ),
+                      Semantics(
+                        link: true,
+                        child: TextButton(
+                          onPressed: () => openLink(kPrivacyUrl),
+                          style: TextButton.styleFrom(
+                            foregroundColor: colors.textSecondary,
+                            textStyle: textTheme.labelMedium,
+                          ),
+                          child: const Text('Informativa privacy completa'),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -392,6 +405,24 @@ class _AuthCard extends StatelessWidget {
             onPressed: isLoading ? null : onGoogle,
             icon: const _GoogleLogo(),
             label: const Text('Continua con Google'),
+          ),
+          Semantics(
+            link: true,
+            child: TextButton(
+              onPressed: () => openLink(kPrivacyUrl),
+              style: TextButton.styleFrom(
+                foregroundColor: colors.textSecondary,
+                textStyle: textTheme.labelMedium?.copyWith(
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+              child: Text(
+                isLogin
+                    ? 'Informativa sulla privacy'
+                    : "Registrandoti dichiari di aver letto l'informativa",
+                textAlign: TextAlign.center,
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/info_page.dart';
+import '../services/open_link.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
 
@@ -73,6 +74,14 @@ class InfoSheet extends StatelessWidget {
           ),
         ),
       ),
+      if (page.url != null) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text("Leggi l'informativa completa"),
+          onPressed: () => openLink(page.url!),
+        ),
+      ],
     ];
 
     return ConstrainedBox(

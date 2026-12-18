@@ -4,9 +4,9 @@ import 'package:flutter/services.dart';
 
 import '../models/info_page.dart';
 import '../services/account_data_service.dart';
+import '../services/open_link.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
-import 'info_sheet.dart';
 
 /// Apre la scheda "I tuoi dati": informativa, copia dei dati ed
 /// eliminazione di account e dati.
@@ -152,7 +152,7 @@ class _AccountSheetState extends State<AccountSheet> {
               label: const Text("Leggi l'informativa"),
               onPressed: busy
                   ? null
-                  : () => showInfoSheet(context, privacyPage),
+                  : () => openLink(kPrivacyUrl),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(

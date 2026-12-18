@@ -95,7 +95,16 @@ contenuto di `firestore.rules` → **Pubblica**.
   Se la voce non è lì, cerca "Data Processing" nelle impostazioni del
   progetto.
 - Titolare e contatto vanno scritti anche nell'informativa dell'app
-  (`kPrivacyController` e `kPrivacyContact` in `lib/models/info_page.dart`).
+  (`kPrivacyController` e `kPrivacyContact` in `lib/models/info_page.dart`):
+  oggi sono Lorenzo Mainetti e lorenzomainettipm@gmail.com, gli stessi della
+  pagina `web/privacy/index.html`.
+- **Schermata di consenso OAuth** (passo manuale): Google Cloud Console →
+  stesso progetto → **Google Auth Platform → Branding**:
+  - **Link all'informativa sulla privacy** = `kPrivacyUrl`
+    (`https://lorenzomp7.github.io/FreeWay/privacy/`);
+  - **Domini autorizzati** → aggiungi `lorenzomp7.github.io`.
+  La pagina è pubblicata da `pages.yml`, che la controlla con
+  `tool/controlla_privacy.py` prima e dopo la pubblicazione.
 
 ## 8. Amministratore delle segnalazioni di contenuti
 

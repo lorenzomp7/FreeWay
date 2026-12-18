@@ -1,7 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/info_page.dart';
+import 'package:freeway/screens/login_screen.dart';
+import 'package:freeway/services/open_link.dart';
+import 'package:freeway/widgets/info_sheet.dart';
 
 /// Pagina «Privacy» statica (voce 106): pubblicata con il sito su GitHub Pages.
 void main() {
@@ -83,6 +88,86 @@ void main() {
 
     test('torna al sito', () {
       expect(html, contains('href="../"'));
+    });
+  });
+
+  test("nell'APK openLink chiede al canale freeway/link di aprire l'URL", () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('freeway/link');
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+    openLink(kPrivacyUrl);
+    await pumpEventQueue();
+    expect(calls, hasLength(1));
+    expect(calls.single.method, 'open');
+    expect(calls.single.arguments, kPrivacyUrl);
+  });
+
+  test('senza il canale (test, desktop) openLink non fa danni', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    openLink(kPrivacyUrl);
+    await pumpEventQueue();
+  });
+
+  testWidgets('la scheda Privacy offre «Leggi l\'informativa completa»', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: InfoSheet(page: privacyPage))),
+    );
+    expect(find.text("Leggi l'informativa completa"), findsOneWidget);
+    expect(privacyPage.url, kPrivacyUrl);
+  });
+
+  testWidgets('le altre schede non hanno il pulsante', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: InfoSheet(page: infoPages.first))),
+    );
+    expect(find.text("Leggi l'informativa completa"), findsNothing);
+  });
+
+  group('schermata di accesso', () {
+    Future<void> open(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+    }
+
+    testWidgets('in accesso c\'è «Informativa sulla privacy»', (tester) async {
+      await open(tester);
+      expect(find.text('Informativa sulla privacy'), findsOneWidget);
+      expect(
+        find.text("Registrandoti dichiari di aver letto l'informativa"),
+        findsNothing,
+      );
+    });
+
+    testWidgets('in registrazione c\'è la dichiarazione di lettura', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.text('Registrati'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Registrandoti dichiari di aver letto l'informativa"),
+        findsOneWidget,
+      );
+      expect(find.text('Informativa sulla privacy'), findsNothing);
+    });
+
+    testWidgets('il piè di pagina ha il link all\'informativa completa', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.text('Informativa privacy completa'), findsOneWidget);
     });
   });
 }

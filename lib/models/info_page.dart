@@ -9,6 +9,7 @@ class InfoPage {
     this.paragraphs = const [],
     this.bullets = const [],
     required this.footer,
+    this.url,
   });
 
   final String title;
@@ -17,6 +18,9 @@ class InfoPage {
   final List<String> paragraphs;
   final List<String> bullets;
   final String footer;
+
+  /// Pagina completa da aprire dal pulsante in fondo alla scheda (facoltativa).
+  final String? url;
 }
 
 /// Titolare del trattamento e contatto mostrati nell'informativa.
@@ -33,10 +37,9 @@ const InfoPage privacyPage = InfoPage(
   subtitle: 'Quali dati usa FreeWay e come eliminarli',
   icon: Icons.privacy_tip_outlined,
   paragraphs: [
-    'Titolare del trattamento: '
-        '${kPrivacyController == '' ? 'il team FreeWay di Enactus UniBs (Università degli Studi di Brescia)' : '$kPrivacyController, per il progetto FreeWay di Enactus UniBs'}. '
-        'Per domande o per esercitare i tuoi diritti: '
-        '${kPrivacyContact == '' ? 'scrivi al team (vedi "Chi siamo")' : kPrivacyContact}.',
+    'Titolare del trattamento: $kPrivacyController, per il progetto FreeWay '
+        'di Enactus UniBs. Per domande o per esercitare i tuoi diritti: '
+        '$kPrivacyContact.',
     'Account e segnalazioni sono salvati su Google Firebase (Authentication '
         'e Cloud Firestore), che li tratta per conto nostro secondo i '
         'Firebase Data Processing and Security Terms.',
@@ -45,6 +48,8 @@ const InfoPage privacyPage = InfoPage(
     "Account: email (o profilo Google). Servono a far funzionare l'app "
         "(art. 6.1.b GDPR). L'ospite non ha un account: non salviamo nulla "
         'su di lui e può solo guardare.',
+    'Richiesta di accesso: quando ti registri salviamo la tua email, la data '
+        'della richiesta e l’esito, con chi ha deciso (art. 6.1.b GDPR).',
     'Segnalazioni: posizione e tipo dell’ostacolo, ora, il tuo codice '
         'utente, la foto se la aggiungi, conferme, voti "Non c\'è più", '
         '"Grazie" e risposte "Si riesce a passare?". Sono visibili a chi usa '
@@ -65,8 +70,9 @@ const InfoPage privacyPage = InfoPage(
     'Risposte "Com\'era l\'ingresso?": posizione, risposta, ora e codice '
         'utente.',
     'Viaggio condiviso: solo se lo attivi, la tua posizione e la '
-        'destinazione vengono salvate per al massimo 4 ore e le vede chi '
-        'riceve il link.',
+        'destinazione vengono salvate e le vede chi riceve il link, per al '
+        'massimo 4 ore. Le cancelli con "Interrompi" o con "Elimina account '
+        'e dati".',
     'Fuori dal viaggio condiviso, la tua posizione GPS e il mezzo scelto '
         '(sedia a rotelle, a piedi, in auto) non vengono salvati sui nostri '
         'server. Le coordinate dei '
@@ -74,9 +80,11 @@ const InfoPage privacyPage = InfoPage(
         'OpenStreetMap e CARTO (immagini della mappa), Photon (Komoot), '
         'Nominatim, Overpass, '
         'OpenRouteService, Valhalla e OSRM (FOSSGIS), Transitous (solo '
-        'con "Mezzi pubblici"), Open-Meteo, TomTom (traffico, attraverso '
-        'un nostro servizio intermedio che non salva nulla); senza GPS '
+        'con "Mezzi pubblici"), Open-Meteo; senza GPS '
         'la posizione è stimata dall’indirizzo IP (ipwho.is, ipapi.co).',
+    'Server API di FreeWay: fa da tramite verso HERE (ricerca) e TomTom '
+        '(traffico). Salva su disco solo il conteggio delle richieste per '
+        'codice utente e giorno, cancellato il giorno dopo.',
     'Sul dispositivo restano ricerche recenti, luoghi salvati, opzioni del '
         'percorso, impostazioni della voce, il viaggio in corso (per 3 ore), '
         'il conteggio del tuo contributo e le mappe salvate senza rete.',
@@ -88,6 +96,7 @@ const InfoPage privacyPage = InfoPage(
   footer:
       'Le segnalazioni restano finché sono utili: quelle temporanee spariscono '
       'dalla mappa dopo 14 giorni senza conferme.',
+  url: kPrivacyUrl,
 );
 
 const List<InfoPage> infoPages = [

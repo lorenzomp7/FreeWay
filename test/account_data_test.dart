@@ -116,6 +116,8 @@ void main() {
     expect(infoPages, contains(privacyPage));
     final text = [...privacyPage.paragraphs, ...privacyPage.bullets].join(' ');
     expect(text, contains('Titolare'));
+    expect(text, contains('Lorenzo Mainetti'));
+    expect(text, contains('lorenzomainettipm@gmail.com'));
     expect(text, contains('Garante'));
     expect(text, contains('Valhalla'));
     expect(text, contains('non vengono salvati'));
