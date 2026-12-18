@@ -5,6 +5,7 @@ import 'package:freeway/models/place_accessibility.dart';
 import 'package:freeway/models/route_option.dart';
 import 'package:freeway/models/transit.dart';
 import 'package:freeway/models/travel_mode.dart';
+import 'package:freeway/services/along_route_service.dart';
 import 'package:freeway/services/route_issue.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
@@ -348,5 +349,44 @@ void main() {
     expect(nearestEntrance(const [far, near, mid], point), mid);
     expect(nearestEntrance(const [near], point), isNull);
     expect(nearestEntrance(const [], point), isNull);
+  });
+
+  group('tappa scelta sulla mappa', () {
+    const from = LatLng(45.54, 10.22);
+    AlongRoutePlace stopAt(double lon) => stopFromMap(LatLng(45.54, lon), from);
+
+    test('si inserisce in ordine di distanza e non oltre il massimo di tappe',
+        () {
+      final far = stopAt(10.224);
+      final near = stopAt(10.221);
+      final mid = stopAt(10.222);
+      final first = insertStop(const [], far, max: 3)!;
+      final second = insertStop(first, near, max: 3)!;
+      expect(second, [near, far]);
+      final third = insertStop(second, mid, max: 3)!;
+      expect(third, [near, mid, far]);
+      expect(insertStop(third, stopAt(10.225), max: 3), isNull);
+      // La stessa posizione non si aggiunge due volte.
+      expect(insertStop(first, far, max: 3), isNull);
+    });
+
+    test('ha la categoria «Tappa» e la distanza in linea d\'aria', () {
+      final stop = stopAt(10.221);
+      expect(stop.category, AlongRouteCategory.stop);
+      expect(stop.name, 'Tappa sulla mappa');
+      expect(stop.metersFromStart, closeTo(78, 2));
+    });
+
+    test('una tappa non cerca su Overpass', () async {
+      final client = MockClient((request) async {
+        fail('Non doveva chiamare ${request.url}');
+      });
+      final service = AlongRouteService(client: client);
+      final result = await service.search(AlongRouteCategory.stop, const [
+        from,
+        LatLng(45.54, 10.23),
+      ]);
+      expect(result, isEmpty);
+    });
   });
 }

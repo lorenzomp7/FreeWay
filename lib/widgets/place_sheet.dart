@@ -248,10 +248,14 @@ class ChooseOnMapBar extends StatelessWidget {
     super.key,
     required this.isStart,
     required this.onCancel,
+    this.isStop = false,
   });
 
   final bool isStart;
   final VoidCallback onCancel;
+
+  /// Si sceglie una tappa del percorso (vale al posto di [isStart]).
+  final bool isStop;
 
   @override
   Widget build(BuildContext context) {
@@ -279,7 +283,11 @@ class ChooseOnMapBar extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isStart ? 'Scegli la partenza' : 'Scegli la destinazione',
+                  isStop
+                      ? 'Scegli la tappa sulla mappa'
+                      : isStart
+                      ? 'Scegli la partenza'
+                      : 'Scegli la destinazione',
                   style: textTheme.titleSmall,
                 ),
                 Text(

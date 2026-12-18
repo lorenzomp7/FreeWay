@@ -10,6 +10,7 @@ Color alongRouteColor(AlongRouteCategory category) => switch (category) {
   AlongRouteCategory.toilets => AppPalette.userBlue,
   AlongRouteCategory.benches => const Color(0xFF8A5A2B),
   AlongRouteCategory.water => const Color(0xFF0E8FA3),
+  AlongRouteCategory.stop => AppPalette.primary,
 };
 
 /// Testo di un luogo lungo il percorso, per suggerimenti e lettori di schermo.

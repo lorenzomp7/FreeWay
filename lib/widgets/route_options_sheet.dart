@@ -371,12 +371,13 @@ class RouteOptionsSheet extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       for (final category in AlongRouteCategory.values)
-                        AlongRouteChip(
-                          category: category,
-                          count: alongCounts[category],
-                          isLoading: alongLoading.contains(category),
-                          onPressed: () => onSearchAlong!(category),
-                        ),
+                        if (category != AlongRouteCategory.stop)
+                          AlongRouteChip(
+                            category: category,
+                            count: alongCounts[category],
+                            isLoading: alongLoading.contains(category),
+                            onPressed: () => onSearchAlong!(category),
+                          ),
                     ],
                   ),
                 ),
@@ -1177,6 +1178,7 @@ IconData alongRouteIcon(AlongRouteCategory category) => switch (category) {
   AlongRouteCategory.toilets => Icons.wc_rounded,
   AlongRouteCategory.benches => Icons.event_seat_rounded,
   AlongRouteCategory.water => Icons.water_drop_rounded,
+  AlongRouteCategory.stop => Icons.flag_rounded,
 };
 
 /// Pulsante di una categoria da cercare lungo il percorso, con il numero di

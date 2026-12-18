@@ -14,7 +14,11 @@ import 'obstacle_alerts.dart' show nearestPointIndex;
 enum AlongRouteCategory {
   toilets('Bagni accessibili', 'bagno accessibile', 'bagni accessibili'),
   benches('Panchine', 'panchina', 'panchine'),
-  water('Fontanelle', 'fontanella', 'fontanelle');
+  water('Fontanelle', 'fontanella', 'fontanelle'),
+
+  /// Una tappa scelta sulla mappa («Aggiungi una tappa»): non si cerca su
+  /// OpenStreetMap, quindi non ha un pulsante di ricerca.
+  stop('Tappa', 'tappa', 'tappe');
 
   const AlongRouteCategory(this.label, this.singular, this.plural);
 
@@ -47,6 +51,31 @@ class AlongRoutePlace {
   final bool isLimited;
 }
 
+/// Nome di una tappa scelta sulla mappa.
+const String kMapStopName = 'Tappa sulla mappa';
+
+/// Una tappa scelta sulla mappa in [point]: la distanza dalla partenza è in
+/// linea d'aria, per metterla in ordine tra le altre tappe.
+AlongRoutePlace stopFromMap(LatLng point, LatLng start) => AlongRoutePlace(
+  category: AlongRouteCategory.stop,
+  position: point,
+  name: kMapStopName,
+  metersFromStart: haversineDistance(start, point),
+);
+
+/// Le [stops] con [stop] in più, in ordine di distanza dalla partenza;
+/// `null` se ci sono già [max] tappe o se [stop] è già una tappa.
+List<AlongRoutePlace>? insertStop(
+  List<AlongRoutePlace> stops,
+  AlongRoutePlace stop, {
+  required int max,
+}) {
+  if (stops.length >= max) return null;
+  if (stops.any((s) => s.position == stop.position)) return null;
+  return [...stops, stop]
+    ..sort((a, b) => a.metersFromStart.compareTo(b.metersFromStart));
+}
+
 /// Cerca lungo il percorso su OpenStreetMap, tramite Overpass.
 class AlongRouteService {
   AlongRouteService({http.Client? client}) : _client = client ?? http.Client();
@@ -73,7 +102,9 @@ class AlongRouteService {
     AlongRouteCategory category,
     List<LatLng> route,
   ) async {
-    if (route.length < 2) return const [];
+    if (route.length < 2 || category == AlongRouteCategory.stop) {
+      return const [];
+    }
     try {
       // Modulo semplice, senza intestazioni in più: nel browser non serve il
       // controllo preventivo CORS.
@@ -110,6 +141,8 @@ class AlongRouteService {
       AlongRouteCategory.water =>
         'nwr($around)["amenity"="drinking_water"];'
             'nwr($around)["amenity"="water_point"];',
+      // Le tappe non si cercano: nessuna richiesta a Overpass.
+      AlongRouteCategory.stop => '',
     };
     return '[out:json][timeout:15];($filters);out center 200;';
   }
@@ -193,6 +226,8 @@ class AlongRouteService {
             : 'Panchina';
       case AlongRouteCategory.water:
         return name ?? 'Fontanella';
+      case AlongRouteCategory.stop:
+        return name ?? kMapStopName;
     }
   }
 

@@ -350,6 +350,9 @@ class _MapScreenState extends State<MapScreen>
   /// `true` o `false` mentre si sceglie sulla mappa la partenza o l'arrivo.
   bool? _choosingOnMapFor;
 
+  /// Con [_choosingOnMapFor] si sceglie una tappa, non la partenza o l'arrivo.
+  bool _choosingStop = false;
+
   /// Senza servizio dati non si può segnalare: niente suggerimento.
   // L'ospite non segnala: niente suggerimento «tieni premuto per segnalare».
   bool _showReportHint = Backend.available && Backend.userId != null;
@@ -1111,10 +1114,50 @@ class _MapScreenState extends State<MapScreen>
     if (current != null) _animateCamera(current, 17);
   }
 
+  /// Sceglie sulla mappa una tappa per un percorso che non si trova
+  /// («Aggiungi una tappa»).
+  void _chooseStopOnMap() {
+    _geocodingService.cancelSearch();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _choosingStop = true;
+      _choosingOnMapFor = false;
+    });
+  }
+
+  void _cancelChooseOnMap() => setState(() {
+    _choosingOnMapFor = null;
+    _choosingStop = false;
+  });
+
+  /// Si può aggiungere una tappa: percorso con partenza e arrivo, fuori dalla
+  /// navigazione e sotto il massimo.
+  bool get _canAddStop =>
+      !_isNavigating &&
+      _startPoint != null &&
+      _endPoint != null &&
+      _travelMode != TravelMode.transit &&
+      _stops.length < _maxStops;
+
   Future<void> _confirmChooseOnMap() async {
     final isStart = _choosingOnMapFor;
     if (isStart == null) return;
     final point = _mapController.camera.center;
+    if (_choosingStop) {
+      final from = _startPoint;
+      final stops = from == null
+          ? null
+          : insertStop(_stops, stopFromMap(point, from), max: _maxStops);
+      setState(() {
+        _choosingOnMapFor = null;
+        _choosingStop = false;
+        if (stops != null) _stops = stops;
+      });
+      if (stops == null) return;
+      _mapAnnouncer.announceNow('Tappa scelta sulla mappa');
+      _calculateRoute();
+      return;
+    }
     setState(() {
       _choosingOnMapFor = null;
       _setPoint(isStart, point, 'Punto sulla mappa');
@@ -1327,8 +1370,7 @@ class _MapScreenState extends State<MapScreen>
     final VoidCallback? onPressed = switch (issue.action) {
       RouteIssueAction.moveStart => () => _chooseOnMap(isStart: true),
       RouteIssueAction.nearestEntrance => _useNearestEntrance(),
-      // La scelta della tappa sulla mappa arriva con un commit a parte.
-      RouteIssueAction.addStop => null,
+      RouteIssueAction.addStop => _canAddStop ? _chooseStopOnMap : null,
       // Tutto il tragitto senza mezzi, con i vincoli della sedia a rotelle.
       RouteIssueAction.walkOnly => () => _setTravelMode(TravelMode.wheelchair),
       null => null,
@@ -4062,7 +4104,7 @@ class _MapScreenState extends State<MapScreen>
     ];
 
     if (choosing != null) {
-      children.addAll(_buildChooseOnMap(choosing));
+      children.addAll(_buildChooseOnMap(choosing, isStop: _choosingStop));
     } else if (!_isNavigating) {
       final Widget search = _isSearchExpanded
           ? SearchPanel(
@@ -4497,7 +4539,7 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// Segnaposto fisso al centro, barra in alto e pulsante "Fatto".
-  List<Widget> _buildChooseOnMap(bool isStart) {
+  List<Widget> _buildChooseOnMap(bool isStart, {bool isStop = false}) {
     final color = isStart ? AppPalette.startGreen : AppPalette.primary;
     return [
       // La punta del segnaposto indica il centro della mappa.
@@ -4508,7 +4550,11 @@ class _MapScreenState extends State<MapScreen>
             child: RouteEndpointMarker(
               color: color,
               icon: isStart ? Icons.trip_origin_rounded : Icons.flag_rounded,
-              label: isStart ? 'Partenza' : 'Arrivo',
+              label: isStop
+                  ? 'Tappa'
+                  : isStart
+                  ? 'Partenza'
+                  : 'Arrivo',
             ),
           ),
         ),
@@ -4524,7 +4570,8 @@ class _MapScreenState extends State<MapScreen>
               constraints: const BoxConstraints(maxWidth: kSearchPanelMaxWidth),
               child: ChooseOnMapBar(
                 isStart: isStart,
-                onCancel: () => setState(() => _choosingOnMapFor = null),
+                isStop: isStop,
+                onCancel: _cancelChooseOnMap,
               ),
             ),
           ),
@@ -4727,7 +4774,7 @@ class _MapScreenState extends State<MapScreen>
                 saved: _isSavedPoint(_startPoint!),
               ),
             ),
-          if (_endPoint != null && _choosingOnMapFor != false)
+          if (_endPoint != null && (_choosingOnMapFor != false || _choosingStop))
             Marker(
               point: _endPoint!,
               width: 44,
