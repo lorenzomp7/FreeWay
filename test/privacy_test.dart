@@ -86,9 +86,50 @@ void main() {
       expect(html.toLowerCase(), isNot(contains('cancellato dopo 4 ore')));
     });
 
+    test('in inglese non promette ciò che non esiste ancora', () {
+      final soon = english.indexOf('Coming soon (not yet active)');
+      expect(soon, greaterThan(0));
+      final before = english.substring(0, soon).toLowerCase();
+      expect(before, isNot(contains('metadata')));
+      expect(before, isNot(contains('private zone')));
+      final beforeIt = italian
+          .substring(0, italian.indexOf('In arrivo (non ancora attivo)'))
+          .toLowerCase();
+      expect(beforeIt, isNot(contains('metadati')));
+      expect(beforeIt, isNot(contains('zona privata')));
+    });
+
+    test('«Casa» e «Lavoro» restano sul dispositivo, in entrambe le lingue', () {
+      expect(italian, contains('restano solo sul tuo dispositivo'));
+      expect(english, contains('stay on your device only'));
+    });
+
+    test('ogni link esterno è https o mailto', () {
+      final links = RegExp(r'href="([^"]*)"').allMatches(html);
+      for (final m in links) {
+        final url = m.group(1)!;
+        expect(
+          url.startsWith('https://') ||
+              url.startsWith('mailto:') ||
+              url.startsWith('#') ||
+              url.startsWith('../'),
+          isTrue,
+          reason: url,
+        );
+      }
+    });
+
     test('torna al sito', () {
       expect(html, contains('href="../"'));
     });
+  });
+
+  test('la scheda interna non promette metadati rimossi né zona privata', () {
+    final text = [...privacyPage.paragraphs, ...privacyPage.bullets]
+        .join(' ')
+        .toLowerCase();
+    expect(text, isNot(contains('senza metadati')));
+    expect(text, isNot(contains('zona privata')));
   });
 
   test("nell'APK openLink chiede al canale freeway/link di aprire l'URL", () async {

@@ -478,3 +478,79 @@ test('staffetta in attesa: 503 senza leggere Firestore', async () => {
   assert.equal(await r.text(), 'Riserva in attesa: il server principale risponde');
   assert.deepEqual(firestoreAsked, []);
 });
+
+// --- QA punto 95: casi limite di approval.mjs ---
+
+import { APPROVAL_MAX_ENTRIES } from './approval.mjs';
+
+test('QA 95: amministratore con la lettura di amministratori/ che fallisce: 503, non in memoria', async () => {
+  resetApprovalCache();
+  let calls = 0;
+  const failing = async (url) => {
+    calls++;
+    if (String(url).includes('/amministratori/')) return new Response('errore', { status: 500 });
+    return firestoreResponse(url, { utenti: {} });
+  };
+  await assert.rejects(checkApproval('u', 't', PROJECT, { fetchFn: failing, now: 1 }), (e) => e.status === 503);
+  await assert.rejects(checkApproval('u', 't', PROJECT, { fetchFn: failing, now: 2 }), (e) => e.status === 503);
+  assert.equal(calls, 4, 'ogni tentativo rilegge: l\'errore non è stato memorizzato');
+});
+
+test('QA 95: risposta di Firestore che non è JSON: 503', async () => {
+  resetApprovalCache();
+  const broken = async () => new Response('<html>', { status: 200 });
+  await assert.rejects(checkApproval('u', 't', PROJECT, { fetchFn: broken, now: 1 }), (e) => e.status === 503 && e.message === 'Accesso non verificabile');
+});
+
+test('QA 95: «in attesa» in memoria non blocca per sempre: dopo 10 minuti l\'approvazione si vede', async () => {
+  resetApprovalCache();
+  const state = { utenti: { u: 'in_attesa' } };
+  const fetchFn = async (url) => firestoreResponse(url, state);
+  const t0 = 5_000_000;
+  assert.equal(await checkApproval('u', 't', PROJECT, { fetchFn, now: t0 }), false);
+  state.utenti.u = 'approvato';
+  assert.equal(await checkApproval('u', 't', PROJECT, { fetchFn, now: t0 + 1000 }), false, 'ancora in memoria');
+  assert.equal(await checkApproval('u', 't', PROJECT, { fetchFn, now: t0 + APPROVAL_TTL_MS + 1 }), true);
+});
+
+test('QA 95: l\'uid con caratteri speciali è codificato nell\'indirizzo', async () => {
+  resetApprovalCache();
+  const urls = [];
+  const fetchFn = async (url) => {
+    urls.push(String(url));
+    return new Response('{}', { status: 404 });
+  };
+  assert.equal(await checkApproval('a/b?c', 't', PROJECT, { fetchFn, now: 1 }), false);
+  assert.ok(urls[0].endsWith('/utenti/a%2Fb%3Fc'), urls[0]);
+  assert.ok(urls[1].endsWith('/amministratori/a%2Fb%3Fc'), urls[1]);
+});
+
+test('QA 95: la memoria non supera il massimo e le voci più vecchie escono', async () => {
+  resetApprovalCache();
+  let calls = 0;
+  const fetchFn = async (url) => {
+    calls++;
+    return firestoreResponse(url, { utenti: null });
+  };
+  for (let i = 0; i <= APPROVAL_MAX_ENTRIES; i++) {
+    await checkApproval(`u${i}`, 't', PROJECT, { fetchFn, now: 10 });
+  }
+  assert.equal(calls, APPROVAL_MAX_ENTRIES + 1);
+  await checkApproval(`u${APPROVAL_MAX_ENTRIES}`, 't', PROJECT, { fetchFn, now: 11 });
+  assert.equal(calls, APPROVAL_MAX_ENTRIES + 1, 'la più recente è ancora in memoria');
+  await checkApproval('u0', 't', PROJECT, { fetchFn, now: 11 });
+  assert.equal(calls, APPROVAL_MAX_ENTRIES + 2, 'la più vecchia è uscita');
+});
+
+test('QA 95: lo stesso utente non approvato non fa leggere Firestore a ogni richiesta (10 minuti)', async () => {
+  resetKeyCache();
+  resetApprovalCache();
+  const asked = [];
+  firestoreAsked.length = 0;
+  fakeFetch(asked, SEARCH_BODY, { utenti: { x: 'in_attesa' } });
+  const auth = await token({ sub: 'x' });
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await ask('/?points=45.54,10.22', baseEnv(), { auth })).status, 403);
+  }
+  assert.equal(firestoreAsked.length, 2, 'una lettura di utenti e una di amministratori, poi memoria');
+});

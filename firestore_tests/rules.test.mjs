@@ -514,6 +514,47 @@ await check('95: dopo l\'approvazione segnala', assertSucceeds(add(p1, 'p1', 'p1
 await check('95: l\'amministratore senza documento utenti segnala', assertSucceeds((async () => { await ageAll('admin1'); await add(adminDb, 'admin1', 'adm1'); })()));
 await check('95: senza account si leggono ancora segnalazioni e ingressi', assertSucceeds(Promise.all([getDocs(collection(anon, 'segnalazioni')), getDocs(collection(anon, 'ingressi'))])));
 
+// --- QA punto 95: prove di controllo (le stesse scritture riescono a chi è approvato) ---
+// Le prove "in attesa non ..." sopra passerebbero anche se la scrittura fosse
+// sbagliata per altri motivi: qui si vede che, dopo l'approvazione, riescono.
+await ageAll('p1');
+await check('95-QA: approvato conferma', assertSucceeds(confirm(p1, 'p1', 'p95')));
+await check('95-QA: approvato risponde a «si passa?»', assertSucceeds(pass(p1, 'p1', 'passYesBy', 'p95')));
+await check('95-QA: approvato ringrazia', assertSucceeds(thank(p1, 'p1', 'p95')));
+await check('95-QA: approvato segnala un contenuto', assertSucceeds(flag(p1, 'p1', 'p95', 'falsa', { unreliableBy: arrayUnion('p1') })));
+await check('95-QA: approvato crea un viaggio (stessa forma di quello rifiutato)', assertSucceeds(setDoc(doc(p1, 'viaggi/' + 'v'.repeat(24)), trip95('p1'))));
+await check('95-QA: approvato risponde sull\'ingresso', assertSucceeds(addEntrance(p1, 'p1', 'p1i')));
+await check('95-QA: approvato carica una foto', assertSucceeds((() => { const b = writeBatch(p1); b.set(doc(p1, 'segnalazioni/p1f'), report('p1', { hasPhoto: true })); b.set(doc(p1, 'foto/p1f'), { data: 'AAAA', userId: 'p1', timestamp: serverTimestamp() }); b.set(doc(p1, 'limiti/p1'), { lastReportAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
+
+// Difetto noto (QA, punto 95): withdrawalOnly() controlla che il proprio uid non
+// sia nell'elenco dopo la scrittura, non che non sia stato aggiunto: chi non è
+// approvato e ha segnalato la foto (o detto «non affidabile») non ritira le
+// altre conferme sulla stessa segnalazione, e «Elimina account e dati» fallisce.
+// Si attiva con RUN_KNOWN_BUGS=1 finché le regole non sono corrette.
+if (process.env.RUN_KNOWN_BUGS) {
+  await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'utenti/kb'), { stato: 'rifiutato', email: 'kb@example.test' }));
+  await seed('qa-kb', base('alice', { hasPhoto: true, confirmedBy: ['kb'], photoFlaggedBy: ['kb'], photoFlagRegistered: true }));
+  await check('95-QA (bug noto): rifiutato ritira la conferma anche se ha segnalato la foto', assertSucceeds(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { confirmedBy: arrayRemove('kb') })));
+}
+
+// Revoca: chi era approvato e poi viene rifiutato smette di scrivere, ma "Interrompi" resta.
+await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'viaggi/' + 'v'.repeat(24)), { updatedAt: Timestamp.fromMillis(Date.now() - 10000) }));
+await check('95-QA: approvato aggiorna il proprio viaggio', assertSucceeds(updateDoc(doc(p1, 'viaggi/' + 'v'.repeat(24)), { lat: 45.001, updatedAt: serverTimestamp() })));
+await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'viaggi/' + 'v'.repeat(24)), { updatedAt: Timestamp.fromMillis(Date.now() - 10000) }));
+await check('95-QA: l\'amministratore rifiuta chi era approvato', assertSucceeds(decide(adminDb, 'p1', 'rifiutato')));
+await check('95-QA: poi non aggiorna più il viaggio', assertFails(updateDoc(doc(p1, 'viaggi/' + 'v'.repeat(24)), { lat: 45.002, updatedAt: serverTimestamp() })));
+await check('95-QA: poi non conferma altri ostacoli', assertFails(confirm(p1, 'p1', 'p95rj')));
+await check('95-QA: poi non rimuove segnalazioni altrui', assertFails(remove(p1, 'p1', 'p95')));
+await check('95-QA: poi interrompe il viaggio', assertSucceeds(deleteDoc(doc(p1, 'viaggi/' + 'v'.repeat(24)))));
+await check('95-QA: poi cancella la propria risposta sull\'ingresso', assertSucceeds(deleteDoc(doc(p1, 'ingressi/p1i'))));
+await check('95-QA: poi ritira l\'ultimo voto dopo aver ritirato la segnalazione di contenuto', (async () => { await assertSucceeds(updateDoc(doc(p1, 'segnalazioni/p95'), { unreliableBy: arrayRemove('p1') })); await assertSucceeds(updateDoc(doc(p1, 'segnalazioni/p95'), { thankedBy: arrayRemove('p1') })); })());
+await check('95-QA: il ritiro non può nascondere un voto nuovo (aggiunge il proprio uid a photoFlaggedBy)', assertFails(updateDoc(doc(p1, 'segnalazioni/p95'), { photoFlaggedBy: arrayUnion('p1'), photoFlagRegistered: true })));
+await check('95-QA: poi cancella il proprio documento utenti', assertSucceeds(deleteDoc(doc(p1, 'utenti/p1'))));
+await check('95-QA: l\'amministratore non può rifiutare un documento che non esiste', assertFails(decide(adminDb, 'p1', 'approvato')));
+await check('95-QA: l\'amministratore legge un singolo documento utenti', assertSucceeds(getDoc(doc(adminDb, 'utenti/alice'))));
+await check('95-QA: l\'amministratore non crea documenti per altri', assertFails(setDoc(doc(adminDb, 'utenti/zz'), { stato: 'approvato', email: 'zz@example.test', creatoIl: serverTimestamp() })));
+await check('95-QA: nessuno cancella il documento di un altro', assertFails(deleteDoc(doc(r2, 'utenti/alice'))));
+
 await env.cleanup();
 console.log(`\n${ok} passati, ${fail} falliti`);
 process.exit(fail ? 1 : 0);
