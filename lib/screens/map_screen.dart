@@ -1388,29 +1388,18 @@ class _MapScreenState extends State<MapScreen>
   /// fare per risolvere. `null` se non c'è niente da proporre.
   SnackBarAction? _issueAction(RouteIssue issue) {
     final label = issue.actionLabel;
-    final VoidCallback? onPressed = switch (issue.action) {
-      RouteIssueAction.moveStart => () => _chooseOnMap(isStart: true),
-      RouteIssueAction.nearestEntrance => _useNearestEntrance(),
-      RouteIssueAction.addStop => _canAddStop ? _chooseStopOnMap : null,
-      // Tutto il tragitto senza mezzi, con i vincoli della sedia a rotelle.
-      RouteIssueAction.walkOnly => () => _setTravelMode(TravelMode.wheelchair),
-      null => null,
-    };
+    final onPressed = issueActionCallback(
+      issue,
+      end: _endPoint,
+      entrances: _placeAccessibility?.entrances ?? const <PlaceEntrance>[],
+      canAddStop: _canAddStop,
+      moveStart: () => _chooseOnMap(isStart: true),
+      chooseEntrance: _chooseEntrance,
+      addStop: _chooseStopOnMap,
+      setMode: _setTravelMode,
+    );
     if (label == null || onPressed == null) return null;
     return SnackBarAction(label: label, onPressed: onPressed);
-  }
-
-  /// L'arrivo sull'ingresso accessibile più vicino; `null` se l'arrivo non è
-  /// noto o il luogo non ha ingressi segnati.
-  VoidCallback? _useNearestEntrance() {
-    final end = _endPoint;
-    if (end == null) return null;
-    final entrance = nearestEntrance(
-      _placeAccessibility?.entrances ?? const <PlaceEntrance>[],
-      end,
-    );
-    if (entrance == null) return null;
-    return () => _chooseEntrance(entrance);
   }
 
   /// Aggiunge ai percorsi mostrati l'avviso sui cordoli quando arriva da

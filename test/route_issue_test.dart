@@ -226,7 +226,11 @@ void main() {
 
     test('a piedi il limite è 6.000 km', () async {
       expect(orsLimitKm(TravelMode.walking), 6000);
-      final client = MockClient((request) async => http.Response('', 500));
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response('', 500);
+      });
       final service = RoutingService(client: client, orsApiKey: '');
       // 400 km a piedi non è oltre il limite: la richiesta parte.
       try {
@@ -238,13 +242,70 @@ void main() {
         );
       } on RouteIssueException catch (e) {
         expect(e.issue.kind, isNot(RouteIssueKind.tooFar));
+      } catch (_) {
+        // Altri errori di rete: qui conta solo che la richiesta sia partita.
       }
+      expect(requests, greaterThan(0));
     });
 
     test('con le tappe si somma ogni tratto', () {
       final one = crowFlyMeters([origin, north(200)]);
       final two = crowFlyMeters([origin, north(200), origin]);
       expect(two, closeTo(one * 2, 1));
+    });
+  });
+
+  group('pulsante del messaggio', () {
+    const entrance = PlaceEntrance(position: LatLng(45.5401, 10.22));
+
+    ({void Function()? callback, List<String> log}) build(
+      RouteIssue issue, {
+      List<PlaceEntrance> entrances = const [],
+      bool canAddStop = true,
+      LatLng? end = const LatLng(45.54, 10.22),
+    }) {
+      final log = <String>[];
+      final callback = issueActionCallback(
+        issue,
+        end: end,
+        entrances: entrances,
+        canAddStop: canAddStop,
+        moveStart: () => log.add('start'),
+        chooseEntrance: (e) => log.add('entrance ${e.position.latitude}'),
+        addStop: () => log.add('stop'),
+        setMode: (m) => log.add('mode ${m.name}'),
+      );
+      return (callback: callback, log: log);
+    }
+
+    test('«Solo a piedi» passa alla sedia a rotelle', () {
+      final r = build(const RouteIssue(RouteIssueKind.noAccessibleTransit));
+      r.callback!();
+      expect(r.log, ['mode ${TravelMode.wheelchair.name}']);
+    });
+
+    test('«Aggiungi una tappa» è nascosto se non si può aggiungere', () {
+      const issue = RouteIssue(RouteIssueKind.noRoute);
+      expect(build(issue, canAddStop: false).callback, isNull);
+      final r = build(issue);
+      r.callback!();
+      expect(r.log, ['stop']);
+    });
+
+    test('«Usa l\'ingresso più vicino» manca senza ingressi o senza arrivo', () {
+      const issue = RouteIssue(RouteIssueKind.endNotFound);
+      expect(build(issue).callback, isNull);
+      expect(build(issue, entrances: const [entrance], end: null).callback,
+          isNull);
+      final r = build(issue, entrances: const [entrance]);
+      r.callback!();
+      expect(r.log, ['entrance 45.5401']);
+    });
+
+    test('«Sposta la partenza» sceglie la partenza', () {
+      final r = build(const RouteIssue(RouteIssueKind.startNotFound));
+      r.callback!();
+      expect(r.log, ['start']);
     });
   });
 

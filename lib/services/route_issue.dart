@@ -191,3 +191,32 @@ PlaceEntrance? nearestEntrance(List<PlaceEntrance> entrances, LatLng point) {
   }
   return best;
 }
+
+/// Cosa fa il pulsante di [issue]; `null` se non c'è niente da proporre
+/// (nessuna azione, nessun ingresso, tappa non aggiungibile).
+void Function()? issueActionCallback(
+  RouteIssue issue, {
+  required LatLng? end,
+  required List<PlaceEntrance> entrances,
+  required bool canAddStop,
+  required void Function() moveStart,
+  required void Function(PlaceEntrance entrance) chooseEntrance,
+  required void Function() addStop,
+  required void Function(TravelMode mode) setMode,
+}) {
+  switch (issue.action) {
+    case RouteIssueAction.moveStart:
+      return moveStart;
+    case RouteIssueAction.nearestEntrance:
+      if (end == null) return null;
+      final entrance = nearestEntrance(entrances, end);
+      return entrance == null ? null : () => chooseEntrance(entrance);
+    case RouteIssueAction.addStop:
+      return canAddStop ? addStop : null;
+    // Tutto il tragitto senza mezzi, con i vincoli della sedia a rotelle.
+    case RouteIssueAction.walkOnly:
+      return () => setMode(TravelMode.wheelchair);
+    case null:
+      return null;
+  }
+}
