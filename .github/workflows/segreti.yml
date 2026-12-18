@@ -1,0 +1,21 @@
+name: Controllo chiavi
+
+# Cerca chiavi scritte per sbaglio nei file tracciati (scripts/controlla_segreti.py)
+# e prova lo script con chiavi finte costruite al momento (scripts/test_controlla_segreti.sh).
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  segreti:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nessuna chiave nei file della repo
+        run: python3 scripts/controlla_segreti.py
+      - name: Prova del controllo con chiavi finte
+        run: bash scripts/test_controlla_segreti.sh
