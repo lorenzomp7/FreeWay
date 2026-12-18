@@ -1,3 +1,5 @@
+// ignore_for_file: subtype_of_sealed_class
+// (I finti di Firestore implementano classi sealed: voluto, solo nei test.)
 // Foto delle segnalazioni nei servizi: invio dopo la scrittura, lettura,
 // cancellazione. Firestore e PhotoApi sono finti (test/support/fakes.dart):
 // nessuna rete, nessuna foto vera.

@@ -1,3 +1,5 @@
+// ignore_for_file: subtype_of_sealed_class
+// (I finti di Firestore implementano classi sealed: voluto, solo nei test.)
 // Finti di Firestore e di PhotoApi per i test dei servizi: niente rete, niente
 // Firebase. Scrivono in un registro comune (`log`), così i test controllano
 // anche l'ordine delle operazioni.
