@@ -18,9 +18,10 @@ bool _hasName(String name) {
 }
 
 /// Vie con nome di [route] (algoritmo Route4U): ignora i nomi vuoti e «-»
-/// (gli attraversamenti in OSM non hanno nome), unisce i passi consecutivi
-/// della stessa via e somma i metri per via, tiene le [keep] più lunghe e
-/// le rimette nell'ordine di percorrenza.
+/// (gli attraversamenti in OSM non hanno nome) e somma i metri di tutte le
+/// comparse della stessa via, anche non consecutive (la via più lunga è
+/// quella con più metri in totale); tiene le [keep] più lunghe e le rimette
+/// nell'ordine della prima comparsa.
 List<StreetStretch> mainStreets(RouteOption route, {int keep = 4}) {
   final names = <String, String>{};
   final meters = <String, double>{};
