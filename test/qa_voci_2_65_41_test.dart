@@ -195,10 +195,7 @@ void main() {
     expect(routeViaText(a, [a, b]), isNull);
     final transit = route(const [])..transitLegs = [leg(TransitAccess.accessible)];
     // Le altre senza passi non tolgono vie: tutte le vie principali valgono.
-    expect(routeViaText(a, [a, transit]), 'via Roma e Dante'.replaceFirst(
-      'Dante',
-      'via Dante',
-    ));
+    expect(routeViaText(a, [a, transit]), 'via Roma e via Dante');
   });
 
   test('via: nome con spazi e prefisso «Via» minuscolo', () {
