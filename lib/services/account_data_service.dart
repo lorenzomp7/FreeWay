@@ -55,7 +55,7 @@ class AccountDataService {
 
   /// Tutti i dati legati all'account, in JSON leggibile: profilo, proprie
   /// segnalazioni, conferme e voti dati, segnalazioni di contenuti, limiti
-  /// e i dati salvati su questo dispositivo (ricerche recenti, luoghi
+  /// la richiesta di accesso e i dati salvati su questo dispositivo (ricerche recenti, luoghi
   /// salvati, impostazioni).
   Future<String> exportJson() async {
     final user = _auth.currentUser;
@@ -85,6 +85,12 @@ class AccountDataService {
     } catch (_) {
       limits = null;
     }
+    Map<String, dynamic>? access;
+    try {
+      access = (await _firestore.collection('utenti').doc(uid).get()).data();
+    } catch (_) {
+      access = null;
+    }
     final preferences = await SharedPreferences.getInstance();
     return buildExport(
       account: {
@@ -110,6 +116,7 @@ class AccountDataService {
         for (final d in flags.docs) {'id': d.id, ...d.data()},
       ],
       limits: limits,
+      access: access,
       device: {
         for (final key in preferences.getKeys())
           if (key.startsWith('freeway.')) key: preferences.get(key),
@@ -127,6 +134,7 @@ class AccountDataService {
     List<Map<String, dynamic>> sharedTrips = const [],
     List<Map<String, dynamic>> flags = const [],
     Map<String, dynamic>? limits,
+    Map<String, dynamic>? access,
     Map<String, Object?> device = const {},
   }) {
     Object? plain(Object? value) {
@@ -159,6 +167,7 @@ class AccountDataService {
       'viaggiCondivisi': plain(sharedTrips),
       'segnalazioniDiContenuti': plain(flags),
       'limiti': plain(limits),
+      'richiestaDiAccesso': plain(access),
       'suQuestoDispositivo': plain(device),
       'nota':
           'Le foto delle segnalazioni sono nella collezione "foto" con lo '
@@ -172,7 +181,7 @@ class AccountDataService {
   /// Elimina le proprie segnalazioni (con le foto), ritira conferme, voti,
   /// "grazie" e segnalazioni di contenuti dati alle segnalazioni degli
   /// altri, cancella le risposte sugli ingressi, i viaggi condivisi, i
-  /// documenti di moderazione, i limiti e i dati salvati sul dispositivo,
+  /// documenti di moderazione, i limiti, la richiesta di accesso e i dati salvati sul dispositivo,
   /// poi l'account.
   Future<DeletionResult> deleteEverything() async {
     final user = _auth.currentUser;
@@ -212,6 +221,10 @@ class AccountDataService {
     }
 
     await _deleteLimits(uid);
+
+    // La richiesta di accesso (punto 95): il proprietario può cancellarla
+    // anche se è in attesa o rifiutata.
+    await _firestore.collection('utenti').doc(uid).delete();
 
     // Percorso e mappe salvati per l'uso senza rete.
     try {

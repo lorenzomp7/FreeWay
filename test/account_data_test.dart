@@ -35,6 +35,11 @@ void main() {
         },
       ],
       limits: {'lastReportAt': Timestamp.fromMillisecondsSinceEpoch(0)},
+      access: {
+        'stato': 'in_attesa',
+        'email': 'a@b.it',
+        'creatoIl': Timestamp.fromMillisecondsSinceEpoch(0),
+      },
       device: {
         'freeway.saved_places': '[{"name":"Casa"}]',
         'freeway.voice_speed': 'normal',
@@ -52,6 +57,8 @@ void main() {
       '1970-01-01T00:00:00.000Z',
     );
     expect(data['limiti']['lastReportAt'], '1970-01-01T00:00:00.000Z');
+    expect(data['richiestaDiAccesso']['stato'], 'in_attesa');
+    expect(data['richiestaDiAccesso']['creatoIl'], '1970-01-01T00:00:00.000Z');
     // I valori salvati come JSON tornano strutturati.
     expect(
       data['suQuestoDispositivo']['freeway.saved_places'][0]['name'],
