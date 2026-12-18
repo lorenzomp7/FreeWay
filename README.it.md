@@ -33,8 +33,9 @@ L'app Android ha identificativo `it.lorenzomp7.freeway` e usa lo stesso codice
 Flutter del sito. Il workflow `.github/workflows/build-apk.yml` la compila a
 ogni modifica; sui push su `main` pubblica l'APK `FreeWay.apk` nella release
 «Ultima build», da scaricare dalla pagina Releases della repo. Su `main_claude`
-e nelle pull request compila soltanto. Usa le stesse chiavi facoltative del
-sito (`ORS_API_KEY`, `CARTO_KEY`) e lo stesso server API.
+e nelle pull request compila soltanto. Usa la stessa chiave facoltativa del
+sito (`CARTO_KEY`) e lo stesso server API (la chiave OpenRouteService sta solo
+sul server, non nell'APK).
 
 ## Funzionalità
 
@@ -74,8 +75,8 @@ sito (`ORS_API_KEY`, `CARTO_KEY`) e lo stesso server API.
   dei punti scelti sulla mappa.
 - Calcolo dei percorsi in sedia a rotelle con il profilo di OpenRouteService,
   che evita gradini, pendenze e fondi sconnessi; gli ostacoli segnalati che
-  bloccano vengono passati come zone da evitare. Senza chiave OpenRouteService
-  (o se il servizio non risponde) l'app usa Valhalla sul server pubblico di
+  bloccano vengono passati come zone da evitare. Senza un account (ospiti), senza la
+  chiave OpenRouteService sul server o se il servizio non risponde, l'app usa Valhalla sul server pubblico di
   FOSSGIS, con il costo pedonale di tipo `wheelchair` (evita i gradini, ma
   in pratica non le pendenze; anche qui gli ostacoli che bloccano sono zone
   da evitare). Se anche Valhalla non risponde usa il profilo pedonale di OSRM su
@@ -512,21 +513,22 @@ flutter run -d chrome
 
 ### Percorsi in sedia a rotelle (OpenRouteService)
 
+La chiave OpenRouteService **non è nell'app né nel sito**: ce l'ha solo il server
+API (`tools/traffic-worker`, `POST /ors/{profilo}`), che inoltra le richieste di
+percorso solo a chi ha un account, con tetti al giorno e al mese.
+
 1. Crea un account gratuito su <https://openrouteservice.org/dev/#/signup> e
    copia la chiave API.
-2. In locale, passala all'avvio:
+2. Aggiungila come secret `ORS_API_KEY` in **Settings → Secrets and variables →
+   Actions** del repository. La usano solo i workflow «Deploy backend» (VM) e
+   «Chiavi su Render». I workflow di build (sito e APK) non la ricevono e
+   controllano che nessuna chiave OpenRouteService sia finita nei file generati.
+3. In locale punta l'app al server e accedi con un account:
+   `flutter run -d chrome --dart-define=TRAFFIC_URL=https://tuo-server`. Senza
+   account, o senza server, i percorsi arrivano da Valhalla e OSRM.
 
-   ```bash
-   flutter run -d chrome --dart-define=ORS_API_KEY=la-tua-chiave
-   ```
-
-3. Per GitHub Pages, aggiungila come secret `ORS_API_KEY` in
-   **Settings → Secrets and variables → Actions** del repository. I workflow la
-   usano alla prossima pubblicazione.
-
-La chiave finisce nel JavaScript pubblicato, quindi chiunque può leggerla: usa
-un account dedicato al progetto. Il piano gratuito ha un limite giornaliero di
-richieste; superato quello, l'app torna da sola a OSRM.
+Il piano gratuito ha un blocco rigido giornaliero; superato quello, il server
+risponde 503 e l'app torna da sola a Valhalla.
 
 ### Mappa nitida (CARTO, facoltativo)
 
@@ -544,8 +546,8 @@ l'app resta sulle tile di OpenStreetMap.
 3. Per GitHub Pages, aggiungila come secret `CARTO_KEY` in **Settings →
    Secrets and variables → Actions**.
 
-Come quella di OpenRouteService, la chiave finisce nel JavaScript pubblicato:
-è pensata per i browser, ma usa un account dedicato al progetto.
+La chiave finisce nel JavaScript pubblicato: è pensata per i browser, ma usa
+un account dedicato al progetto.
 
 ### Server API: servizi HERE e traffico (TomTom)
 

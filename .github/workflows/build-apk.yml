@@ -44,10 +44,10 @@ jobs:
       - run: flutter pub get
 
       # Stesse chiavi facoltative della versione web (vedi pages.yml): finiscono
-      # comunque nel client, quindi niente segreti veri.
+      # comunque nel client, quindi niente segreti veri. openrouteservice non
+      # c'è: i percorsi arrivano dal server API (tools/traffic-worker).
       - name: Compila l'APK
         env:
-          ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
           TRAFFIC_URL: ${{ vars.TRAFFIC_URL }}
           VM_HOST: ${{ secrets.VM_HOST }}   # IP della VM: secret, mai scritto nella repo
           API_BACKUP_URL: ${{ vars.API_BACKUP_URL }}
@@ -58,10 +58,20 @@ jobs:
           TRAFFIC_URL="${TRAFFIC_URL:-https://freeway.${VM_HOST//./-}.sslip.io}"
           flutter build apk --release \
           --build-number=${{ github.run_number }} \
-          --dart-define=ORS_API_KEY="$ORS_API_KEY" \
           --dart-define=TRAFFIC_URL="$TRAFFIC_URL" \
           --dart-define=API_BACKUP_URL="$API_BACKUP_URL" \
           --dart-define=CARTO_KEY="$CARTO_KEY"
+
+      # Il libapp.so contiene le stringhe Dart in chiaro: una chiave
+      # openrouteservice nell'APK blocca la build. Stampa solo il nome del file.
+      - name: Nessuna chiave openrouteservice nei file generati
+        run: |
+          unzip -q -o build/app/outputs/flutter-apk/app-release.apk -d "$RUNNER_TEMP/apk"
+          found="$(grep -rlEa '5b3ce3597851110001cf6248[0-9a-f]{32}|eyJvcmciOi[A-Za-z0-9+/=_-]{20,}' "$RUNNER_TEMP/apk" || true)"
+          if [ -n "$found" ]; then
+            echo "::error::Una chiave openrouteservice è finita nell'APK (file: $found)"
+            exit 1
+          fi
 
       # Blocca la build se l'APK non si chiama «FreeWay» o ha ancora l'icona
       # predefinita di Flutter (era successo: nome «osm_routing_app»),

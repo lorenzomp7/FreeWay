@@ -24,15 +24,16 @@ jobs:
       - name: Test del Worker del traffico
         run: node --test tools/traffic-worker/worker.test.mjs
       - name: Build web for repository URL
-        # Chiavi facoltative: ORS_API_KEY attiva i percorsi in sedia a rotelle
-        # di OpenRouteService, RECAPTCHA_SITE_KEY attiva Firebase App Check.
+        # Chiavi facoltative: RECAPTCHA_SITE_KEY attiva Firebase App Check.
+        # I percorsi openrouteservice arrivano dal server API
+        # (tools/traffic-worker, POST /ors): la chiave ORS sta solo sul server
+        # e non entra mai nel sito.
         # Server API di tools/traffic-worker: la VM Oracle dal secret VM_HOST
         # (freeway.<IP con i trattini>.sslip.io; mai scritto nella repo) e
         # Render scritto nell'app; le variabili TRAFFIC_URL e API_BACKUP_URL,
         # se ci sono, li sostituiscono. CARTO_KEY
         # attiva le tile nitide di CARTO (senza: tile di OpenStreetMap).
         env:
-          ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
           RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
           TRAFFIC_URL: ${{ vars.TRAFFIC_URL }}
           VM_HOST: ${{ secrets.VM_HOST }}   # IP della VM: secret, mai scritto nella repo
@@ -44,11 +45,18 @@ jobs:
           TRAFFIC_URL="${TRAFFIC_URL:-https://freeway.${VM_HOST//./-}.sslip.io}"
           flutter build web --release --pwa-strategy=none \
           --base-href "/${{ github.event.repository.name }}/" \
-          --dart-define=ORS_API_KEY="$ORS_API_KEY" \
           --dart-define=RECAPTCHA_SITE_KEY="$RECAPTCHA_SITE_KEY" \
           --dart-define=TRAFFIC_URL="$TRAFFIC_URL" \
           --dart-define=API_BACKUP_URL="$API_BACKUP_URL" \
           --dart-define=CARTO_KEY="$CARTO_KEY"
+      - name: Nessuna chiave openrouteservice nei file generati
+        run: |
+          # Stampa solo il nome del file, mai la corrispondenza (chiave classica o in stile JWT).
+          found="$(grep -rlEa '5b3ce3597851110001cf6248[0-9a-f]{32}|eyJvcmciOi[A-Za-z0-9+/=_-]{20,}' build/web || true)"
+          if [ -n "$found" ]; then
+            echo "::error::Una chiave openrouteservice è finita nel sito (file: $found)"
+            exit 1
+          fi
       - name: Version application entrypoints to prevent stale browser caches
         run: python3 tool/version_entrypoints.py build/web "${{ github.sha }}"
       - name: Disable Jekyll

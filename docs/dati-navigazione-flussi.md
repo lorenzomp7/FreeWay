@@ -174,8 +174,9 @@ il secret `FIREBASE_SERVICE_ACCOUNT` e la variabile `FIREBASE_PROJECT_ID`
 
 In sedia a rotelle l'app ora prova, nell'ordine:
 
-1. **OpenRouteService** `wheelchair` (con la chiave): l'unico che dà pendenze
-   e fondi stradali.
+1. **OpenRouteService** `wheelchair` (tramite il server API di FreeWay, solo con
+   un account: la chiave sta sul server): l'unico che dà pendenze
+   e fondi stradali. Gli ospiti partono da Valhalla.
 2. **Valhalla** sul server pubblico di FOSSGIS (`valhalla1.openstreetmap.de`),
    costo `pedestrian` di tipo `wheelchair`: evita gradini e pendenze ripide e
    accetta gli ostacoli come zone da evitare. Gratuito e senza chiave.
@@ -242,7 +243,7 @@ provato dal vivo nel browser.
 
 | Provider | Sedia a rotelle | Costo e limiti | Note |
 | --- | --- | --- | --- |
-| OpenRouteService | Sì, con pendenze e fondi | Gratis con chiave, limite giornaliero | La chiave è nel JavaScript pubblicato |
+| OpenRouteService | Sì, con pendenze e fondi | Gratis con chiave, limite giornaliero | La chiave sta solo sul server API (`POST /ors`), non nel sito né nell'APK |
 | Valhalla (FOSSGIS) | Sì (`type: wheelchair`) | Gratis, [1 richiesta al secondo](https://fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen), nessuna garanzia | Ora nell'app |
 | OSRM (FOSSGIS) | No | Gratis, 1 richiesta al secondo | Ultimo ripiego |
 | Transitous (MOTIS) | Sì, per i mezzi pubblici (`pedestrianProfile=WHEELCHAIR`, accessibilità di ogni mezzo dal GTFS) | Gratis, solo progetti open source non commerciali, oltre 720 richieste `/plan` al giorno va concordato | Ora nell'app ("Mezzi pubblici"); a Brescia solo i treni |
@@ -251,9 +252,9 @@ provato dal vivo nel browser.
 
 ### Prossimi passi consigliati
 
-1. **Proteggere la chiave OpenRouteService** con un piccolo proxy (per esempio
-   un Cloudflare Worker gratuito) che aggiunge la chiave e limita le
-   richieste.
+1. ~~Proteggere la chiave OpenRouteService~~ con un piccolo proxy: fatto, è il
+   percorso `POST /ors` del server API (`tools/traffic-worker`), che aggiunge la
+   chiave e limita le richieste (voce 105).
 2. **Ospitare Valhalla od OpenRouteService** su un server dell'università con
    i dati OSM dell'Italia: niente limiti, e si possono usare gli ostacoli
    della community nel calcolo.

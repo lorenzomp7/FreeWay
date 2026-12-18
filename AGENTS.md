@@ -20,7 +20,7 @@ sito e le regole Firestore.
 | Scopo | Comando |
 |---|---|
 | Dipendenze | `flutter pub get` (Flutter ≥ 3.47) |
-| Avvio | `flutter run -d chrome` (opzionale `--dart-define=ORS_API_KEY=...`) |
+| Avvio | `flutter run -d chrome` (opzionale `--dart-define=TRAFFIC_URL=...` per i servizi del server, ORS compreso) |
 | **Verifica standard** | `flutter analyze --no-fatal-infos && flutter test` |
 | Un solo file di test | `flutter test test/<nome>_test.dart` |
 | Regole Firestore (serve Java per l'emulatore) | `cd firestore_tests && npm ci && npm test` |
@@ -35,7 +35,8 @@ comandi davvero eseguiti e i loro esiti; se Flutter non è disponibile dillo.
 
 - Ogni modifica di logica in `lib/services/` va con un test in `test/`.
 - I servizi di percorso hanno una catena di riserva (ORS → Valhalla → OSRM):
-  non toglierla e non rendere obbligatoria la chiave ORS.
+  non toglierla e non rendere obbligatoria la chiave ORS. La chiave ORS sta
+  solo sul server (`tools/traffic-worker`, `POST /ors`): mai nell'app.
 - Le chiavi passate con `--dart-define` finiscono nel JavaScript pubblico: non
   aggiungere mai segreti veri al client.
 - Non cambiare `firestore.rules` senza test che coprano il nuovo caso.

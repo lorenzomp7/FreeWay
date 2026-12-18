@@ -104,8 +104,8 @@ fanno fallire la prova. Nelle GitHub Actions compaiono anche come annotazioni
 «tempi desktop» e «tempi telefono» del job.
 
 Gli screenshot finiscono in `tools/agents/browser-shots/` (esclusa da git). Non
-crea account e non scrive segnalazioni; le richieste a ORS rientrano nella
-quota gratuita. Nel workflow `agent-qa.yml` la prova gira dopo i test
+crea account e non scrive segnalazioni: entra come ospite, quindi non usa
+openrouteservice (i percorsi vengono da Valhalla e OSRM). Nel workflow `agent-qa.yml` la prova gira dopo i test
 Playwright senza bloccare il job, perché dipende da Photon e dai servizi di
 percorso; gli screenshot sono nell'artefatto `browser-qa-report`. Per i casi
 fissi del punto 23 del Piano (confronto con openrouteservice) lo script serve
