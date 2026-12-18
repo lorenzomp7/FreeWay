@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/services/quick_report.dart';
 import 'package:freeway/widgets/quick_report_card.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 
 const type = 'Gradino che rende impossibile il passaggio';
@@ -154,6 +155,19 @@ void main() {
       await tester.tap(find.text('apri'));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('foto: fotocamera o galleria', (tester) async {
+      Object? result;
+      await openSheet(tester, showPhotoSourceSheet, (r) => result = r);
+      await tester.tap(find.text('Scegli dalla galleria'));
+      await tester.pumpAndSettle();
+      expect(result, ImageSource.gallery);
+      await tester.tap(find.text('apri'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Annulla'));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+    });
 
     testWidgets('gravità: propone il valore tipico e Salva lo restituisce', (
       tester,

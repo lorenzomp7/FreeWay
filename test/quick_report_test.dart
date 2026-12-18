@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/quick_report.dart';
 import 'package:latlong2/latlong.dart';
 
-class _Clock {
+class Clock {
   DateTime now = DateTime(2026, 12, 18, 10);
   DateTime call() => now;
   void advance(int ms) => now = now.add(Duration(milliseconds: ms));
 }
 
-QuickReportSession session(_Clock clock, {bool photoInDraft = false}) =>
+QuickReportSession session(Clock clock, {bool photoInDraft = false}) =>
     QuickReportSession(
       id: 'r1',
       type: 'Gradino che rende impossibile il passaggio',
@@ -21,7 +21,7 @@ QuickReportSession session(_Clock clock, {bool photoInDraft = false}) =>
 
 void main() {
   test('resta aperta 30 s, poi expired', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     expect(s.expired, isFalse);
     clock.advance(29999);
@@ -36,7 +36,7 @@ void main() {
   });
 
   test('secondsLeft arrotonda per eccesso', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     expect(s.secondsLeft, 30);
     clock.advance(1);
@@ -48,7 +48,7 @@ void main() {
   });
 
   test('in pausa il tempo non scorre; resume riparte da dove era', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     clock.advance(10000);
     s.pause();
@@ -65,7 +65,7 @@ void main() {
   });
 
   test('pause e resume ripetuti non sbagliano il conto', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     s.pause();
     s.pause();
@@ -77,7 +77,7 @@ void main() {
   });
 
   test('dopo markCancelled niente dettagli e niente secondo Annulla', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     expect(s.canCancel, isTrue);
     s.markCancelled();
@@ -89,7 +89,7 @@ void main() {
   });
 
   test('foto, gravità e nota una volta sola', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock);
     expect(s.canAddPhoto && s.canAddImpact && s.canAddNote, isTrue);
     s.photoAdded = true;
@@ -102,7 +102,7 @@ void main() {
   });
 
   test('con photoInDraft canAddPhoto è falso e photoMayBeOnServer vero', () {
-    final clock = _Clock();
+    final clock = Clock();
     final s = session(clock, photoInDraft: true);
     expect(s.canAddPhoto, isFalse);
     expect(s.photoMayBeOnServer, isTrue);
@@ -110,7 +110,7 @@ void main() {
   });
 
   test('photoAdded fa photoMayBeOnServer', () {
-    final s = session(_Clock())..photoAdded = true;
+    final s = session(Clock())..photoAdded = true;
     expect(s.photoMayBeOnServer, isTrue);
   });
 }

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/obstacle.dart';
 import '../services/obstacle_service.dart';
 import '../services/quick_report.dart';
 import '../theme/app_theme.dart';
-import '../theme/motion.dart';
 import 'common.dart';
 import 'obstacle_sheets.dart' show initialImpactFor;
 
@@ -179,6 +179,40 @@ class QuickReportCard extends StatelessWidget {
     );
   }
 }
+
+/// Scelta tra fotocamera e galleria per «Aggiungi foto»; `null` se si annulla.
+Future<ImageSource?> showPhotoSourceSheet(BuildContext context) =>
+    showAppBottomSheet<ImageSource>(
+      context,
+      (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Center(child: DragHandle()),
+            Text('Aggiungi una foto', style: Theme.of(sheet).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(sheet).pop(ImageSource.camera),
+              icon: const Icon(Icons.photo_camera_outlined, size: 18),
+              label: const Text('Scatta una foto'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(sheet).pop(ImageSource.gallery),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: const Text('Scegli dalla galleria'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => Navigator.of(sheet).pop(),
+              child: const Text('Annulla'),
+            ),
+          ],
+        ),
+      ),
+    );
 
 /// Scheda «Si passa?» dopo l'invio: «Blocca il passaggio» o «Si passa, ma
 /// rallenta». Restituisce la scelta, o `null` se si annulla. La proposta

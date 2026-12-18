@@ -43,6 +43,8 @@ import '../services/obstacle_groups.dart';
 import '../services/obstacle_reliability.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
+import '../services/quick_report.dart';
+import '../services/quick_report_types.dart';
 import '../services/camera_motion.dart';
 import '../services/two_finger_tap.dart';
 import '../services/compass/compass.dart';
@@ -78,7 +80,10 @@ import '../widgets/moderation_sheet.dart';
 import '../widgets/navigation_panel.dart';
 import '../widgets/navigation_prompts.dart';
 import '../widgets/obstacle_sheets.dart';
+import '../widgets/photo_checklist_sheet.dart';
 import '../widgets/place_sheet.dart';
+import '../widgets/quick_report_card.dart';
+import '../widgets/quick_report_sheet.dart';
 import '../widgets/route_details_sheets.dart';
 import '../widgets/route_options_sheet.dart';
 import '../widgets/saved_places_widgets.dart';
@@ -148,6 +153,7 @@ class _MapScreenState extends State<MapScreen>
   /// Focus della mappa: con un clic sulla mappa i tasti + e − la zoomano.
   final FocusNode _mapFocus = FocusNode(debugLabel: 'mappa');
   final LocationService _locationService = LocationService();
+
   /// Servizi HERE tramite il Worker, solo per chi ha un account: un percorso
   /// a piedi in più, cantieri e chiusure, riserva per mezzi e ricerca.
   final HereService _hereService = HereService();
@@ -364,6 +370,11 @@ class _MapScreenState extends State<MapScreen>
   /// segnalazioni" per dire perché una non si vede più.
   List<Obstacle> _allObstacles = [];
 
+  /// Segnalazione rapida appena inviata: per 30 secondi si può aggiungere una
+  /// foto, la gravità o una nota, oppure annullarla.
+  QuickReportSession? _quickReport;
+  Timer? _quickTimer;
+
   /// Ostacolo su cui si sta chiedendo "C'è ancora?" durante la navigazione.
   Obstacle? _verifyPrompt;
   Timer? _verifyTimer;
@@ -492,6 +503,12 @@ class _MapScreenState extends State<MapScreen>
         _obstacles = active;
         _allObstacles = obstacles;
         _obstaclesLoaded = true;
+        // La segnalazione rapida in coda è stata confermata dal server.
+        final quick = _quickReport;
+        if (quick != null && quick.queued) {
+          final doc = obstacles.where((o) => o.id == quick.id).firstOrNull;
+          if (doc != null && !doc.pending) quick.queued = false;
+        }
       });
       _checkNewObstaclesOnRoute(active);
       _announceNewThanks(obstacles);
@@ -521,6 +538,7 @@ class _MapScreenState extends State<MapScreen>
     _ttsService.reset();
     _navigationSubscription?.cancel();
     _verifyTimer?.cancel();
+    _quickTimer?.cancel();
     _arrivalTimer?.cancel();
     _deviationTimer?.cancel();
     _speechInput.cancel();
@@ -2509,19 +2527,49 @@ class _MapScreenState extends State<MapScreen>
       await _submitReport(point, preset);
       return;
     }
-    // La scheda resta aperta finché la segnalazione non è inviata (o salvata
-    // sul telefono): se non parte si può riprovare senza ricompilarla.
-    await showReportObstacleSheet(
+    // Prima il tipo, poi la mappa piccola con «Conferma»: la scheda resta
+    // aperta finché la segnalazione non è inviata (o salvata sul telefono),
+    // così se non parte si può riprovare senza ricompilarla. Foto, gravità e
+    // nota si aggiungono dopo, dall'avviso di 30 secondi.
+    final a11y = MapA11yPolicy(
+      isWeb: kIsWeb,
+      accessibleNavigation: MediaQuery.accessibleNavigationOf(context),
+      screenReaderPref: _screenReaderPref,
+      arrowsPref: _arrowsPref,
+      navigating: false,
+    );
+    await showQuickReportSheet(
       context,
-      onSubmit: (draft) => _submitReport(point, draft),
+      types: quickReportTypes(_allObstacles, point),
+      point: point,
+      tileLayer: _tileLayer(context),
+      showPanArrows: a11y.showPanArrows,
+      onSubmit: (draft, confirmedPoint) =>
+          _submitReport(confirmedPoint, draft, quick: true),
+      // Il percorso completo di sempre: tutti i tipi, gravità e foto insieme.
+      onFullDetails: () {
+        if (!mounted) return;
+        unawaited(
+          showReportObstacleSheet(
+            context,
+            onSubmit: (draft) => _submitReport(point, draft),
+          ),
+        );
+      },
     );
   }
 
   /// Invia la segnalazione [draft] in [point]: controlla i duplicati e la
   /// posizione e la salva. `true` se la scheda può chiudersi (inviata, salvata
   /// sul telefono perché senza rete, o scelta un'altra strada); `false` se
-  /// non è partita e la scheda resta aperta.
-  Future<bool> _submitReport(LatLng point, ReportDraft draft) async {
+  /// non è partita e la scheda resta aperta. Con [quick] (scheda rapida), a
+  /// segnalazione salvata compare l'avviso di 30 secondi e il «grazie» non si
+  /// ripete: lo dice l'avviso.
+  Future<bool> _submitReport(
+    LatLng point,
+    ReportDraft draft, {
+    bool quick = false,
+  }) async {
     if (!mounted) return true;
     final type = draft.type;
     final userId = Backend.userId;
@@ -2554,6 +2602,9 @@ class _MapScreenState extends State<MapScreen>
     if (!mounted) return true;
     final before = _myContributions();
     final SaveWait saved;
+    // Scelto prima di salvare: serve ad «Annulla» e a fermare la foto.
+    final id = quick ? _obstacleService!.newReportId() : null;
+    QuickReportSession? session;
     try {
       // C'è un utente, quindi c'è anche il servizio dati. Senza rete la
       // conferma non arriva: dopo ObstacleService.confirmTimeout la
@@ -2565,6 +2616,9 @@ class _MapScreenState extends State<MapScreen>
         photo: draft.photo,
         impact: draft.impact,
         remote: remote,
+        id: id,
+        // Dopo «Annulla» la foto non parte.
+        skipPhoto: quick ? () => session?.cancelled ?? false : null,
         onLateError: (error) {
           if (!mounted) return;
           _showError(
@@ -2606,6 +2660,18 @@ class _MapScreenState extends State<MapScreen>
       return false;
     }
     if (!mounted) return true;
+    if (quick && id != null) {
+      session = QuickReportSession(
+        id: id,
+        type: type,
+        point: point,
+        userId: userId,
+        photoInDraft: draft.photo != null,
+        queued: saved.queued,
+      );
+      setState(() => _quickReport = session);
+      _startQuickTimer();
+    }
     if (saved.queued) {
       _showSnack(
         draft.photo == null
@@ -2644,8 +2710,198 @@ class _MapScreenState extends State<MapScreen>
       );
       return true;
     }
-    _showThanks('Ostacolo segnalato. Grazie per il contributo!', before);
+    // Nella scheda rapida lo dice già l'avviso «Segnalazione inviata».
+    if (!quick) {
+      _showThanks('Ostacolo segnalato. Grazie per il contributo!', before);
+    }
     return true;
+  }
+
+  // --- Avviso dopo la segnalazione rapida ------------------------------------
+
+  void _startQuickTimer() {
+    _quickTimer?.cancel();
+    _quickTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final session = _quickReport;
+      if (!mounted || session == null) {
+        timer.cancel();
+        return;
+      }
+      if (session.expired) {
+        timer.cancel();
+        setState(() => _quickReport = null);
+        return;
+      }
+      setState(() {});
+    });
+  }
+
+  /// Chiude l'avviso senza annullare la segnalazione.
+  void _clearQuickReport() {
+    _quickTimer?.cancel();
+    if (mounted) setState(() => _quickReport = null);
+  }
+
+  /// «Aggiungi foto»: lista di controllo, fotocamera o galleria, poi la foto
+  /// parte verso il server delle foto. Il tempo si ferma finché si sceglie.
+  Future<void> _quickAddPhoto() async {
+    final session = _quickReport;
+    if (session == null || !session.canAddPhoto || session.queued) return;
+    session.pause();
+    try {
+      if (!await photoChecklistGate(context) || !mounted) return;
+      final source = await showPhotoSourceSheet(context);
+      if (source == null || !mounted) return;
+      final Uint8List? bytes;
+      try {
+        bytes = await pickReportPhoto(source);
+      } catch (_) {
+        if (mounted) {
+          _showError(
+            'Non è stato possibile aprire la foto.',
+            Icons.no_photography_outlined,
+          );
+        }
+        return;
+      }
+      if (bytes == null || !mounted) return;
+      if (!ObstacleService.photoFits(bytes)) {
+        _showError(
+          "La foto è troppo grande: prova con un'altra.",
+          Icons.no_photography_outlined,
+        );
+        return;
+      }
+      final String? problem;
+      try {
+        problem = await _obstacleService!.attachPhoto(session.id, bytes);
+      } on ArgumentError catch (error) {
+        if (mounted) {
+          _showError('${error.message}', Icons.error_outline_rounded);
+        }
+        return;
+      }
+      if (!mounted) return;
+      if (problem == null) {
+        session.photoAdded = true;
+        _showSnack('Foto aggiunta.', icon: Icons.check_circle_rounded);
+      } else {
+        _showError(
+          'La foto non è stata salvata. Motivo: $problem',
+          Icons.no_photography_outlined,
+        );
+      }
+    } finally {
+      session.resume();
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// «Aggiungi gravità»: la scheda «Si passa?» e poi un solo `update`.
+  Future<void> _quickAddImpact() async {
+    final session = _quickReport;
+    if (session == null || !session.canAddImpact) return;
+    session.pause();
+    try {
+      final impact = await showQuickImpactSheet(context, session.type);
+      if (impact == null || !mounted) return;
+      await _saveQuickDetails(session, impact: impact);
+    } finally {
+      session.resume();
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// «Aggiungi nota»: la scheda con il campo e poi un solo `update`.
+  Future<void> _quickAddNote() async {
+    final session = _quickReport;
+    if (session == null || !session.canAddNote) return;
+    session.pause();
+    try {
+      final note = await showQuickNoteSheet(context);
+      if (note == null || !mounted) return;
+      await _saveQuickDetails(session, note: note);
+    } finally {
+      session.resume();
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _saveQuickDetails(
+    QuickReportSession session, {
+    ObstacleImpact? impact,
+    String? note,
+  }) async {
+    const denied =
+        'Non è più possibile aggiungere dettagli a questa '
+        'segnalazione.';
+    try {
+      final saved = await _obstacleService!.addDetails(
+        session.id,
+        impact: impact,
+        note: note,
+        // Le regole la rifiutano quando torna la rete (per esempio oltre 10
+        // minuti dall'invio).
+        onLateError: (_) {
+          if (mounted) _showError(denied, Icons.error_outline_rounded);
+        },
+      );
+      if (!mounted) return;
+      if (impact != null) session.impactAdded = true;
+      if (note != null) session.noteAdded = true;
+      if (saved.queued) {
+        _showSnack(
+          'Salvato sul telefono: partirà quando torni online',
+          iconColor: AppColors.of(context).info,
+          icon: Icons.cloud_upload_outlined,
+        );
+      } else {
+        _showSnack(
+          impact != null ? 'Gravità aggiunta.' : 'Nota aggiunta.',
+          icon: Icons.check_circle_rounded,
+        );
+      }
+    } on FirebaseException catch (error) {
+      if (!mounted) return;
+      _showError(
+        error.code == 'permission-denied'
+            ? denied
+            : 'Non è stato possibile aggiungere il dettaglio. Riprova.',
+        Icons.error_outline_rounded,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showError(
+        'Non è stato possibile aggiungere il dettaglio. Riprova.',
+        Icons.error_outline_rounded,
+      );
+    }
+  }
+
+  /// «Annulla»: toglie la segnalazione appena inviata (e il file della foto,
+  /// se è già sul server). Senza conferma: è l'annullamento.
+  Future<void> _quickCancel() async {
+    final session = _quickReport;
+    if (session == null || !session.canCancel) return;
+    session.markCancelled();
+    _clearQuickReport();
+    try {
+      await _obstacleService!.remove(
+        session.id,
+        session.userId,
+        hasPhoto: false,
+        photoOnServer: session.photoMayBeOnServer,
+      );
+      if (!mounted) return;
+      _showSnack('Segnalazione annullata.', icon: Icons.undo_rounded);
+    } catch (_) {
+      if (!mounted) return;
+      _showError(
+        "Non è stato possibile annullare. Puoi eliminarla dalla scheda "
+        "dell'ostacolo.",
+        Icons.error_outline_rounded,
+      );
+    }
   }
 
   /// La posizione recente, se c'è, senza chiederne una nuova.
@@ -4252,7 +4508,10 @@ class _MapScreenState extends State<MapScreen>
       );
     }
 
-    if (_isNavigating || _arrivalPrompt != null || _voiceReport != null) {
+    if (_isNavigating ||
+        _arrivalPrompt != null ||
+        _voiceReport != null ||
+        _quickReport != null) {
       final alertObstacle = _isNavigating ? _routeAlertObstacle : null;
       final voiceReport = _voiceReport;
       final verify = _isNavigating ? _verifyPrompt : null;
@@ -4265,6 +4524,21 @@ class _MapScreenState extends State<MapScreen>
               onConfirm: () => _confirmVoiceReport(fromList: false),
               onChooseFromList: () => _confirmVoiceReport(fromList: true),
               onCancel: () => setState(() => _voiceReport = null),
+            )
+          : _quickReport != null
+          ? TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: AppMotion.of(context, AppMotion.standard),
+              curve: AppMotion.curve,
+              builder: (context, opacity, child) =>
+                  Opacity(opacity: opacity, child: child),
+              child: QuickReportCard(
+                session: _quickReport!,
+                onAddPhoto: _quickAddPhoto,
+                onAddImpact: _quickAddImpact,
+                onAddNote: _quickAddNote,
+                onCancel: _quickCancel,
+              ),
             )
           : _arrivalPrompt != null
           ? ArrivalEntranceCard(
@@ -4627,26 +4901,28 @@ class _MapScreenState extends State<MapScreen>
     ];
   }
 
-  Widget _buildMap(BuildContext context) {
+  /// Le tile della mappa (anche per la mappa piccola della scheda rapida).
+  TileLayer _tileLayer(BuildContext context) {
     final brightness = Theme.of(context).brightness;
+    return TileLayer(
+      urlTemplate: _mapTiles.templateFor(brightness),
+      userAgentPackageName: 'it.enactusunibs.freeway',
+      // Con le tile CARTO, sui telefoni ad alta densità quelle @2x.
+      retinaMode: _mapTiles.retinaFor(context),
+      maxNativeZoom: _mapTiles.maxNativeZoom,
+      maxZoom: _maxZoom,
+      // Annulla il download delle tile uscite dallo schermo: mappa più
+      // reattiva sul web e meno richieste ai server delle tile.
+      // Le tile salvate per il percorso si leggono dall'archivio, anche
+      // senza rete; le altre arrivano dalla rete annullando quelle uscite
+      // dallo schermo.
+      tileBuilder: _mapTiles.builderFor(brightness),
+      tileProvider: RouteTileProvider(_offlineRoute),
+    );
+  }
 
-    final layers = <Widget>[
-      TileLayer(
-        urlTemplate: _mapTiles.templateFor(brightness),
-        userAgentPackageName: 'it.enactusunibs.freeway',
-        // Con le tile CARTO, sui telefoni ad alta densità quelle @2x.
-        retinaMode: _mapTiles.retinaFor(context),
-        maxNativeZoom: _mapTiles.maxNativeZoom,
-        maxZoom: _maxZoom,
-        // Annulla il download delle tile uscite dallo schermo: mappa più
-        // reattiva sul web e meno richieste ai server delle tile.
-        // Le tile salvate per il percorso si leggono dall'archivio, anche
-        // senza rete; le altre arrivano dalla rete annullando quelle uscite
-        // dallo schermo.
-        tileBuilder: _mapTiles.builderFor(brightness),
-        tileProvider: RouteTileProvider(_offlineRoute),
-      ),
-    ];
+  Widget _buildMap(BuildContext context) {
+    final layers = <Widget>[_tileLayer(context)];
 
     if (_routes.isNotEmpty) {
       final polylines = <Polyline<Object>>[
