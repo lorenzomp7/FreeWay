@@ -370,16 +370,19 @@ void main() {
     expect(route.accessibilityScore, lessThan(100));
   });
 
-  test('una polilinea oltre 6000 caratteri non chiede trace_attributes',
+  test('un indirizzo oltre 8000 caratteri non chiede trace_attributes',
       () async {
-    // Un tracciato lungo con molte svolte: la polilinea supera 6000 caratteri.
+    // Un tracciato lungo con molte svolte: l'indirizzo supera 8000 caratteri.
     final long = [
       for (var i = 0; i < 2000; i++)
         LatLng(45.54 + (i.isEven ? 0.0004 : 0) + i * 0.00001, 10.22 + i * 0.0001),
     ];
+    final url = Uri.https(kValhallaHost, '/trace_attributes', {
+      'json': jsonEncode(RoutingService.valhallaTraceRequest(long)),
+    });
     expect(
-      RoutingService.encodePolyline(long, 6).length,
-      greaterThan(RoutingService.maxTracePolylineLength),
+      url.toString().length,
+      greaterThan(RoutingService.maxTraceUrlLength),
     );
     final calls = Calls();
     final route = (await service(

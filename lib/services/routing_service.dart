@@ -831,9 +831,9 @@ class RoutingService {
 
   // --- Valhalla -------------------------------------------------------------
 
-  /// Un percorso più lungo di questi caratteri (polilinea codificata) non si
-  /// chiede a `trace_attributes`: l'indirizzo del GET sarebbe troppo lungo.
-  static const int maxTracePolylineLength = 6000;
+  /// Un percorso il cui indirizzo del GET (già codificato) supera questi
+  /// caratteri non si chiede a `trace_attributes`: sarebbe troppo lungo.
+  static const int maxTraceUrlLength = 8000;
 
   /// Tempo massimo di tutte le richieste `trace_attributes` di un calcolo.
   static const Duration maxTraceTime = Duration(seconds: 8);
@@ -848,18 +848,15 @@ class RoutingService {
     for (final route in routes) {
       if (watch.elapsed > maxTraceTime) return;
       try {
-        final request = valhallaTraceRequest(route.points);
-        final encoded = request['encoded_polyline'] as String;
-        if (encoded.length > maxTracePolylineLength) continue;
+        final uri = Uri.https(
+          kValhallaHost,
+          '/trace_attributes',
+          {'json': jsonEncode(valhallaTraceRequest(route.points))},
+        );
+        if (uri.toString().length > maxTraceUrlLength) continue;
         await _sleep(const Duration(seconds: 1));
         final response = await _client
-            .get(
-              Uri.https(
-                kValhallaHost,
-                '/trace_attributes',
-                {'json': jsonEncode(request)},
-              ),
-            )
+            .get(uri)
             .timeout(const Duration(seconds: 6));
         if (response.statusCode != 200) continue;
         final data =
