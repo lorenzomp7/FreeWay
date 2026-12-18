@@ -219,6 +219,7 @@ class _QuickReportSheetState extends State<QuickReportSheet>
       button: true,
       label: '$type. Tocca per segnalare qui.',
       excludeSemantics: true,
+      onTap: () => _choose(type),
       child: Material(
         key: ValueKey('tipo-$index'),
         color: colors.surfaceMuted,
@@ -233,16 +234,20 @@ class _QuickReportSheetState extends State<QuickReportSheet>
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(obstacleIconOf(type), size: 40, color: colors.textPrimary),
+                  Icon(
+                    obstacleIconOf(type),
+                    size: 40,
+                    color: colors.textPrimary,
+                  ),
                   const SizedBox(height: 6),
                   Text(
                     type,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: colors.textPrimary,
-                    ),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelLarge?.copyWith(color: colors.textPrimary),
                   ),
                 ],
               ),
@@ -334,65 +339,81 @@ class _QuickReportSheetState extends State<QuickReportSheet>
       key: const ValueKey('passo-tipi'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        SheetHeader(
-          title: _photo == null ? 'Segnala un ostacolo' : 'Che ostacolo è?',
-          subtitle: 'Tocca il tipo che vedi qui.',
-          icon: Icons.report_problem_outlined,
-        ),
+        // Tutto scorre insieme (intestazione e pulsanti compresi): con testo
+        // grande su schermo stretto niente sfora.
         Flexible(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            children: [
-              _photoStart(context, colors),
-              Semantics(
-                container: true,
-                label: 'Tipi più segnalati in questa zona',
-                child: Column(children: rows),
-              ),
-              Semantics(
-                button: true,
-                label: 'Altri tipi di ostacolo',
-                excludeSemantics: true,
-                child: Material(
-                  color: colors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SheetHeader(
+                  title: _photo == null
+                      ? 'Segnala un ostacolo'
+                      : 'Che ostacolo è?',
+                  subtitle: 'Tocca il tipo che vedi qui.',
+                  icon: Icons.report_problem_outlined,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: _photoStart(context, colors),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Semantics(
+                    container: true,
+                    label: 'Tipi più segnalati in questa zona',
+                    child: Column(children: rows),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Semantics(
+                    button: true,
+                    label: 'Altri tipi di ostacolo',
+                    excludeSemantics: true,
                     onTap: () => _go(_Step.others),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 56),
-                      child: Center(
-                        child: Text(
-                          'Altro',
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(color: colors.textPrimary),
+                    child: Material(
+                      color: colors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => _go(_Step.others),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 56),
+                          child: Center(
+                            child: Text(
+                              'Altro',
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(color: colors.textPrimary),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-          child: Row(
-            children: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  widget.onFullDetails();
-                },
-                child: const Text('Tutti i dettagli'),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Annulla'),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          widget.onFullDetails();
+                        },
+                        child: const Text('Tutti i dettagli'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Annulla'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -445,95 +466,108 @@ class _QuickReportSheetState extends State<QuickReportSheet>
       key: const ValueKey('passo-punto'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        SheetHeader(
-          title: 'Controlla il punto',
-          subtitle: _type ?? '',
-          icon: Icons.place_outlined,
-        ),
         Flexible(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Semantics(
-                  container: true,
-                  label:
-                      'Mappa del punto da segnalare. Trascina la mappa o usa '
-                      'le frecce per correggerlo, poi tocca Conferma.',
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: SizedBox(
-                      key: const ValueKey('mappa-punto'),
-                      height: _mapHeight,
-                      child: Stack(
-                        children: [
-                          FlutterMap(
-                            mapController: _map,
-                            options: MapOptions(
-                              initialCenter: widget.point,
-                              initialZoom: 18,
-                              maxZoom: 19,
-                              interactionOptions: const InteractionOptions(
-                                flags:
-                                    InteractiveFlag.drag |
-                                    InteractiveFlag.pinchZoom |
-                                    InteractiveFlag.doubleTapZoom,
-                              ),
-                            ),
-                            children: [?widget.tileLayer],
-                          ),
-                          // Segnaposto fisso: la punta è al centro della mappa.
-                          Center(
-                            child: ExcludeSemantics(
-                              child: IgnorePointer(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 40),
-                                  child: Icon(
-                                    Icons.location_on_rounded,
-                                    size: 40,
-                                    color: AppPalette.primary,
-                                    shadows: const [
-                                      Shadow(blurRadius: 4, color: Colors.black38),
-                                    ],
+                SheetHeader(
+                  title: 'Controlla il punto',
+                  subtitle: _type ?? '',
+                  icon: Icons.place_outlined,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Semantics(
+                        container: true,
+                        label:
+                            'Mappa del punto da segnalare. Trascina la mappa o usa '
+                            'le frecce per correggerlo, poi tocca Conferma.',
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: SizedBox(
+                            key: const ValueKey('mappa-punto'),
+                            height: _mapHeight,
+                            child: Stack(
+                              children: [
+                                FlutterMap(
+                                  mapController: _map,
+                                  options: MapOptions(
+                                    initialCenter: widget.point,
+                                    initialZoom: 18,
+                                    maxZoom: 19,
+                                    interactionOptions:
+                                        const InteractionOptions(
+                                          flags:
+                                              InteractiveFlag.drag |
+                                              InteractiveFlag.pinchZoom |
+                                              InteractiveFlag.doubleTapZoom,
+                                        ),
+                                  ),
+                                  children: [?widget.tileLayer],
+                                ),
+                                // Segnaposto fisso: la punta è al centro della mappa.
+                                Center(
+                                  child: ExcludeSemantics(
+                                    child: IgnorePointer(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 40,
+                                        ),
+                                        child: Icon(
+                                          Icons.location_on_rounded,
+                                          size: 40,
+                                          color: AppPalette.primary,
+                                          shadows: const [
+                                            Shadow(
+                                              blurRadius: 4,
+                                              color: Colors.black38,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Trascina la mappa per spostare il punto.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.textTertiary,
+                        ),
+                      ),
+                      if (widget.showPanArrows)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Center(
+                            child: MapPanPad(compact: true, onPan: _pan),
+                          ),
+                        ),
+                      if (_sendFailed)
+                        Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              'La segnalazione non è stata inviata. '
+                              'Riprova oppure annulla.',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: colors.danger,
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Trascina la mappa per spostare il punto.',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textTertiary,
-                  ),
-                ),
-                if (widget.showPanArrows)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Center(
-                      child: MapPanPad(compact: true, onPan: _pan),
-                    ),
-                  ),
-                if (_sendFailed)
-                  Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        'La segnalazione non è stata inviata. '
-                        'Riprova oppure annulla.',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colors.danger,
                         ),
-                      ),
-                    ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -562,6 +596,8 @@ class _QuickReportSheetState extends State<QuickReportSheet>
                       : 'Conferma il punto e invia la segnalazione',
                   excludeSemantics: true,
                   button: true,
+                  enabled: !_sending,
+                  onTap: _sending ? null : _confirm,
                   child: FilledButton.icon(
                     onPressed: _sending ? null : _confirm,
                     icon: Icon(

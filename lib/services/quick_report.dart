@@ -35,6 +35,14 @@ class QuickReportSession {
   bool impactAdded = false;
   bool noteAdded = false;
 
+  /// Un'operazione (foto, gravità o nota) è in corso: le altre azioni
+  /// dell'avviso restano spente finché non finisce.
+  bool busy = false;
+
+  /// La foto è partita (o sta partendo) verso il server: da qui «Annulla»
+  /// deve chiedere di cancellare anche il file.
+  bool photoUploadStarted = false;
+
   bool _cancelled = false;
   Duration _used = Duration.zero;
   DateTime? _resumedAt;
@@ -69,13 +77,14 @@ class QuickReportSession {
 
   bool get _open => !cancelled && !expired;
 
-  bool get canAddPhoto => _open && !photoInDraft && !photoAdded;
-  bool get canAddImpact => _open && !impactAdded;
-  bool get canAddNote => _open && !noteAdded;
+  bool get canAddPhoto => _open && !busy && !photoInDraft && !photoAdded;
+  bool get canAddImpact => _open && !busy && !impactAdded;
+  bool get canAddNote => _open && !busy && !noteAdded;
   bool get canCancel => _open;
 
   /// Una foto può essere già sul server (da cancellare con la segnalazione).
-  bool get photoMayBeOnServer => photoInDraft || photoAdded;
+  bool get photoMayBeOnServer =>
+      photoInDraft || photoAdded || photoUploadStarted;
 
   void markCancelled() => _cancelled = true;
 }

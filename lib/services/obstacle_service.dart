@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:latlong2/latlong.dart';
 
 import '../models/obstacle.dart';
@@ -259,8 +260,10 @@ class ObstacleService {
   /// spazio, al massimo [kNoteMaxLength] caratteri; vuota → `null`.
   static String? cleanNote(String raw) {
     var text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (text.length > kNoteMaxLength) {
-      text = text.substring(0, kNoteMaxLength).trim();
+    // Per caratteri visibili, non per unità UTF-16: un'emoji non si spezza.
+    final chars = text.characters;
+    if (chars.length > kNoteMaxLength) {
+      text = chars.take(kNoteMaxLength).toString().trim();
     }
     return text.isEmpty ? null : text;
   }

@@ -1,5 +1,6 @@
 // Avviso di 30 secondi dopo l'invio rapido e le sue piccole schede.
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/obstacle.dart';
 import 'package:freeway/services/quick_report.dart';
@@ -217,6 +218,62 @@ void main() {
       await tester.tap(find.text('Salva'));
       await tester.pumpAndSettle();
       expect(result, 'Gradino alto');
+    });
+  });
+
+  group('lettore di schermo: azione di tocco', () {
+    bool hasTap(WidgetTester tester, String label) => tester
+        .getSemantics(find.bySemanticsLabel(label))
+        .getSemanticsData()
+        .hasAction(SemanticsAction.tap);
+
+    testWidgets(
+      'le tre «Aggiungi…» e «Annulla» si toccano e chiamano le azioni',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await show(tester, session());
+        for (final label in [
+          'Aggiungi una foto alla segnalazione',
+          'Aggiungi la gravità alla segnalazione',
+          'Aggiungi una nota alla segnalazione',
+          'Annulla la segnalazione appena inviata',
+        ]) {
+          expect(hasTap(tester, label), isTrue, reason: label);
+          tester.semantics.tap(find.semantics.byLabel(label));
+        }
+        expect(calls, ['foto', 'gravità', 'nota', 'annulla']);
+        handle.dispose();
+      },
+    );
+
+    testWidgets('«Annulla» spento: nessuna azione di tocco', (tester) async {
+      final handle = tester.ensureSemantics();
+      final s = session()..markCancelled();
+      await show(tester, s);
+      expect(hasTap(tester, 'Annulla la segnalazione appena inviata'), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('con un\'operazione in corso tutte le azioni sono spente', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final s = session()..busy = true;
+      await show(tester, s);
+      expect(hasTap(tester, 'Aggiungi una foto alla segnalazione'), isFalse);
+      expect(hasTap(tester, 'Aggiungi la gravità alla segnalazione'), isFalse);
+      expect(hasTap(tester, 'Aggiungi una nota alla segnalazione'), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('in coda «Aggiungi foto» non ha azione di tocco', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(tester, session(queued: true));
+      expect(hasTap(tester, 'Aggiungi una foto alla segnalazione'), isFalse);
+      expect(hasTap(tester, 'Aggiungi la gravità alla segnalazione'), isTrue);
+      handle.dispose();
     });
   });
 }

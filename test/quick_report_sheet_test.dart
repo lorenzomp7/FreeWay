@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/quick_report_types.dart';
 import 'package:freeway/widgets/obstacle_sheets.dart';
@@ -54,7 +55,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: reduceMotion),
           child: child!,
         ),
         home: Builder(
@@ -120,9 +123,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Controlla il punto'), findsOneWidget);
     expect(find.text('Conferma'), findsOneWidget);
-    expect(find.text('Trascina la mappa per spostare il punto.'), findsOneWidget);
-    expect(find.bySemanticsLabel('Conferma il punto e invia la segnalazione'),
-        findsOneWidget);
+    expect(
+      find.text('Trascina la mappa per spostare il punto.'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Conferma il punto e invia la segnalazione'),
+      findsOneWidget,
+    );
     expect(
       find.bySemanticsLabel(
         'Mappa del punto da segnalare. Trascina la mappa o usa le frecce per '
@@ -154,7 +162,10 @@ void main() {
     await open(tester);
     await tester.tap(find.text(first));
     await tester.pumpAndSettle();
-    await tester.drag(find.byKey(const ValueKey('mappa-punto')), const Offset(0, 60));
+    await tester.drag(
+      find.byKey(const ValueKey('mappa-punto')),
+      const Offset(0, 60),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Conferma'));
     await tester.pumpAndSettle();
@@ -298,5 +309,72 @@ void main() {
     await tester.pump();
     expect(find.text('Controlla il punto'), findsOneWidget);
     expect(find.text('Inizia con una foto'), findsNothing);
+  });
+
+  group('lettore di schermo: ogni riquadro ha l\'azione di tocco', () {
+    bool hasTap(WidgetTester tester, Finder finder) => tester
+        .getSemantics(finder)
+        .getSemanticsData()
+        .hasAction(SemanticsAction.tap);
+
+    testWidgets('riquadri dei tipi e «Altro»', (tester) async {
+      final handle = tester.ensureSemantics();
+      await open(tester);
+      expect(hasTap(tester, tile(first)), isTrue);
+      expect(
+        hasTap(tester, find.bySemanticsLabel('Altri tipi di ostacolo')),
+        isTrue,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('l\'azione di tocco sui tipi porta alla mappa', (tester) async {
+      final handle = tester.ensureSemantics();
+      await open(tester);
+      tester.semantics.tap(
+        find.semantics.byLabel('$first. Tocca per segnalare qui.'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Conferma'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('«Conferma»: tocco attivo, poi spento durante l\'invio', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final gate = Completer<bool>();
+      await open(tester, onSubmit: (_, _) => gate.future);
+      await tester.tap(tile(first));
+      await tester.pumpAndSettle();
+      const ready = 'Conferma il punto e invia la segnalazione';
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(ready)),
+        matchesSemantics(
+          label: ready,
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+          isLiveRegion: true,
+        ),
+      );
+      await tester.tap(find.text('Conferma'));
+      await tester.pump();
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Invio in corso')),
+        matchesSemantics(
+          label: 'Invio in corso',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: false,
+          hasTapAction: false,
+          isLiveRegion: true,
+        ),
+      );
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      handle.dispose();
+    });
   });
 }

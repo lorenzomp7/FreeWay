@@ -44,6 +44,7 @@ import '../services/obstacle_reliability.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
 import '../services/quick_report.dart';
+import '../services/quick_report_flow.dart';
 import '../services/quick_report_types.dart';
 import '../services/camera_motion.dart';
 import '../services/two_finger_tap.dart';
@@ -372,7 +373,8 @@ class _MapScreenState extends State<MapScreen>
 
   /// Segnalazione rapida appena inviata: per 30 secondi si può aggiungere una
   /// foto, la gravità o una nota, oppure annullarla.
-  QuickReportSession? _quickReport;
+  QuickReportFlow? _quickFlow;
+  QuickReportSession? get _quickReport => _quickFlow?.session;
   Timer? _quickTimer;
 
   /// Ostacolo su cui si sta chiedendo "C'è ancora?" durante la navigazione.
@@ -504,11 +506,7 @@ class _MapScreenState extends State<MapScreen>
         _allObstacles = obstacles;
         _obstaclesLoaded = true;
         // La segnalazione rapida in coda è stata confermata dal server.
-        final quick = _quickReport;
-        if (quick != null && quick.queued) {
-          final doc = obstacles.where((o) => o.id == quick.id).firstOrNull;
-          if (doc != null && !doc.pending) quick.queued = false;
-        }
+        _quickFlow?.onObstacles(obstacles);
       });
       _checkNewObstaclesOnRoute(active);
       _announceNewThanks(obstacles);
@@ -2603,8 +2601,10 @@ class _MapScreenState extends State<MapScreen>
     final before = _myContributions();
     final SaveWait saved;
     // Scelto prima di salvare: serve ad «Annulla» e a fermare la foto.
-    final id = quick ? _obstacleService!.newReportId() : null;
-    QuickReportSession? session;
+    final flow = quick
+        ? QuickReportFlow(id: _obstacleService!.newReportId())
+        : null;
+    final id = flow?.id;
     try {
       // C'è un utente, quindi c'è anche il servizio dati. Senza rete la
       // conferma non arriva: dopo ObstacleService.confirmTimeout la
@@ -2618,7 +2618,7 @@ class _MapScreenState extends State<MapScreen>
         remote: remote,
         id: id,
         // Dopo «Annulla» la foto non parte.
-        skipPhoto: quick ? () => session?.cancelled ?? false : null,
+        skipPhoto: flow == null ? null : () => flow.skipPhoto,
         onLateError: (error) {
           if (!mounted) return;
           _showError(
@@ -2660,59 +2660,51 @@ class _MapScreenState extends State<MapScreen>
       return false;
     }
     if (!mounted) return true;
-    if (quick && id != null) {
-      session = QuickReportSession(
-        id: id,
+    if (flow != null) {
+      flow.begin(
         type: type,
         point: point,
         userId: userId,
         photoInDraft: draft.photo != null,
         queued: saved.queued,
       );
-      setState(() => _quickReport = session);
+      setState(() => _quickFlow = flow);
       _startQuickTimer();
     }
-    if (saved.queued) {
-      _showSnack(
-        draft.photo == null
-            ? 'Segnalazione salvata sul telefono: verrà inviata quando torni '
-                  'online'
-            : 'Segnalazione salvata sul telefono: verrà inviata quando torni '
-                  'online (la foto, solo con l\'app aperta)',
-        iconColor: AppColors.of(context).info,
-        icon: Icons.cloud_upload_outlined,
-      );
-      return true;
-    }
-    final photoProblem = saved.photoProblem;
-    if (photoProblem != null) {
-      _showThanks(
-        'Ostacolo segnalato, ma la foto non è stata salvata. Motivo: '
-        '$photoProblem. Grazie per il contributo!',
-        before,
-        iconColor: AppColors.of(context).warning,
-        icon: Icons.no_photography_outlined,
-      );
-      return true;
-    }
-    if (remote) {
-      _showThanks(
-        _lastVoteLocated
-            ? 'Ostacolo segnalato. Eri lontano dal punto scelto: resterà '
-                  '"Segnalata da remoto" finché qualcuno non la conferma sul '
-                  'posto.'
-            : 'Ostacolo segnalato. Senza posizione la segnalazione vale da '
-                  'lontano: resterà "Segnalata da remoto" finché qualcuno non '
-                  'la conferma sul posto.',
-        before,
-        iconColor: AppColors.of(context).info,
-        icon: Icons.info_outline_rounded,
-      );
-      return true;
-    }
-    // Nella scheda rapida lo dice già l'avviso «Segnalazione inviata».
-    if (!quick) {
-      _showThanks('Ostacolo segnalato. Grazie per il contributo!', before);
+    final message = QuickReportFlow.submitMessage(
+      quick: quick,
+      queued: saved.queued,
+      hasPhoto: draft.photo != null,
+      photoProblem: saved.photoProblem,
+      remote: remote,
+      located: _lastVoteLocated,
+    );
+    switch (message.kind) {
+      case SubmitKind.queued:
+        _showSnack(
+          message.text!,
+          iconColor: AppColors.of(context).info,
+          icon: Icons.cloud_upload_outlined,
+        );
+      case SubmitKind.photoProblem:
+        _showThanks(
+          message.text!,
+          before,
+          iconColor: AppColors.of(context).warning,
+          icon: Icons.no_photography_outlined,
+        );
+      case SubmitKind.remote:
+        _showThanks(
+          message.text!,
+          before,
+          iconColor: AppColors.of(context).info,
+          icon: Icons.info_outline_rounded,
+        );
+      case SubmitKind.thanks:
+        _showThanks(message.text!, before);
+      case SubmitKind.none:
+        // Lo dice l'avviso; resta solo il premio delle tappe, se c'è.
+        _showThanks('', before, milestoneOnly: true);
     }
     return true;
   }
@@ -2727,9 +2719,9 @@ class _MapScreenState extends State<MapScreen>
         timer.cancel();
         return;
       }
-      if (session.expired) {
+      if (_quickFlow?.tick() == QuickTick.close) {
         timer.cancel();
-        setState(() => _quickReport = null);
+        setState(() => _quickFlow = null);
         return;
       }
       setState(() {});
@@ -2739,15 +2731,18 @@ class _MapScreenState extends State<MapScreen>
   /// Chiude l'avviso senza annullare la segnalazione.
   void _clearQuickReport() {
     _quickTimer?.cancel();
-    if (mounted) setState(() => _quickReport = null);
+    if (mounted) setState(() => _quickFlow = null);
   }
 
   /// «Aggiungi foto»: lista di controllo, fotocamera o galleria, poi la foto
   /// parte verso il server delle foto. Il tempo si ferma finché si sceglie.
   Future<void> _quickAddPhoto() async {
-    final session = _quickReport;
-    if (session == null || !session.canAddPhoto || session.queued) return;
-    session.pause();
+    final flow = _quickFlow;
+    if (flow == null ||
+        !flow.beginOperation((s) => s.canAddPhoto && !s.queued)) {
+      return;
+    }
+    setState(() {});
     try {
       if (!await photoChecklistGate(context) || !mounted) return;
       final source = await showPhotoSourceSheet(context);
@@ -2774,7 +2769,9 @@ class _MapScreenState extends State<MapScreen>
       }
       final String? problem;
       try {
-        problem = await _obstacleService!.attachPhoto(session.id, bytes);
+        // Da qui la foto potrebbe stare sul server: «Annulla» la cancella.
+        flow.photoUploadStarted();
+        problem = await _obstacleService!.attachPhoto(flow.id, bytes);
       } on ArgumentError catch (error) {
         if (mounted) {
           _showError('${error.message}', Icons.error_outline_rounded);
@@ -2783,52 +2780,57 @@ class _MapScreenState extends State<MapScreen>
       }
       if (!mounted) return;
       if (problem == null) {
-        session.photoAdded = true;
-        _showSnack('Foto aggiunta.', icon: Icons.check_circle_rounded);
-      } else {
+        // Se intanto è stata annullata non si dice «Foto aggiunta».
+        if (flow.photoUploaded()) {
+          _showSnack('Foto aggiunta.', icon: Icons.check_circle_rounded);
+        }
+      } else if (!flow.skipPhoto) {
         _showError(
           'La foto non è stata salvata. Motivo: $problem',
           Icons.no_photography_outlined,
         );
       }
     } finally {
-      session.resume();
+      flow.endOperation();
       if (mounted) setState(() {});
     }
   }
 
   /// «Aggiungi gravità»: la scheda «Si passa?» e poi un solo `update`.
   Future<void> _quickAddImpact() async {
-    final session = _quickReport;
-    if (session == null || !session.canAddImpact) return;
-    session.pause();
+    final flow = _quickFlow;
+    if (flow == null || !flow.beginOperation((s) => s.canAddImpact)) return;
+    setState(() {});
     try {
-      final impact = await showQuickImpactSheet(context, session.type);
+      final impact = await showQuickImpactSheet(context, flow.session!.type);
       if (impact == null || !mounted) return;
-      await _saveQuickDetails(session, impact: impact);
+      await _saveQuickDetails(flow, impact: impact);
     } finally {
-      session.resume();
+      flow.endOperation();
       if (mounted) setState(() {});
     }
   }
 
   /// «Aggiungi nota»: la scheda con il campo e poi un solo `update`.
   Future<void> _quickAddNote() async {
-    final session = _quickReport;
-    if (session == null || !session.canAddNote) return;
-    session.pause();
+    final flow = _quickFlow;
+    if (flow == null || !flow.beginOperation((s) => s.canAddNote)) return;
+    setState(() {});
     try {
       final note = await showQuickNoteSheet(context);
       if (note == null || !mounted) return;
-      await _saveQuickDetails(session, note: note);
+      await _saveQuickDetails(flow, note: note);
     } finally {
-      session.resume();
+      flow.endOperation();
       if (mounted) setState(() {});
     }
   }
 
+  /// Salva gravità o nota. Chi chiama ha già segnato l'operazione «in corso»
+  /// (`beginOperation`), quindi fino alla fine le azioni dell'avviso sono
+  /// spente e un secondo tocco non manda un secondo `update`.
   Future<void> _saveQuickDetails(
-    QuickReportSession session, {
+    QuickReportFlow flow, {
     ObstacleImpact? impact,
     String? note,
   }) async {
@@ -2837,7 +2839,7 @@ class _MapScreenState extends State<MapScreen>
         'segnalazione.';
     try {
       final saved = await _obstacleService!.addDetails(
-        session.id,
+        flow.id,
         impact: impact,
         note: note,
         // Le regole la rifiutano quando torna la rete (per esempio oltre 10
@@ -2847,8 +2849,10 @@ class _MapScreenState extends State<MapScreen>
         },
       );
       if (!mounted) return;
-      if (impact != null) session.impactAdded = true;
-      if (note != null) session.noteAdded = true;
+      // Una nota che, pulita, è vuota non è stata scritta.
+      final noteSaved = note != null && ObstacleService.cleanNote(note) != null;
+      if (impact == null && !noteSaved) return;
+      flow.detailsSaved(impact: impact != null, noteSaved: noteSaved);
       if (saved.queued) {
         _showSnack(
           'Salvato sul telefono: partirà quando torni online',
@@ -2879,27 +2883,32 @@ class _MapScreenState extends State<MapScreen>
   }
 
   /// «Annulla»: toglie la segnalazione appena inviata (e il file della foto,
-  /// se è già sul server). Senza conferma: è l'annullamento.
+  /// se può essere già sul server). Senza conferma: è l'annullamento. Senza
+  /// rete dopo 5 secondi dice che si applica quando si torna online (la
+  /// cancellazione resta in coda sul telefono).
   Future<void> _quickCancel() async {
-    final session = _quickReport;
-    if (session == null || !session.canCancel) return;
-    session.markCancelled();
+    final flow = _quickFlow;
+    final plan = flow?.cancel();
+    if (plan == null) return;
     _clearQuickReport();
-    try {
-      await _obstacleService!.remove(
-        session.id,
-        session.userId,
+    final outcome = await QuickReportFlow.runCancel(
+      () => _obstacleService!.remove(
+        plan.id,
+        plan.userId,
         hasPhoto: false,
-        photoOnServer: session.photoMayBeOnServer,
-      );
-      if (!mounted) return;
-      _showSnack('Segnalazione annullata.', icon: Icons.undo_rounded);
-    } catch (_) {
-      if (!mounted) return;
-      _showError(
-        "Non è stato possibile annullare. Puoi eliminarla dalla scheda "
-        "dell'ostacolo.",
-        Icons.error_outline_rounded,
+        photoOnServer: plan.photoOnServer,
+      ),
+    );
+    if (!mounted) return;
+    final text = QuickReportFlow.cancelText(outcome);
+    if (outcome == CancelOutcome.failed) {
+      _showError(text, Icons.error_outline_rounded);
+    } else {
+      _showSnack(
+        text,
+        icon: outcome == CancelOutcome.queued
+            ? Icons.cloud_upload_outlined
+            : Icons.undo_rounded,
       );
     }
   }
@@ -3109,14 +3118,22 @@ class _MapScreenState extends State<MapScreen>
     Contributions? before, {
     Color? iconColor,
     IconData? icon,
+    bool milestoneOnly = false,
   }) {
     final after = _myContributions();
     final reward = before == null || after == null
         ? null
         : ContributionReward.between(before, after);
+    // Nel flusso rapido l'avviso sostituisce «grazie» e punti: resta solo il
+    // premio di una nuova tappa (livello o badge).
+    if (milestoneOnly && !(reward?.isMilestone ?? false)) return;
     final extra = reward?.message ?? '';
     _showSnack(
-      extra.isEmpty ? message : '$message $extra',
+      extra.isEmpty
+          ? message
+          : message.isEmpty
+          ? extra
+          : '$message $extra',
       iconColor: iconColor ?? AppColors.of(context).success,
       icon:
           icon ??

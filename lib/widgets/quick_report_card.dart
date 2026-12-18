@@ -54,6 +54,7 @@ class QuickReportCard extends StatelessWidget {
         label: semantics,
         excludeSemantics: true,
         enabled: onPressed != null,
+        onTap: onPressed,
         child: OutlinedButton.icon(
           onPressed: onPressed,
           icon: Icon(icon, size: 18),
@@ -93,6 +94,8 @@ class QuickReportCard extends StatelessWidget {
         button: true,
         label: 'Annulla la segnalazione appena inviata',
         excludeSemantics: true,
+        enabled: session.canCancel,
+        onTap: session.canCancel ? onCancel : null,
         child: TextButton.icon(
           onPressed: session.canCancel ? onCancel : null,
           icon: const Icon(Icons.undo_rounded, size: 18),

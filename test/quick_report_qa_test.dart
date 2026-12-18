@@ -252,10 +252,6 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // BUG noto (QA): la riga «Tutti i dettagli» / «Annulla» (riga 381 di
-    // quick_report_sheet.dart) non va a capo e la colonna non scorre: con il
-    // testo al 200% su 320 px sfora a destra e in basso. Si riattiva quando è
-    // corretto.
     testWidgets('320 px con testo al 200%: griglia e mappa senza overflow', (
       tester,
     ) async {
@@ -266,6 +262,9 @@ void main() {
         size: const Size(320, 568),
       );
       expect(tester.takeException(), isNull);
+      // La scheda scorre: si porta il riquadro in vista, come farebbe chi tocca.
+      await tester.ensureVisible(find.text(kQuickTypeDefaults.first));
+      await tester.pumpAndSettle();
       await tester.tap(
         find.bySemanticsLabel(
           '${kQuickTypeDefaults.first}. Tocca per segnalare qui.',
@@ -274,7 +273,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Conferma'), findsOneWidget);
-    }, skip: true);
+    });
 
     testWidgets('doppia pressione su Conferma: un solo invio', (tester) async {
       final sent = <LatLng>[];

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/services/obstacle_service.dart';
 import 'package:freeway/services/photo_privacy.dart';
@@ -465,6 +466,18 @@ void main() {
       final long = 'a' * 250;
       expect(ObstacleService.cleanNote(long), hasLength(200));
       expect(ObstacleService.kNoteMaxLength, 200);
+    });
+
+    test('con emoji conta i caratteri visibili e non spezza le emoji', () {
+      // 150 emoji da 2 unità UTF-16 (300 unità) + 100 lettere: 250 caratteri.
+      final text = '\u{1F6A7}' * 150 + 'a' * 100;
+      final clean = ObstacleService.cleanNote(text)!;
+      expect(clean.characters.length, 200);
+      expect(clean, '\u{1F6A7}' * 150 + 'a' * 50);
+      // Emoji composta (famiglia, 11 unità UTF-16): resta intera.
+      final family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+      final composed = ObstacleService.cleanNote('${'a' * 199}$family' 'bbb')!;
+      expect(composed, 'a' * 199 + family);
     });
 
     test('vuota o solo spazi: null', () {

@@ -160,7 +160,9 @@ await bad('impact numerico rifiutato', report('alice', { impact: 1 }));
 await bad('impact null rifiutato', report('alice', { impact: null }));
 await check('autrice non cambia impact', assertFails(updateDoc(doc(alice, 'segnalazioni/imp1'), { impact: 'rallenta' })));
 await check('altri non cambiano impact', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { impact: 'rallenta' })));
-await check('impact aggiunto dopo rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { impact: 'blocca' })));
+// Un altro utente (non l'autore) non può aggiungere impact a una segnalazione esistente.
+// Il caso dell'autore (aggiunta entro 10 minuti, mai cambiata dopo) è in «validOwnDetails» più sotto.
+await check('impact aggiunto da chi non è l\'autore rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/a9'), { impact: 'blocca' })));
 await check('voto insieme a impact rifiutato', assertFails(updateDoc(doc(guest, 'segnalazioni/imp1'), { passNoBy: arrayUnion('guest1'), lastPassVoteAt: serverTimestamp(), impact: 'rallenta' })));
 await fresh();
 await check('foto con impact accettata', assertSucceeds(addWithPhoto(alice, 'alice', 'imp3', { reportData: report('alice', { hasPhoto: true, impact: 'blocca' }) })));
