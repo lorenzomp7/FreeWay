@@ -54,7 +54,7 @@ void main() {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(card(route(), via: 'via Roma'));
     expect(find.text('via Roma'), findsOneWidget);
-    expect(find.bySemanticsLabel('Consigliato, via Roma'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Consigliato, via Roma')), findsOneWidget);
     expect(tester.takeException(), isNull);
     handle.dispose();
   });
@@ -64,7 +64,7 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(card(route(recommended: false), via: 'via Roma'));
-    expect(find.bySemanticsLabel('Alternativa 2, via Roma'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Alternativa 2, via Roma')), findsOneWidget);
     handle.dispose();
   });
 

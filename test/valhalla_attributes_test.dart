@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/route_option.dart';
+import 'package:freeway/services/route_cost.dart';
 import 'package:freeway/services/route_warnings.dart';
 import 'package:freeway/services/routing_service.dart';
 import 'package:freeway/services/valhalla_attributes.dart';
