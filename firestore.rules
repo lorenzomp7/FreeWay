@@ -33,7 +33,8 @@ service cloud.firestore {
     // facoltativa perché le versioni precedenti non la salvavano. Con
     // hasPhoto la foto va salvata nella stessa scrittura. impact è la
     // risposta facoltativa di chi segnala a «Si passa?» ('blocca' o
-    // 'rallenta'); non si può cambiare dopo. remote (solo true) vuol dire
+    // 'rallenta'); dopo si aggiunge solo una volta, vedi validOwnDetails.
+    // remote (solo true) vuol dire
     // che chi segnalava era lontano dal punto: l'app mostra «Segnalata da
     // remoto» finché qualcuno non la conferma sul posto.
     function validReport(data, reportId) {
@@ -399,6 +400,23 @@ service cloud.firestore {
         && after.foto.altezza is int && after.foto.altezza > 0 && after.foto.altezza <= 10000;
     }
 
+    // L'autore aggiunge una volta, entro 10 minuti dall'invio, la gravità
+    // ('blocca' o 'rallenta') e/o una nota di 1-200 caratteri. Dieci minuti e
+    // non 30 secondi: senza rete creazione e modifica possono arrivare insieme
+    // più tardi. Niente altro cambia nella stessa scrittura.
+    function validOwnDetails() {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      let after = request.resource.data;
+      return keys.hasOnly(['impact', 'nota'])
+        && resource.data.userId == request.auth.uid
+        && request.time < resource.data.timestamp + duration.value(10, 'm')
+        && (!keys.hasAny(['impact'])
+          || (!('impact' in resource.data) && after.impact in ['blocca', 'rallenta']))
+        && (!keys.hasAny(['nota'])
+          || (!('nota' in resource.data) && after.nota is string
+            && after.nota.size() > 0 && after.nota.size() <= 200));
+    }
+
     // --- Modifiche di una segnalazione -------------------------------------
     // Ogni scrittura si controlla con una sola famiglia di regole, scelta
     // dai campi che cambia: così la verifica resta breve (Firestore valuta
@@ -422,8 +440,9 @@ service cloud.firestore {
         : (keys.hasAny(['photoFlaggedBy', 'photoFlagRegistered', 'photoHidden'])
           ? validPhotoChange(reportId)
         : (keys.hasAny(['unreliableBy']) ? validUnreliableChange(reportId)
+        : (keys.hasAny(['impact', 'nota']) ? validOwnDetails()
         : (keys.size() == 0 ? isAdmin()
-        : (keys.size() == 1 && validWithdrawal(keys))))))))))));
+        : (keys.size() == 1 && validWithdrawal(keys)))))))))))));
     }
 
     // Voto da remoto: conferma, «non c'è più» o «si passa?».

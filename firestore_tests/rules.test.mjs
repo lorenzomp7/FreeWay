@@ -1,6 +1,6 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { doc, setDoc, getDoc, deleteDoc, collection, getDocs, updateDoc, serverTimestamp, Timestamp, arrayUnion, arrayRemove, writeBatch, query, where } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteDoc, collection, getDocs, updateDoc, serverTimestamp, Timestamp, arrayUnion, arrayRemove, deleteField, writeBatch, query, where } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-freeway',
@@ -487,6 +487,38 @@ await check('foto nuova non si crea insieme alla segnalazione', (async () => { a
 // Foto vecchie in foto/{id}: invariate.
 await check('foto vecchia: la segnalazione con foto/{id} resta accettata', (async () => { await fresh(); await assertSucceeds(addWithPhoto(alice, 'alice', 'old1')); })());
 await check('foto vecchia: si legge ancora', assertSucceeds(getDoc(doc(anon, 'foto/old1'))));
+
+// Gravità e nota aggiunte dall'autore dopo l'invio: una volta, entro 10 minuti.
+const details = (db, id, data) => updateDoc(doc(db, 'segnalazioni/' + id), data);
+const dt = ctx('dt', 'password');
+const dt2 = ctx('dt2', 'password');
+const longAgo = () => Timestamp.fromMillis(Date.now() - 11 * 60 * 1000);
+for (const id of ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8', 'd9', 'd10', 'd11', 'd12']) await seed(id, base('dt'));
+await seed('d_impact', base('dt', { impact: 'rallenta' }));
+await seed('d_nota', base('dt', { nota: 'Prima nota' }));
+await seed('d_old', base('dt', { timestamp: longAgo() }));
+await check('l\'autore aggiunge la gravità a una segnalazione senza', assertSucceeds(details(dt, 'd1', { impact: 'blocca' })));
+await check('la gravità aggiunta si legge', expectField('d1', 'impact', 'blocca'));
+await check('l\'autore aggiunge una nota di 200 caratteri', assertSucceeds(details(dt, 'd2', { nota: 'a'.repeat(200) })));
+await check('l\'autore aggiunge gravità e nota insieme', assertSucceeds(details(dt, 'd3', { impact: 'rallenta', nota: 'Gradino alto' })));
+await check('un altro utente non aggiunge la nota', assertFails(details(dt2, 'd4', { nota: 'Non mia' })));
+await check('un altro utente non aggiunge la gravità', assertFails(details(dt2, 'd4', { impact: 'blocca' })));
+await check('non autenticato non aggiunge la nota', assertFails(details(anon, 'd4', { nota: 'Ciao' })));
+await check('la gravità già presente non si cambia', assertFails(details(dt, 'd_impact', { impact: 'blocca' })));
+await check('la gravità «da sapere» non è ammessa', assertFails(details(dt, 'd5', { impact: 'informa' })));
+await check('nota vuota rifiutata', assertFails(details(dt, 'd6', { nota: '' })));
+await check('nota di 201 caratteri rifiutata', assertFails(details(dt, 'd6', { nota: 'a'.repeat(201) })));
+await check('nota numerica rifiutata', assertFails(details(dt, 'd6', { nota: 5 })));
+await check('seconda nota rifiutata', assertFails(details(dt, 'd_nota', { nota: 'Seconda nota' })));
+await check('dopo 11 minuti la nota è rifiutata', assertFails(details(dt, 'd_old', { nota: 'Troppo tardi' })));
+await check('dopo 11 minuti la gravità è rifiutata', assertFails(details(dt, 'd_old', { impact: 'blocca' })));
+await check('nota insieme al tipo rifiutata', assertFails(details(dt, 'd7', { nota: 'Ciao', type: 'Altro' })));
+await check('nota insieme alla posizione rifiutata', assertFails(details(dt, 'd8', { nota: 'Ciao', lat: 2 })));
+await check('nota insieme a un voto rifiutata', assertFails(details(dt, 'd9', { nota: 'Ciao', lastConfirmedAt: serverTimestamp() })));
+await check('nota insieme alla foto rifiutata', assertFails(details(dt, 'd10', { nota: 'Ciao', hasPhoto: true })));
+await check('la nota non si toglie', assertFails(details(dt, 'd_nota', { nota: deleteField() })));
+await check('creazione con la nota rifiutata', (async () => { await fresh(); await assertFails(add(alice, 'alice', 'nn3', report('alice', { nota: 'Ciao' }))); })());
+await check('la nota si legge dal documento', (async () => { const data = await raw('d3'); if (data.nota !== 'Gradino alto') throw new Error('nota mancante'); })());
 
 await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));
 await env.cleanup();
