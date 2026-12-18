@@ -128,6 +128,39 @@ raccolta con `exists()` (una lettura per i controlli dell'amministratore);
 ognuno può leggere solo il proprio documento e nessuno può scriverla
 dall'app.
 
+### Registrazioni approvate (punto 95)
+
+Chi si registra (email o Google) non scrive finché un amministratore non lo
+approva; nel frattempo usa FreeWay come ospite (mappa, percorsi, lettura delle
+segnalazioni).
+
+- Alla prima apertura l'app crea `utenti/{uid}` con `stato: in_attesa`, l'email
+  dell'account e `creatoIl`, e mostra «Registrazione ricevuta: un amministratore
+  deve approvarla. Intanto puoi usare FreeWay come ospite.». Vale anche per gli
+  account esistenti prima del rilascio: nessuna migrazione, compaiono tra le
+  richieste al primo avvio. I vecchi account anonimi restano ospiti.
+- L'amministratore (documento `amministratori/{uid}`, vedi sopra) conta come
+  approvato e non crea richieste. Nel menu informazioni compare «Richieste di
+  accesso (N)» dopo «Da controllare», con email, data, **Approva** e **Rifiuta**
+  (`stato` diventa `approvato` o `rifiutato`, con `decisoDa` e `decisoIl`). Si
+  può anche cambiare `stato` a mano dalla console.
+- Le regole (`approved()` in `firestore.rules`) negano a chi non è approvato
+  segnalazioni, foto, conferme, voti, ringraziamenti, segnalazioni di contenuti,
+  viaggi condivisi, risposte sugli ingressi e limiti. Restano permessi: leggere,
+  ritirare i propri voti, cancellare le proprie segnalazioni e «Elimina account
+  e dati».
+- Un utente rifiutato vede un messaggio diverso con il pulsante «Elimina
+  l'account». Il documento `utenti/{uid}` lo può cancellare lui stesso.
+- Il server API (`tools/traffic-worker/approval.mjs`) risponde 403 «In attesa di
+  approvazione» a chi non è approvato e non chiama HERE né TomTom. Legge
+  `utenti/{uid}` e `amministratori/{uid}` con l'API REST usando il token
+  dell'utente (nessuna chiave di servizio, nessuna variabile nuova) e tiene
+  l'esito 10 minuti: dopo l'approvazione HERE e TomTom possono arrivare con
+  quel ritardo. **Prima del rilascio** controlla in console che App Check non
+  sia con applicazione forzata su Firestore, altrimenti le letture del server
+  danno 403 e tutti ricevono 503.
+- Non parte nessuna email: le richieste si vedono solo nell'app.
+
 ## 9. Facoltativo
 
 - **App Check** contro bot e script: vedi il README ("Firebase App Check").
