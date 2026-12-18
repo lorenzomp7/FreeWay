@@ -520,6 +520,23 @@ await check('la nota non si toglie', assertFails(details(dt, 'd_nota', { nota: d
 await check('creazione con la nota rifiutata', (async () => { await fresh(); await assertFails(add(alice, 'alice', 'nn3', report('alice', { nota: 'Ciao' }))); })());
 await check('la nota si legge dal documento', (async () => { const data = await raw('d3'); if (data.nota !== 'Gradino alto') throw new Error('nota mancante'); })());
 
+// QA: confini dei 10 minuti e combinazioni gravità + nota.
+const nineMin = () => Timestamp.fromMillis(Date.now() - 9 * 60 * 1000);
+await seed('q_nine', base('dt', { timestamp: nineMin() }));
+await seed('q_both1', base('dt', { impact: 'blocca' }));
+await seed('q_both2', base('dt', { nota: 'Prima nota' }));
+await seed('q_both3', base('dt', { nota: 'Prima nota' }));
+await seed('q_hp', base('dt', { hasPhoto: true }));
+await check('dopo 9 minuti la nota è ancora ammessa', assertSucceeds(details(dt, 'q_nine', { nota: 'Ancora in tempo' })));
+await check('dopo 9 minuti la gravità è ancora ammessa', (async () => { await seed('q_nine2', base('dt', { timestamp: nineMin() })); await assertSucceeds(details(dt, 'q_nine2', { impact: 'rallenta' })); })());
+await check('con la gravità già presente si può aggiungere la nota', assertSucceeds(details(dt, 'q_both1', { nota: 'Solo nota' })));
+await check('con la nota già presente si può aggiungere la gravità', assertSucceeds(details(dt, 'q_both2', { impact: 'blocca' })));
+await check('gravità nuova più seconda nota nella stessa scrittura: rifiutata', assertFails(details(dt, 'q_both3', { impact: 'blocca', nota: 'Seconda nota' })));
+await check('la gravità non è ammessa con valore non valido', assertFails(details(dt, 'd11', { impact: 'altro' })));
+await check('la nota non è ammessa come lista', assertFails(details(dt, 'd12', { nota: ['a'] })));
+await check('gravità e nota su segnalazione con foto: ammesse', assertSucceeds(details(dt, 'q_hp', { impact: 'blocca', nota: 'Con foto' })));
+await check('l\'autore non cambia userId insieme alla nota', assertFails(details(dt, 'd12', { nota: 'Ciao', userId: 'dt2' })));
+
 await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));
 await env.cleanup();
 console.log(`\n${ok} passati, ${fail} falliti`);
