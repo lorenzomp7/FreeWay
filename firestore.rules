@@ -604,10 +604,52 @@ service cloud.firestore {
         && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
         && request.resource.data.lng is number
         && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
-        && request.resource.data.answer in ['accessibile', 'gradini', 'non_trovato']
+        && request.resource.data.answer in ['accessibile', 'gradino_basso', 'gradini', 'non_trovato']
         && request.resource.data.timestamp == request.time
         && request.resource.data.userId == request.auth.uid
         && stampsNow('lastEntranceAt');
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Domande sul luogo (voce 19): una risposta per utente e luogo, id =
+    // placeId + '_' + uid. answers ha solo id di domande note, valori 'si'
+    // o 'no' («Non so» = domanda assente), almeno una risposta. Si crea e si
+    // riscrive solo a proprio nome, con l'ora del server e al massimo una
+    // volta ogni 10 secondi; la cancella solo chi l'ha scritta.
+    function questionIds() {
+      return ['parcheggio', 'fermata_raggiungibile', 'ingresso_gradini',
+        'porta_80', 'interni_gradini', 'tavoli', 'corsie', 'ambulatori',
+        'binari', 'rumore', 'chiamata', 'annunci', 'bagno'];
+    }
+
+    function validPlaceAnswer(data, answerId) {
+      return data.keys().hasOnly(['placeId', 'kind', 'lat', 'lng', 'answers', 'timestamp', 'userId'])
+        && data.keys().hasAll(['placeId', 'kind', 'lat', 'lng', 'answers', 'timestamp', 'userId'])
+        && data.placeId is string
+        && data.placeId.matches('^[NWR][0-9]{1,15}$')
+        && answerId == data.placeId + '_' + request.auth.uid
+        && data.kind in ['transit', 'health', 'food', 'shop', 'poi', 'address']
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.answers is map
+        && data.answers.size() >= 1
+        && data.answers.keys().hasOnly(questionIds())
+        && data.answers.values().hasOnly(['si', 'no'])
+        && data.timestamp == request.time
+        && data.userId == request.auth.uid;
+    }
+
+    match /luoghi/{answerId} {
+      // Leggibili da tutti, come le risposte sugli ingressi.
+      allow read: if true;
+      allow create: if signedIn()
+        && validPlaceAnswer(request.resource.data, answerId)
+        && stampsNow('lastPlaceAt');
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.placeId == resource.data.placeId
+        && validPlaceAnswer(request.resource.data, answerId)
+        && stampsNow('lastPlaceAt');
       allow delete: if signedIn() && resource.data.userId == request.auth.uid;
     }
 
@@ -615,11 +657,12 @@ service cloud.firestore {
       allow read: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['lastReportAt', 'lastRemovalAt', 'lastEntranceAt', 'lastFlagAt'])
+        && request.resource.data.keys().hasOnly(['lastReportAt', 'lastRemovalAt', 'lastEntranceAt', 'lastFlagAt', 'lastPlaceAt'])
         && validStamp('lastReportAt', 30)
         && validStamp('lastRemovalAt', 10)
         && validStamp('lastEntranceAt', 60)
-        && validStamp('lastFlagAt', 30);
+        && validStamp('lastFlagAt', 30)
+        && validStamp('lastPlaceAt', 10);
       // Si cancellano con l'account, ma non per saltare l'attesa: solo
       // quando i tempi minimi sono già passati.
       allow delete: if signedIn()
@@ -631,7 +674,9 @@ service cloud.firestore {
         && resource.data.get('lastEntranceAt', request.time - duration.value(1, 'h'))
           + duration.value(60, 's') <= request.time
         && resource.data.get('lastFlagAt', request.time - duration.value(1, 'h'))
-          + duration.value(30, 's') <= request.time;
+          + duration.value(30, 's') <= request.time
+        && resource.data.get('lastPlaceAt', request.time - duration.value(1, 'h'))
+          + duration.value(10, 's') <= request.time;
     }
 
     // Tutto il resto del database è chiuso.

@@ -260,6 +260,38 @@ await check('risposta senza aggiornare i limiti rifiutata', (async () => { await
 await check('risposta non modificabile', assertFails(updateDoc(doc(guest, 'ingressi/i1'), { answer: 'gradini' })));
 await check('risposta altrui non cancellabile', assertFails(writeBatch(guest2).delete(doc(guest2, 'ingressi/i1')).commit()));
 
+// --- voce 56: «Un gradino basso (fino a 7 cm)» ---
+await age('guest1', 'lastEntranceAt', 61);
+await check('risposta «gradino basso» accettata', assertSucceeds(addEntrance(guest, 'guest1', 'i-low', entrance('guest1', { answer: 'gradino_basso' }))));
+await badEntrance('risposta sconosciuta ancora rifiutata', entrance('alice', { answer: 'forse' }));
+
+// --- domande sul luogo (voce 19) ---
+const placeAnswer = (uid, extra = {}) => ({ placeId: 'N123', kind: 'food', lat: 45.54, lng: 10.22, answers: { ingresso_gradini: 'si' }, timestamp: serverTimestamp(), userId: uid, ...extra });
+const addPlace = (db, uid, id, data) => { const b = writeBatch(db); b.set(doc(db, 'luoghi/' + id), data ?? placeAnswer(uid)); b.set(doc(db, 'limiti/' + uid), { lastPlaceAt: serverTimestamp() }, { merge: true }); return b.commit(); };
+await check('ospite risponde a una sola domanda sul luogo', assertSucceeds(addPlace(guest, 'guest1', 'N123_guest1')));
+await check('ospite senza account legge le risposte sui luoghi', assertSucceeds(getDocs(query(collection(anon, 'luoghi'), where('placeId', '==', 'N123')))));
+await check('ospite senza account non risponde sul luogo', assertFails(addPlace(anon, 'x', 'N123_x')));
+const badPlace = async (name, id, data) => { await age('alice', 'lastPlaceAt', 60); await check(name, assertFails(addPlace(alice, 'alice', id, data))); };
+await badPlace('id del documento diverso da placeId_uid rifiutato', 'N123_altro');
+await badPlace('id di un altro luogo rifiutato', 'N999_alice');
+await check('seconda risposta sullo stesso luogo subito dopo rifiutata', assertFails(addPlace(guest, 'guest1', 'N123_guest1', placeAnswer('guest1', { answers: { ingresso_gradini: 'no' } }))));
+await age('guest1', 'lastPlaceAt', 11);
+await check('chi ha risposto cambia la propria risposta', assertSucceeds(addPlace(guest, 'guest1', 'N123_guest1', placeAnswer('guest1', { answers: { ingresso_gradini: 'no', bagno: 'si' } }))));
+await badPlace('risposte vuote rifiutate', 'N123_alice', placeAnswer('alice', { answers: {} }));
+await badPlace('domanda sconosciuta rifiutata', 'N123_alice', placeAnswer('alice', { answers: { wifi: 'si' } }));
+await badPlace('valore «non so» salvato rifiutato', 'N123_alice', placeAnswer('alice', { answers: { bagno: 'non_so' } }));
+await badPlace('risposta a nome di altri rifiutata', 'N123_alice', placeAnswer('bob'));
+await badPlace('ora del client rifiutata', 'N123_alice', placeAnswer('alice', { timestamp: Timestamp.fromMillis(0) }));
+await badPlace('campo extra rifiutato', 'N123_alice', placeAnswer('alice', { note: 'x' }));
+await badPlace('placeId non valido rifiutato', 'X1_alice', placeAnswer('alice', { placeId: 'X1' }));
+await badPlace('placeId senza numero rifiutato', 'N_alice', placeAnswer('alice', { placeId: 'N' }));
+await badPlace('tipo di luogo sconosciuto rifiutato', 'N123_alice', placeAnswer('alice', { kind: 'city' }));
+await check('risposta sul luogo senza aggiornare i limiti rifiutata', (async () => { await age('alice', 'lastPlaceAt', 60); await assertFails(setDoc(doc(alice, 'luoghi/N123_alice'), placeAnswer('alice'))); })());
+await check('risposta sul luogo altrui non modificabile', (async () => { await age('alice', 'lastPlaceAt', 60); await assertFails(addPlace(alice, 'alice', 'N123_guest1', placeAnswer('alice'))); })());
+await check('risposta sul luogo altrui non cancellabile', assertFails(deleteDoc(doc(alice, 'luoghi/N123_guest1'))));
+await check('chi ha risposto sul luogo la cancella', assertSucceeds(deleteDoc(doc(guest, 'luoghi/N123_guest1'))));
+await check('limiti cancellati subito dopo una risposta sul luogo rifiutati', (async () => { await age('alice', 'lastReportAt', 60); await age('alice', 'lastRemovalAt', 60); await age('alice', 'lastEntranceAt', 120); await age('alice', 'lastFlagAt', 60); await age('alice', 'lastPlaceAt', 60); await assertSucceeds(addPlace(alice, 'alice', 'N55_alice', placeAnswer('alice', { placeId: 'N55' }))); await assertFails(deleteDoc(doc(alice, 'limiti/alice'))); })());
+
 // --- eliminazione dei propri dati (art. 17 GDPR) ---
 await seed('e1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'erin', confirmedBy: ['frank', 'erin2'], notThereBy: ['frank'] });
 await seed('e2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
@@ -278,7 +310,7 @@ await check('chi ha risposto sull\'ingresso cancella la risposta', assertSucceed
 await check('chi condivide elenca i propri viaggi', (async () => { await setDoc(doc(guest, 'viaggi/Tr1pMioXXXXXXXXXXXXX'), trip('guest1')); await assertSucceeds(getDocs(query(collection(guest, 'viaggi'), where('ownerId', '==', 'guest1')))); })());
 await check('nessuno elenca i viaggi degli altri', assertFails(getDocs(query(collection(alice, 'viaggi'), where('ownerId', '==', 'guest1')))));
 await check('limiti cancellati subito dopo una segnalazione rifiutati', (async () => { await add(alice, 'alice', 'e5').catch(() => {}); await age('alice', 'lastRemovalAt', 60); await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'limiti/alice'), { lastReportAt: Timestamp.now() }, { merge: true })); await assertFails(deleteDoc(doc(alice, 'limiti/alice'))); })());
-await check('limiti cancellati dopo i tempi minimi', (async () => { await age('alice', 'lastReportAt', 31); await age('alice', 'lastRemovalAt', 11); await age('alice', 'lastEntranceAt', 61); await assertSucceeds(deleteDoc(doc(alice, 'limiti/alice'))); })());
+await check('limiti cancellati dopo i tempi minimi', (async () => { await age('alice', 'lastReportAt', 31); await age('alice', 'lastRemovalAt', 11); await age('alice', 'lastEntranceAt', 61); await age('alice', 'lastPlaceAt', 11); await assertSucceeds(deleteDoc(doc(alice, 'limiti/alice'))); })());
 await check('limiti di un altro utente non cancellabili', (async () => { await age('guest1', 'lastReportAt', 60); await age('guest1', 'lastRemovalAt', 60); await assertFails(deleteDoc(doc(alice, 'limiti/guest1'))); })());
 
 // --- segnalazioni di contenuti (punti 33 e 59) ---
