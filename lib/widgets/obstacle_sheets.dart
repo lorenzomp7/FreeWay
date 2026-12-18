@@ -8,11 +8,13 @@ import '../models/obstacle.dart';
 import '../services/moderation_service.dart';
 import '../services/obstacle_reliability.dart';
 import '../services/obstacle_service.dart';
+import '../services/photo_checklist.dart';
 import '../services/photo_privacy.dart';
 import '../services/vote_band.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import 'common.dart';
+import 'photo_checklist_sheet.dart';
 
 /// Tipo di ostacolo scelto e, se ci sono, la foto e la risposta a «Si
 /// passa?».
@@ -65,10 +67,15 @@ Future<ReportDraft?> showReportObstacleSheet(
   BuildContext context, {
   PhotoPicker pickPhoto = pickReportPhoto,
   ReportSubmit? onSubmit,
+  ChecklistGate checklist = photoChecklistGate,
 }) {
   return showAppBottomSheet<ReportDraft>(
     context,
-    (_) => ReportObstacleSheet(pickPhoto: pickPhoto, onSubmit: onSubmit),
+    (_) => ReportObstacleSheet(
+      pickPhoto: pickPhoto,
+      onSubmit: onSubmit,
+      checklist: checklist,
+    ),
   );
 }
 
@@ -327,9 +334,13 @@ class ReportObstacleSheet extends StatefulWidget {
     super.key,
     this.pickPhoto = pickReportPhoto,
     this.onSubmit,
+    this.checklist = photoChecklistGate,
   });
 
   final PhotoPicker pickPhoto;
+
+  /// Le tre conferme prima di aprire fotocamera o galleria.
+  final ChecklistGate checklist;
 
   /// Vedi [showReportObstacleSheet]; `null`: si chiude subito con la bozza.
   final ReportSubmit? onSubmit;
@@ -453,6 +464,8 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
   }
 
   Future<void> _addPhoto(ImageSource source) async {
+    // Prima le tre conferme della lista di controllo (una volta sola).
+    if (!await widget.checklist(context) || !mounted) return;
     setState(() => _pickingPhoto = true);
     Uint8List? bytes;
     try {
@@ -555,6 +568,10 @@ class _ReportObstacleSheetState extends State<ReportObstacleSheet> {
             'né targhe: la foto è visibile a chi usa FreeWay.',
             style: textTheme.bodySmall?.copyWith(color: colors.textTertiary),
           ),
+        ),
+        TextButton(
+          onPressed: () => recallPhotoChecklist(context),
+          child: const Text('Lista di controllo della foto'),
         ),
       ],
     );
@@ -922,6 +939,12 @@ class ObstacleDetailsSheet extends StatelessWidget {
                               const HiddenPhotoPlaceholder()
                             else ...[
                               ObstaclePhoto(load: () => loadPhoto!(photoDoc)),
+                              if (photoLicenseText(photoDoc) case final text?)
+                                _infoRow(
+                                  context,
+                                  Icons.copyright_outlined,
+                                  text,
+                                ),
                               if (photoDoc.photoHidden)
                                 _infoRow(
                                   context,
@@ -1039,6 +1062,12 @@ class ObstacleDetailsSheet extends StatelessWidget {
                               ],
                             ),
                           ],
+                          for (final note in obstacle.notes)
+                            _infoRow(
+                              context,
+                              Icons.notes_rounded,
+                              "Nota di chi l'ha segnalato: $note",
+                            ),
                           if (passText(obstacle) case final text?)
                             _infoRow(context, Icons.accessible_rounded, text),
                           if (obstacle.confirmationCount > 0 ||

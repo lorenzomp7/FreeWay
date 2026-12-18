@@ -98,6 +98,7 @@ void main() {
       host((context) {
         showReportObstacleSheet(
           context,
+          checklist: (_) async => true,
           pickPhoto: (source) async {
             sources.add(source);
             return pixel;

@@ -324,4 +324,59 @@ void main() {
     );
     expect(find.textContaining('Secondo chi'), findsNothing);
   });
+
+  group('scheda dell\'ostacolo: licenza e nota', () {
+    Future<void> show(WidgetTester tester, Obstacle obstacle) async {
+      tester.view.physicalSize = const Size(800, 2600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ObstacleDetailsSheet(
+                obstacle: obstacle,
+                loadPhoto: (_) async => null,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Obstacle make({String? file, bool hasPhoto = true, String? note}) =>
+        Obstacle(
+          id: 'o1',
+          position: const LatLng(45.5, 10.2),
+          type: step,
+          hasPhoto: hasPhoto,
+          photoFile: file,
+          note: note,
+        );
+
+    const licence = 'Licenza CC0: chiunque può riusare questa foto';
+
+    testWidgets(
+      'mostra la licenza CC0 per una foto sulla VM e non per una vecchia',
+      (tester) async {
+        await show(tester, make(file: 'o1.jpg'));
+        expect(find.text(licence), findsOneWidget);
+        await show(tester, make());
+        expect(find.text(licence), findsNothing);
+        await show(tester, make(hasPhoto: false));
+        expect(find.text(licence), findsNothing);
+      },
+    );
+
+    testWidgets('mostra la nota di chi ha segnalato', (tester) async {
+      await show(tester, make(hasPhoto: false, note: 'Gradino alto 15 cm'));
+      expect(
+        find.text("Nota di chi l'ha segnalato: Gradino alto 15 cm"),
+        findsOneWidget,
+      );
+      await show(tester, make(hasPhoto: false));
+      expect(find.textContaining('Nota di chi'), findsNothing);
+    });
+  });
 }
