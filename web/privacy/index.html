@@ -33,6 +33,7 @@
 <body>
 <a class="skip" href="#contenuto">Vai al contenuto</a>
 <main id="contenuto">
+  <!-- Promemoria: quando si uniscono le voci 104 e 43 aggiornare la sezione In arrivo e privacyPage (lib/models/info_page.dart). -->
   <p><a href="#en" hreflang="en" lang="en">English</a> · <a href="../">Torna a FreeWay</a></p>
   <h1>FreeWay - Informativa sulla privacy</h1>
   <p>In vigore dal 18 dicembre 2026.</p>
@@ -43,7 +44,7 @@
       <ul>
         <li>FreeWay ti chiede un account (email o profilo Google) solo per segnalare ostacoli. Come ospite guardi e basta, senza lasciare dati.</li>
         <li>Le segnalazioni, le foto che aggiungi e i voti sono visibili a chi usa l'app. Non fotografare persone né targhe.</li>
-        <li>La tua posizione GPS non viene salvata sui nostri server, tranne se attivi un viaggio condiviso.</li>
+        <li>La tua posizione GPS non viene salvata sui nostri server, tranne se attivi un viaggio condiviso. Dei voti e delle segnalazioni si salva solo se li hai dati "sul posto" o "da lontano" (vedi sotto).</li>
         <li>"Casa" e "Lavoro" restano solo sul tuo dispositivo.</li>
         <li>Puoi copiare i tuoi dati o eliminare account e dati quando vuoi, dal menu "I tuoi dati".</li>
       </ul>
@@ -57,11 +58,14 @@
       <li><strong>Account</strong>: email o profilo Google. Servono a far funzionare l'app (art. 6.1.b GDPR).</li>
       <li><strong>Richiesta di accesso</strong>: email, data della richiesta ed esito, con chi ha deciso. Serve a far approvare le nuove registrazioni (art. 6.1.b GDPR).</li>
       <li><strong>Segnalazioni</strong>: posizione e tipo dell'ostacolo, ora, il tuo codice utente, la foto se la aggiungi, conferme, voti "Non c'è più", "Grazie" e risposte "Si riesce a passare?". Sono visibili a chi usa l'app.</li>
+      <li><strong>Voti "sul posto" o "da lontano"</strong>: quando voti o segnali, l'app confronta sul dispositivo la tua posizione con quella dell'ostacolo. Sui server non salviamo la tua posizione, ma solo in quale elenco finisce il tuo codice utente: chi legge i dati può quindi capire che eri entro circa 200 m dall'ostacolo quando hai votato "sul posto".</li>
+      <li><strong>Risposte "Com'era l'ingresso?"</strong> (collezione ingressi): posizione, risposta, ora e il tuo codice utente.</li>
+      <li><strong>Codice utente negli elenchi</strong>: il tuo codice utente compare negli elenchi di chi ha segnalato, confermato o votato una segnalazione, e questi elenchi sono visibili agli altri utenti dell'app.</li>
       <li><strong>Segnala un problema</strong>: se segnali una foto o una segnalazione salviamo il motivo, l'ora e il tuo codice utente. Il motivo lo vedono solo chi controlla le segnalazioni e tu.</li>
       <li><strong>Viaggio condiviso</strong>: solo se lo attivi, la tua posizione e la destinazione vengono salvate e le vede chi riceve il link.</li>
       <li><strong>Ricerche e percorsi</strong>: le coordinate dei luoghi cercati e dei percorsi sono inviate ai servizi di mappa e, tramite il nostro server API, a HERE e TomTom. Le ricerche recenti restano sul tuo dispositivo.</li>
       <li>Fuori dal viaggio condiviso, la tua posizione GPS e il mezzo scelto non vengono salvati sui nostri server.</li>
-      <li>Sul dispositivo restano anche luoghi salvati ("Casa" e "Lavoro" compresi), opzioni del percorso, impostazioni della voce e mappe salvate senza rete.</li>
+      <li>Sul dispositivo restano anche luoghi salvati ("Casa" e "Lavoro" compresi), opzioni del percorso, impostazioni della voce, il viaggio in corso (per 3 ore), il conteggio del tuo contributo e mappe salvate senza rete.</li>
     </ul>
 
     <h2>Chi tratta i dati</h2>
@@ -80,7 +84,8 @@
         <tr><td>Foto</td><td>Con la segnalazione, finché la foto o la segnalazione non è eliminata.</td></tr>
         <tr><td>Viaggio condiviso</td><td>Visibile per al massimo 4 ore. Lo cancelli con "Interrompi" o con "Elimina account e dati".</td></tr>
         <tr><td>Conteggi del server API</td><td>Cancellati il giorno dopo.</td></tr>
-        <tr><td>Dati sul dispositivo</td><td>Finché non li cancelli dall'app o dal browser.</td></tr>
+        <tr><td>Risposte sull'ingresso</td><td>Finché non elimini i tuoi dati.</td></tr>
+        <tr><td>Dati sul dispositivo</td><td>Finché non li cancelli dall'app o dal browser; il viaggio in corso per 3 ore.</td></tr>
       </tbody>
     </table>
 
@@ -110,7 +115,7 @@
       <ul>
         <li>FreeWay asks for an account (email or Google profile) only to report obstacles. As a guest you can only look, and leave no data.</li>
         <li>Reports, photos you add and votes are visible to other users. Do not photograph people or number plates.</li>
-        <li>Your GPS position is not stored on our servers, unless you start a shared trip.</li>
+        <li>Your GPS position is not stored on our servers, unless you start a shared trip. For votes and reports we only store whether you gave them "on site" or "from afar" (see below).</li>
         <li>"Home" and "Work" stay on your device only.</li>
         <li>You can copy your data or delete your account and data at any time, from the "Your data" menu.</li>
       </ul>
@@ -124,10 +129,14 @@
       <li><strong>Account</strong>: email or Google profile, needed to run the app (art. 6.1.b GDPR).</li>
       <li><strong>Access request</strong>: email, request date and outcome, with who decided. Needed to approve new sign-ups (art. 6.1.b GDPR).</li>
       <li><strong>Reports</strong>: position and type of obstacle, time, your user code, the photo if you add one, confirmations, "No longer there" votes, "Thanks" and "Can you get through?" answers. They are visible to other users.</li>
+      <li><strong>Votes "on site" or "from afar"</strong>: when you vote or report, the app compares your position with the obstacle's on your device. We do not store your position on the servers, only which list your user code ends up in: anyone reading the data can therefore tell that you were within about 200 m of the obstacle when you voted "on site".</li>
+      <li><strong>"What was the entrance like?" answers</strong> (entrances collection): position, answer, time and your user code.</li>
+      <li><strong>User code in lists</strong>: your user code appears in the lists of people who reported, confirmed or voted on a report, and these lists are visible to other users of the app.</li>
       <li><strong>Report a problem</strong>: if you flag a photo or report, we store the reason, the time and your user code. Only reviewers and you can see the reason.</li>
       <li><strong>Shared trip</strong>: only if you turn it on, your position and destination are stored and visible to whoever receives the link.</li>
       <li><strong>Searches and routes</strong>: coordinates of searched places and routes are sent to the map services and, through our API server, to HERE and TomTom. Recent searches stay on your device.</li>
       <li>Outside a shared trip, your GPS position and chosen transport mode are not stored on our servers.</li>
+      <li>On your device also stay saved places ("Home" and "Work" included), route options, voice settings, the trip in progress (for 3 hours), your contribution count and maps saved for offline use.</li>
     </ul>
 
     <h2>Who processes the data</h2>
@@ -142,7 +151,9 @@
       <li>Account and access request: until you choose "Delete account and data".</li>
       <li>Reports and photos: kept while useful; temporary reports disappear from the map after 14 days without confirmations but stay stored until you delete your data.</li>
       <li>Shared trip: visible for at most 4 hours. You delete it with "Stop" or with "Delete account and data".</li>
+      <li>"What was the entrance like?" answers: until you delete your data.</li>
       <li>API server counters: deleted the next day.</li>
+      <li>Data on your device: until you delete it from the app or the browser; the trip in progress for 3 hours.</li>
     </ul>
 
     <h2>Your rights</h2>

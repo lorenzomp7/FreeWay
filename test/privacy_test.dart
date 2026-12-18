@@ -99,6 +99,32 @@ void main() {
       expect(beforeIt, isNot(contains('zona privata')));
     });
 
+    test('dice quanto la scheda interna: ingresso, 200 m, elenchi, dispositivo', () {
+      expect(italian.toLowerCase(), contains('ingresso'));
+      expect(italian, contains('200 m'));
+      expect(italian, contains('negli elenchi'));
+      expect(italian, contains('il viaggio in corso (per 3 ore)'));
+      expect(italian, contains('il conteggio del tuo contributo'));
+      expect(english.toLowerCase(), contains('entrance'));
+      expect(english, contains('200 m'));
+      expect(english, contains('in the lists'));
+      expect(english, contains('trip in progress (for 3 hours)'));
+      expect(english, contains('Data on your device'));
+      expect(english, contains('contribution count'));
+    });
+
+    test('«In breve» non dice che la posizione non è salvata senza la riserva', () {
+      expect(italian, contains('"sul posto"'));
+      final breve = italian.substring(0, italian.indexOf('Titolare del trattamento'));
+      expect(breve, contains('sul posto'));
+      final breveEn = english.substring(0, english.indexOf('<h2>Controller'));
+      expect(breveEn, contains('on site'));
+    });
+
+    test('c\'è il promemoria per le voci 104 e 43', () {
+      expect(html, contains('voci 104 e 43'));
+    });
+
     test('«Casa» e «Lavoro» restano sul dispositivo, in entrambe le lingue', () {
       expect(italian, contains('restano solo sul tuo dispositivo'));
       expect(english, contains('stay on your device only'));
