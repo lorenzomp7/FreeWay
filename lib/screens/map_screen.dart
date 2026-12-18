@@ -3113,9 +3113,8 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  /// «Da controllare» (solo amministratori): le segnalazioni con foto
-  /// nascoste o segnalate e quelle dette non affidabili, già lette dalla
-  /// mappa.
+  /// «Richieste di accesso» (solo amministratori): le registrazioni in
+  /// attesa, da approvare o rifiutare.
   Future<void> _openAccessRequests() async {
     final approval = _approval;
     final userId = Backend.userId;
@@ -3127,6 +3126,9 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
+  /// «Da controllare» (solo amministratori): le segnalazioni con foto
+  /// nascoste o segnalate e quelle dette non affidabili, già lette dalla
+  /// mappa.
   Future<void> _openModeration() async {
     final moderation = _moderation;
     final userId = Backend.userId;
