@@ -41,10 +41,20 @@ services:
         value: "100"
       - key: LIMITE_MESE_SEARCH
         value: "1250"
+      # Percorsi openrouteservice (POST /ors): tetto per persona al giorno e
+      # del mese per Render (i contatori ripartono al sonno). Il piano gratuito
+      # di ORS ha un blocco rigido (2.000 percorsi al giorno), quindi nessun
+      # costo: oltre, il server risponde 503 e l'app usa Valhalla.
+      - key: LIMITE_UTENTE_GIORNO_ORS
+        value: "100"
+      - key: LIMITE_MESE_ORS
+        value: "2500"
       # Segreti: li copia dai secret di GitHub il workflow «Chiavi su Render» (.github/workflows/chiavi-render.yml).
       - key: HERE_API_KEY
         sync: false
       - key: TOMTOM_KEY
+        sync: false
+      - key: ORS_API_KEY
         sync: false
       # La /health della VM per la staffetta (tools/traffic-worker/standby.mjs):
       # contiene l'IP, quindi non sta qui (repo pubblica). La scrive su Render

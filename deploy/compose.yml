@@ -6,7 +6,7 @@ services:
     build: ../tools/traffic-worker
     container_name: freeway-api
     restart: unless-stopped
-    # Segreti (HERE_API_KEY, TOMTOM_KEY): li scrive il workflow «Deploy backend».
+    # Segreti (HERE_API_KEY, TOMTOM_KEY, ORS_API_KEY): li scrive il workflow «Deploy backend».
     env_file: .env
     environment:
       SERVER_NAME: vm
@@ -19,6 +19,10 @@ services:
       LIMITE_MESE_TRAFFIC: "3900"
       LIMITE_MESE_TRANSIT: "1800"
       LIMITE_MESE_SEARCH: "22500"
+      # Percorsi openrouteservice (POST /ors): 55.000 qui + 2.500 su Render
+      # restano sotto i circa 60.000 al mese del piano gratuito (2.000 al giorno).
+      LIMITE_UTENTE_GIORNO_ORS: "100"
+      LIMITE_MESE_ORS: "55000"
     # I contatori dei tetti restano fra un deploy e l'altro.
     volumes: [freeway-data:/data]
     mem_limit: 256m

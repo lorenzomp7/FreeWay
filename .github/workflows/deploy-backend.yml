@@ -11,7 +11,8 @@
 # chiave pubblica si autorizza sulla VM solo per FreeWay con deploy-gate-add-key (cancello
 # delle chiavi, repo GateVM): il passo «Chiave SSH»
 # la stampa, con il comando da eseguire. Il secret HERE_API_KEY attiva i
-# servizi HERE; TOMTOM_KEY (facoltativo) il traffico TomTom.
+# servizi HERE; TOMTOM_KEY (facoltativo) il traffico TomTom; ORS_API_KEY (facoltativo)
+# i percorsi openrouteservice dal server (POST /ors: la chiave non sta più nell'app).
 name: Deploy backend
 
 on:
@@ -68,12 +69,14 @@ jobs:
         env:
           HERE_API_KEY: ${{ secrets.HERE_API_KEY }}
           TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
+          ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
         run: |
           echo "::add-mask::${VM_HOST//./-}"
           API_HOST="$APP.${VM_HOST//./-}.sslip.io"
           [ -n "$HERE_API_KEY" ] || echo "::warning::Manca il secret HERE_API_KEY: i servizi HERE restano spenti."
+          [ -n "$ORS_API_KEY" ] || echo "::warning::Manca il secret ORS_API_KEY: i percorsi openrouteservice dal server restano spenti."
           umask 077
-          printf 'HERE_API_KEY=%s\nTOMTOM_KEY=%s\n' "$HERE_API_KEY" "$TOMTOM_KEY" > deploy/.env
+          printf 'HERE_API_KEY=%s\nTOMTOM_KEY=%s\nORS_API_KEY=%s\n' "$HERE_API_KEY" "$TOMTOM_KEY" "$ORS_API_KEY" > deploy/.env
           echo "API_HOST=$API_HOST" >> "$GITHUB_ENV"
           echo "Indirizzo del server: https://$API_HOST"
       - name: Copia sulla VM e avvia
