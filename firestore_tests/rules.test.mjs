@@ -15,6 +15,10 @@ const report = (uid, extra = {}) => ({ lat: 45.54, lng: 10.22, type: 'Gradino', 
 let ok = 0, fail = 0;
 async function check(name, p) { try { await p; ok++; console.log('PASS', name); } catch (e) { fail++; console.log('FAIL', name, e.message); } }
 
+// Punto 95: gli utenti di prova sono già approvati (a regole spente).
+const approve = (uid) => env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'utenti/' + uid), { stato: 'approvato', email: uid + '@example.test' }));
+await Promise.all(['alice', 'dan', 'frank', 'g3', 'g4', 'g5', 'guest1', 'guest2', 'ph', 'r1', 'r2', 'r3', 'remo', 'remo2', 'remo3', 'wd', 'wd2'].map(approve));
+
 // Come l'app: segnalazione + limiti nella stessa scrittura.
 const add = (db, uid, id, data) => { const b = writeBatch(db); b.set(doc(db, 'segnalazioni/' + id), data ?? report(uid)); b.set(doc(db, 'limiti/' + uid), { lastReportAt: serverTimestamp() }, { merge: true }); return b.commit(); };
 const remove = (db, uid, id) => { const b = writeBatch(db); b.delete(doc(db, 'segnalazioni/' + id)); b.set(doc(db, 'limiti/' + uid), { lastRemovalAt: serverTimestamp() }, { merge: true }); return b.commit(); };
@@ -446,7 +450,70 @@ await ageFlag('r2');
 await check('limiti cancellati subito dopo una segnalazione di contenuti rifiutati', (async () => { await assertSucceeds(flag(r2, 'r2', 'f8', 'non_aggiornata', photoFlag('r2', true, false))); await assertFails(deleteDoc(doc(r2, 'limiti/r2'))); })());
 await check('limiti cancellati dopo 31 s', (async () => { await ageFlag('r2'); await assertSucceeds(deleteDoc(doc(r2, 'limiti/r2'))); })());
 
-await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'utenti/alice'), { a: 1 })));
+await check('altre collezioni chiuse', assertFails(setDoc(doc(alice, 'varie/x'), { a: 1 })));
+
+// --- Punto 95: registrazioni approvate dall'amministratore ---
+const ctxMail = (uid, email, provider = 'password') => env.authenticatedContext(uid, { email, firebase: { sign_in_provider: provider } }).firestore();
+const p1 = ctxMail('p1', 'p1@example.test');
+const rj = ctxMail('rj', 'rj@example.test');
+const nodoc = ctxMail('nodoc', 'nodoc@example.test');
+const request = (email) => ({ stato: 'in_attesa', email, creatoIl: serverTimestamp() });
+const decide = (db, uid, stato, extra = {}) => updateDoc(doc(db, 'utenti/' + uid), { stato, decisoDa: 'admin1', decisoIl: serverTimestamp(), ...extra });
+const ageAll = async (uid) => { for (const f of ['lastReportAt', 'lastRemovalAt', 'lastEntranceAt', 'lastFlagAt']) await age(uid, f, 120); };
+const trip95 = (uid) => ({ ownerId: uid, lat: 45, lng: 10, destLat: 45.1, destLng: 10.1, destName: 'Meta', arrived: false, updatedAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 3600 * 1000) });
+await seed('p95', base('alice', { hasPhoto: false }));
+await seed('p95rj', base('rj', { notThereBy: ['rj'], lastNotThereAt: Timestamp.now() }));
+await seed('p95own', base('rj'));
+await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'utenti/rj'), { stato: 'rifiutato', email: 'rj@example.test' }));
+await admin();
+
+await check('95: crea la propria richiesta in attesa', assertSucceeds(setDoc(doc(p1, 'utenti/p1'), request('p1@example.test'))));
+await check('95: creazione già approvata rifiutata', assertFails(setDoc(doc(ctxMail('q1', 'q1@example.test'), 'utenti/q1'), { ...request('q1@example.test'), stato: 'approvato' })));
+await check('95: campo in più rifiutato', assertFails(setDoc(doc(ctxMail('q2', 'q2@example.test'), 'utenti/q2'), { ...request('q2@example.test'), extra: 1 })));
+await check('95: email di un altro rifiutata', assertFails(setDoc(doc(ctxMail('q3', 'q3@example.test'), 'utenti/q3'), request('altro@example.test'))));
+await check('95: ora del client rifiutata', assertFails(setDoc(doc(ctxMail('q4', 'q4@example.test'), 'utenti/q4'), { ...request('q4@example.test'), creatoIl: Timestamp.fromMillis(0) })));
+await check('95: documento di un altro rifiutato', assertFails(setDoc(doc(ctxMail('q5', 'q5@example.test'), 'utenti/altro'), request('q5@example.test'))));
+await check('95: account anonimo rifiutato', assertFails(setDoc(doc(ctxMail('q6', 'q6@example.test', 'anonymous'), 'utenti/q6'), request('q6@example.test'))));
+await check('95: non cambia il proprio stato', assertFails(updateDoc(doc(p1, 'utenti/p1'), { stato: 'approvato' })));
+await check('95: non cambia la propria email', assertFails(updateDoc(doc(p1, 'utenti/p1'), { email: 'x@example.test' })));
+await check('95: legge il proprio documento', assertSucceeds(getDoc(doc(p1, 'utenti/p1'))));
+await check('95: non legge quello degli altri', assertFails(getDoc(doc(p1, 'utenti/alice'))));
+await check('95: non elenca', assertFails(getDocs(collection(p1, 'utenti'))));
+await check('95: l\'amministratore elenca le richieste in attesa', assertSucceeds(getDocs(query(collection(adminDb, 'utenti'), where('stato', '==', 'in_attesa')))));
+await check('95: gli altri non elencano le richieste', assertFails(getDocs(query(collection(r2, 'utenti'), where('stato', '==', 'in_attesa')))));
+
+// In attesa: legge ma non scrive.
+await check('95: in attesa non segnala', assertFails(add(p1, 'p1', 'p1r')));
+await check('95: in attesa non conferma', assertFails(confirm(p1, 'p1', 'p95')));
+await check('95: in attesa non risponde a «si passa?»', assertFails(pass(p1, 'p1', 'passYesBy', 'p95')));
+await check('95: in attesa non ringrazia', assertFails(thank(p1, 'p1', 'p95')));
+await check('95: in attesa non carica foto', assertFails((() => { const b = writeBatch(p1); b.set(doc(p1, 'segnalazioni/p1f'), report('p1', { hasPhoto: true })); b.set(doc(p1, 'foto/p1f'), { data: 'AAAA', userId: 'p1', timestamp: serverTimestamp() }); b.set(doc(p1, 'limiti/p1'), { lastReportAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
+await check('95: in attesa non segnala contenuti', assertFails(flag(p1, 'p1', 'p95', 'falsa', { unreliableBy: arrayUnion('p1') })));
+await check('95: in attesa non crea un viaggio', assertFails(setDoc(doc(p1, 'viaggi/' + 'v'.repeat(24)), trip95('p1'))));
+await check('95: in attesa non risponde sull\'ingresso', assertFails((() => { const b = writeBatch(p1); b.set(doc(p1, 'ingressi/p1i'), { lat: 45, lng: 10, answer: 'accessibile', timestamp: serverTimestamp(), userId: 'p1' }); b.set(doc(p1, 'limiti/p1'), { lastEntranceAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
+await check('95: in attesa non scrive i propri limiti', assertFails(setDoc(doc(p1, 'limiti/p1'), { lastReportAt: serverTimestamp() })));
+await check('95: senza documento non segnala', assertFails(add(nodoc, 'nodoc', 'nd1')));
+
+// Rifiutato: non scrive, ma ritira, cancella e si elimina.
+await check('95: rifiutato non segnala', assertFails(add(rj, 'rj', 'rj1')));
+await check('95: rifiutato ritira un proprio voto', assertSucceeds(updateDoc(doc(rj, 'segnalazioni/p95rj'), { notThereBy: arrayRemove('rj') })));
+await check('95: rifiutato cancella la propria segnalazione', assertSucceeds(deleteDoc(doc(rj, 'segnalazioni/p95own'))));
+await check('95: rifiutato non aggiunge un voto', assertFails(notThere(rj, 'rj', 'p95')));
+await check('95: rifiutato cancella il proprio documento', assertSucceeds(deleteDoc(doc(rj, 'utenti/rj'))));
+
+// Decisione dell'amministratore.
+await check('95: decisoDa di un altro rifiutato', assertFails(decide(adminDb, 'p1', 'approvato', { decisoDa: 'altro' })));
+await check('95: ora del client rifiutata', assertFails(decide(adminDb, 'p1', 'approvato', { decisoIl: Timestamp.fromMillis(0) })));
+await check('95: stato in_attesa rifiutato', assertFails(decide(adminDb, 'p1', 'in_attesa')));
+await check('95: stato inventato rifiutato', assertFails(decide(adminDb, 'p1', 'forse')));
+await check('95: email cambiata rifiutata', assertFails(decide(adminDb, 'p1', 'approvato', { email: 'x@example.test' })));
+await check('95: un utente non approva', assertFails(decide(r2, 'p1', 'approvato', { decisoDa: 'r2' })));
+await check('95: l\'amministratore approva', assertSucceeds(decide(adminDb, 'p1', 'approvato')));
+await ageAll('p1');
+await check('95: dopo l\'approvazione segnala', assertSucceeds(add(p1, 'p1', 'p1ok')));
+await check('95: l\'amministratore senza documento utenti segnala', assertSucceeds((async () => { await ageAll('admin1'); await add(adminDb, 'admin1', 'adm1'); })()));
+await check('95: senza account si leggono ancora segnalazioni e ingressi', assertSucceeds(Promise.all([getDocs(collection(anon, 'segnalazioni')), getDocs(collection(anon, 'ingressi'))])));
+
 await env.cleanup();
 console.log(`\n${ok} passati, ${fail} falliti`);
 process.exit(fail ? 1 : 0);

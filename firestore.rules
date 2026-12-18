@@ -29,6 +29,29 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/amministratori/$(request.auth.uid));
     }
 
+    function userPath() {
+      return /databases/$(database)/documents/utenti/$(request.auth.uid);
+    }
+
+    // Punto 95: può scrivere chi è approvato o è amministratore. Costa una
+    // lettura (due per l'amministratore senza documento): sempre ultima
+    // condizione.
+    function approved() {
+      return signedIn()
+        && ((exists(userPath()) && get(userPath()).data.get('stato', '') == 'approvato')
+          || isAdmin());
+    }
+
+    // Ritiro del proprio uid (art. 17, voce 106): nessuna ora di voto, nessuna
+    // revisione, il proprio uid non viene aggiunto a photoFlaggedBy/unreliableBy.
+    function withdrawalOnly() {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return !keys.hasAny(['lastConfirmedAt', 'lastNotThereAt', 'lastPassVoteAt', 'lastRemoteVoteAt',
+          'lastThankAt', 'resolvedAt', 'resolvedBy', 'photoReview', 'photoReviewedAt', 'hasPhoto', 'photoHidden'])
+        && !(request.auth.uid in request.resource.data.get('photoFlaggedBy', []))
+        && !(request.auth.uid in request.resource.data.get('unreliableBy', []));
+    }
+
     // Una segnalazione valida ha i campi scritti dall'app; la categoria è
     // facoltativa perché le versioni precedenti non la salvavano. Con
     // hasPhoto la foto va salvata nella stessa scrittura. impact è la
@@ -448,7 +471,8 @@ service cloud.firestore {
       // massimo una segnalazione ogni 30 secondi.
       allow create: if signedIn()
         && validReport(request.resource.data, reportId)
-        && stampsNow('lastReportAt');
+        && stampsNow('lastReportAt')
+        && approved();
 
       // Le uniche modifiche ammesse sono la conferma che l'ostacolo c'è
       // ancora, il voto "non c'è più", la risposta "si riesce a passare?"
@@ -456,7 +480,8 @@ service cloud.firestore {
       // non c'è più" (risolta), il ritiro del proprio uid quando si
       // eliminano i propri dati, le segnalazioni di contenuti e il controllo
       // dell'amministratore.
-      allow update: if signedIn() && validReportUpdate(reportId);
+      allow update: if signedIn() && validReportUpdate(reportId)
+        && (withdrawalOnly() || approved());
 
       // Le proprie segnalazioni si cancellano sempre, anche tutte insieme
       // ("Elimina account e dati"). "L'ostacolo non c'è più" su quelle degli
@@ -488,7 +513,8 @@ service cloud.firestore {
         && request.resource.data.timestamp == request.time
         && !exists(reportPath(reportId))
         && getAfter(reportPath(reportId)).data.userId == request.auth.uid
-        && getAfter(reportPath(reportId)).data.get('hasPhoto', false) == true;
+        && getAfter(reportPath(reportId)).data.get('hasPhoto', false) == true
+        && approved();
 
       // Si cancella insieme alla segnalazione, o dall'amministratore
       // («Elimina la foto»).
@@ -522,7 +548,8 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && validFlag(request.resource.data)
-        && stampsNow('lastFlagAt');
+        && stampsNow('lastFlagAt')
+        && approved();
       allow read: if signedIn()
         && (resource.data.userId == request.auth.uid || isAdmin());
       allow delete: if signedIn()
@@ -530,10 +557,31 @@ service cloud.firestore {
     }
 
     // Amministratori: documenti creati a mano dalla console di Firebase.
-    // Ognuno legge solo il proprio (per sapere se lo è); nessuno li scrive
+    // Chi ha il documento conta come approvato (approved()). Ognuno legge solo il proprio (per sapere se lo è); nessuno li scrive
     // dall'app.
     match /amministratori/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Richieste di accesso (punto 95): un documento per utente, creato
+    // dall'app alla registrazione con stato 'in_attesa' e l'email del
+    // token. Lo stato lo cambia solo un amministratore. Il proprietario lo
+    // legge e lo cancella (con l'account); gli altri non lo vedono.
+    match /utenti/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid && !isGuest()
+        && request.resource.data.keys().hasOnly(['stato', 'email', 'creatoIl'])
+        && request.resource.data.keys().hasAll(['stato', 'email', 'creatoIl'])
+        && request.resource.data.stato == 'in_attesa'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.creatoIl == request.time;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stato', 'decisoDa', 'decisoIl'])
+        && request.resource.data.stato in ['approvato', 'rifiutato']
+        && request.resource.data.decisoDa == request.auth.uid
+        && request.resource.data.decisoIl == request.time
+        && isAdmin();
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     // Viaggio condiviso in tempo reale ("Condividi il viaggio"). L'id del
@@ -572,7 +620,8 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.arrived == false
         && request.resource.data.expiresAt > request.time
-        && request.resource.data.expiresAt <= request.time + duration.value(4, 'h');
+        && request.resource.data.expiresAt <= request.time + duration.value(4, 'h')
+        && approved();
 
       // Solo chi condivide aggiorna la posizione, non più di una volta ogni
       // 3 secondi; la scadenza può solo avvicinarsi.
@@ -584,7 +633,8 @@ service cloud.firestore {
         && request.resource.data.destName == resource.data.destName
         && validTrip(request.resource.data)
         && request.time >= resource.data.updatedAt + duration.value(3, 's')
-        && request.resource.data.expiresAt <= resource.data.expiresAt;
+        && request.resource.data.expiresAt <= resource.data.expiresAt
+        && approved();
 
       // "Interrompi" cancella il documento.
       allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
@@ -607,7 +657,8 @@ service cloud.firestore {
         && request.resource.data.answer in ['accessibile', 'gradini', 'non_trovato']
         && request.resource.data.timestamp == request.time
         && request.resource.data.userId == request.auth.uid
-        && stampsNow('lastEntranceAt');
+        && stampsNow('lastEntranceAt')
+        && approved();
       allow delete: if signedIn() && resource.data.userId == request.auth.uid;
     }
 
@@ -619,7 +670,8 @@ service cloud.firestore {
         && validStamp('lastReportAt', 30)
         && validStamp('lastRemovalAt', 10)
         && validStamp('lastEntranceAt', 60)
-        && validStamp('lastFlagAt', 30);
+        && validStamp('lastFlagAt', 30)
+        && approved();
       // Si cancellano con l'account, ma non per saltare l'attesa: solo
       // quando i tempi minimi sono già passati.
       allow delete: if signedIn()
