@@ -526,16 +526,17 @@ await check('95-QA: approvato crea un viaggio (stessa forma di quello rifiutato)
 await check('95-QA: approvato risponde sull\'ingresso', assertSucceeds(addEntrance(p1, 'p1', 'p1i')));
 await check('95-QA: approvato carica una foto', assertSucceeds((() => { const b = writeBatch(p1); b.set(doc(p1, 'segnalazioni/p1f'), report('p1', { hasPhoto: true })); b.set(doc(p1, 'foto/p1f'), { data: 'AAAA', userId: 'p1', timestamp: serverTimestamp() }); b.set(doc(p1, 'limiti/p1'), { lastReportAt: serverTimestamp() }, { merge: true }); return b.commit(); })()));
 
-// Difetto noto (QA, punto 95): withdrawalOnly() controlla che il proprio uid non
-// sia nell'elenco dopo la scrittura, non che non sia stato aggiunto: chi non è
-// approvato e ha segnalato la foto (o detto «non affidabile») non ritira le
-// altre conferme sulla stessa segnalazione, e «Elimina account e dati» fallisce.
-// Si attiva con RUN_KNOWN_BUGS=1 finché le regole non sono corrette.
-if (process.env.RUN_KNOWN_BUGS) {
-  await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'utenti/kb'), { stato: 'rifiutato', email: 'kb@example.test' }));
-  await seed('qa-kb', base('alice', { hasPhoto: true, confirmedBy: ['kb'], photoFlaggedBy: ['kb'], photoFlagRegistered: true }));
-  await check('95-QA (bug noto): rifiutato ritira la conferma anche se ha segnalato la foto', assertSucceeds(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { confirmedBy: arrayRemove('kb') })));
-}
+// Ritiro di un voto alla volta (QA, punto 95): chi non è approvato e ha il
+// proprio uid anche in photoFlaggedBy/unreliableBy ritira comunque le altre
+// conferme, così «Elimina account e dati» non fallisce.
+await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'utenti/kb'), { stato: 'in_attesa', email: 'kb@example.test' }));
+await seed('qa-kb', base('alice', { hasPhoto: true, confirmedBy: ['kb'], photoFlaggedBy: ['kb'], photoFlagRegistered: true, unreliableBy: ['kb'], notThereBy: ['kb'] }));
+await check('95-QA: in attesa ritira la conferma anche se ha segnalato la foto', assertSucceeds(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { confirmedBy: arrayRemove('kb') })));
+await check('95-QA: in attesa ritira un voto con l\'uid anche in unreliableBy', assertSucceeds(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { notThereBy: arrayRemove('kb') })));
+await check('95-QA: in attesa ritira la segnalazione della foto', assertSucceeds(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { photoFlaggedBy: arrayRemove('kb'), photoFlagRegistered: false })));
+await check('95-QA: in attesa non aggiunge il proprio uid a photoFlaggedBy', assertFails(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'segnalazioni/qa-kb'), { photoFlaggedBy: arrayUnion('kb'), photoFlagRegistered: true })));
+await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'viaggi/' + 'k'.repeat(24)), { ...trip95('kb'), updatedAt: Timestamp.fromMillis(Date.now() - 10000) }));
+await check('95-QA: in attesa non aggiorna un viaggio', assertFails(updateDoc(doc(ctxMail('kb', 'kb@example.test'), 'viaggi/' + 'k'.repeat(24)), { lat: 45.003, updatedAt: serverTimestamp() })));
 
 // Revoca: chi era approvato e poi viene rifiutato smette di scrivere, ma "Interrompi" resta.
 await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'viaggi/' + 'v'.repeat(24)), { updatedAt: Timestamp.fromMillis(Date.now() - 10000) }));
