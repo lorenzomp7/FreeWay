@@ -55,6 +55,7 @@ import '../services/opening_hours.dart';
 import '../services/place_accessibility_service.dart';
 import '../services/recent_places_service.dart';
 import '../services/route_cost.dart';
+import '../services/route_issue.dart';
 import '../services/saved_places_service.dart';
 import '../services/routing_service.dart';
 import '../services/transit_service.dart';
@@ -1265,13 +1266,15 @@ class _MapScreenState extends State<MapScreen>
         );
       }
       _fitRoute();
-      if (routes.isEmpty && mode == TravelMode.transit) {
-        _showSnack(
-          'Nessun collegamento con i mezzi pubblici trovato. Transitous non '
-          'copre ancora tutte le aziende di trasporto (a Brescia per ora solo '
-          'i treni).',
-          icon: Icons.directions_transit_rounded,
-        );
+      if (mode == TravelMode.transit) {
+        final issue = transitIssue(routes);
+        if (issue != null) {
+          _showSnack(
+            issue.message,
+            icon: Icons.directions_transit_rounded,
+            action: _issueAction(issue),
+          );
+        }
       }
       unawaited(_loadWeather(start));
       // Cordoli da salire e da scendere oltre i limiti scelti (in auto solo
@@ -1300,6 +1303,14 @@ class _MapScreenState extends State<MapScreen>
         return;
       }
       setState(() => _isCalculating = false);
+      if (error is RouteIssueException) {
+        _showSnack(
+          error.issue.message,
+          icon: Icons.error_outline_rounded,
+          action: _issueAction(error.issue),
+        );
+        return;
+      }
       _showError(
         error is TransitException
             ? error.message
@@ -1307,6 +1318,36 @@ class _MapScreenState extends State<MapScreen>
         Icons.error_outline_rounded,
       );
     }
+  }
+
+  /// Il pulsante del messaggio «percorso non trovato» ([RouteIssue]): cosa
+  /// fare per risolvere. `null` se non c'è niente da proporre.
+  SnackBarAction? _issueAction(RouteIssue issue) {
+    final label = issue.actionLabel;
+    final VoidCallback? onPressed = switch (issue.action) {
+      RouteIssueAction.moveStart => () => _chooseOnMap(isStart: true),
+      RouteIssueAction.nearestEntrance => _useNearestEntrance(),
+      // La scelta della tappa sulla mappa arriva con un commit a parte.
+      RouteIssueAction.addStop => null,
+      // Tutto il tragitto senza mezzi, con i vincoli della sedia a rotelle.
+      RouteIssueAction.walkOnly => () => _setTravelMode(TravelMode.wheelchair),
+      null => null,
+    };
+    if (label == null || onPressed == null) return null;
+    return SnackBarAction(label: label, onPressed: onPressed);
+  }
+
+  /// L'arrivo sull'ingresso accessibile più vicino; `null` se l'arrivo non è
+  /// noto o il luogo non ha ingressi segnati.
+  VoidCallback? _useNearestEntrance() {
+    final end = _endPoint;
+    if (end == null) return null;
+    final entrance = nearestEntrance(
+      _placeAccessibility?.entrances ?? const <PlaceEntrance>[],
+      end,
+    );
+    if (entrance == null) return null;
+    return () => _chooseEntrance(entrance);
   }
 
   /// Aggiunge ai percorsi mostrati l'avviso sui cordoli quando arriva da

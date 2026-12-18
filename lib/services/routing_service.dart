@@ -15,6 +15,7 @@ import 'geo_utils.dart';
 import 'kerb_service.dart';
 import 'obstacle_avoidance.dart';
 import 'route_cost.dart';
+import 'route_issue.dart';
 import 'route_warnings.dart';
 import 'traffic_service.dart';
 import 'valhalla_attributes.dart';
@@ -109,6 +110,14 @@ class RoutingService {
     List<LatLng> via = const [],
     RoutePreferences preferences = RoutePreferences.defaults,
   }) async {
+    // Oltre il limite di OpenRouteService il percorso non si calcola e non si
+    // chiede a nessun servizio.
+    final limitKm = orsLimitKm(mode);
+    if (crowFlyMeters([start, ...via, end]) > limitKm * 1000) {
+      throw RouteIssueException(
+        RouteIssue(RouteIssueKind.tooFar, limitKm: limitKm),
+      );
+    }
     final walking = mode == TravelMode.walking;
     final routes = await _getRoutes(start, end, obstacles,
         walking: walking, via: via, preferences: preferences);
@@ -150,6 +159,10 @@ class RoutingService {
     // Tappe intermedie scelte dall'utente, come "Add stop" di Google Maps.
     final waypoints = [start, ...via, end];
     var candidates = <RouteOption>[];
+    // Il primo motivo di OpenRouteService per cui non c'è un percorso (quello
+    // della richiesta più completa): serve se nessun servizio ne trova uno.
+    RouteIssue? issue;
+    void note(RouteIssue found) => issue ??= found;
     // A piedi, con passeggino, deambulatore o bastone: niente scale.
     final avoidStepsOnFoot = walking && preferences.avoidStepsOnFoot;
     if (usesWheelchairProfile) {
@@ -160,6 +173,7 @@ class RoutingService {
             alternatives: true,
             profile: 'foot-walking',
             avoidFeatures: avoidStepsOnFoot ? const ['steps'] : const [],
+            onIssue: note,
           );
           // Nessun percorso senza scale: meglio uno con, detto chiaramente.
           if (candidates.isEmpty && avoidStepsOnFoot) {
@@ -167,6 +181,7 @@ class RoutingService {
               waypoints,
               alternatives: true,
               profile: 'foot-walking',
+              onIssue: note,
             );
             for (final route in candidates) {
               route.ignoresPreferences = true;
@@ -182,13 +197,14 @@ class RoutingService {
             blocking,
             preferences.orsRestrictions,
             limits,
+            note,
           );
           // Nessun percorso rispetta tutte le opzioni (ORS ha risposto
           // «nessun percorso»): meglio un percorso senza limiti, detto
           // chiaramente, che nessun percorso.
           if (candidates.isEmpty) {
             candidates =
-                await _orsCandidates(waypoints, blocking, null, limits);
+                await _orsCandidates(waypoints, blocking, null, limits, note);
             for (final route in candidates) {
               route.ignoresPreferences = true;
             }
@@ -255,7 +271,11 @@ class RoutingService {
         // HERE è facoltativo.
       }
     }
-    if (candidates.isEmpty) throw Exception('Nessun percorso trovato');
+    if (candidates.isEmpty) {
+      throw RouteIssueException(
+        issue ?? const RouteIssue(RouteIssueKind.noRoute),
+      );
+    }
 
     for (final route in candidates) {
       // A piedi blocca chi ha gravità «blocca»; in sedia a rotelle chi è
@@ -469,6 +489,7 @@ class RoutingService {
     List<Obstacle> blocking,
     Map<String, Object>? restrictions,
     SlopeLimits limits,
+    void Function(RouteIssue)? onIssue,
   ) async {
     final avoid =
         selectAvoided(waypoints, blocking, limit: maxAvoidedObstacles);
@@ -479,6 +500,7 @@ class RoutingService {
         restrictions: restrictions,
         avoidFeatures: const ['steps'],
         limits: limits,
+        onIssue: onIssue,
       ),
       if (avoid.isNotEmpty)
         _fetchOrsRoutes(
@@ -487,6 +509,7 @@ class RoutingService {
           restrictions: restrictions,
           avoidFeatures: const ['steps'],
           limits: limits,
+          onIssue: onIssue,
         ),
     ];
     final results = await Future.wait(
@@ -515,6 +538,7 @@ class RoutingService {
     Map<String, Object>? restrictions,
     List<String> avoidFeatures = const [],
     SlopeLimits? limits,
+    void Function(RouteIssue)? onIssue,
   }) async {
     final body = orsRequestBody(
       waypoints,
@@ -538,6 +562,12 @@ class RoutingService {
       // «Nessun percorso» è una risposta: con altri limiti può esserci.
       // Quota, errori del server e richieste rifiutate no.
       final text = utf8.decode(response.bodyBytes, allowMalformed: true);
+      final found = orsIssue(
+        response.statusCode,
+        text,
+        waypointCount: waypoints.length,
+      );
+      if (found != null) onIssue?.call(found);
       if (isOrsNoRoute(response.statusCode, text)) return [];
       throw OrsUnavailableException(response.statusCode);
     }
