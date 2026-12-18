@@ -404,6 +404,66 @@ void main() {
     expect(pauses, const [Duration(seconds: 1), Duration(seconds: 1)]);
   });
 
+  test('il tetto di 8 s conta anche la durata delle richieste e la pausa', () async {
+    var now = DateTime(2026);
+    final traces = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.path == '/trace_attributes') {
+        traces.add(request.url.path);
+        now = now.add(const Duration(milliseconds: 6500));
+        return http.Response(jsonEncode(attributes()), 200);
+      }
+      return http.Response(
+        jsonEncode({
+          'trip': trip(points),
+          'alternates': [
+            {'trip': trip(const [start, LatLng(45.5405, 10.223), end], km: 0.6)},
+          ],
+        }),
+        200,
+      );
+    });
+    final routes = await RoutingService(
+      client: client,
+      orsApiKey: '',
+      sleep: (d) async => now = now.add(d),
+      now: () => now,
+    ).getRoutes(start, end, const []);
+    expect(routes, hasLength(2));
+    // Dopo 7,5 s (1 s di pausa + 6,5 s) non resta tempo per il secondo.
+    expect(traces, hasLength(1));
+  });
+
+  test('con 1 s di tempo residuo dopo la pausa la seconda richiesta parte',
+      () async {
+    var now = DateTime(2026);
+    final traces = <String>[];
+    final client = MockClient((request) async {
+      if (request.url.path == '/trace_attributes') {
+        traces.add(request.url.path);
+        now = now.add(const Duration(seconds: 5));
+        return http.Response(jsonEncode(attributes()), 200);
+      }
+      return http.Response(
+        jsonEncode({
+          'trip': trip(points),
+          'alternates': [
+            {'trip': trip(const [start, LatLng(45.5405, 10.223), end], km: 0.6)},
+          ],
+        }),
+        200,
+      );
+    });
+    await RoutingService(
+      client: client,
+      orsApiKey: '',
+      sleep: (d) async => now = now.add(d),
+      now: () => now,
+    ).getRoutes(start, end, const []);
+    // 1 s di pausa + 5 s = 6 s: restano 2 s, tolta la pausa 1 s.
+    expect(traces, hasLength(2));
+  });
+
   test('con valhallaAttributes falso non chiede trace_attributes', () async {
     final calls = Calls();
     final client = MockClient((request) async {

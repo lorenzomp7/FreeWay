@@ -73,12 +73,14 @@ class RoutingService {
     ExtraRoutes? extraRoutes,
     bool valhallaAttributes = true,
     Future<void> Function(Duration)? sleep,
+    DateTime Function()? now,
   }) : _client = client ?? http.Client(),
        _orsApiKey = orsApiKey,
        _useValhalla = useValhalla,
        _extraRoutes = extraRoutes,
        _valhallaAttributes = valhallaAttributes,
-       _sleep = sleep ?? ((d) => Future<void>.delayed(d));
+       _sleep = sleep ?? ((d) => Future<void>.delayed(d)),
+       _now = now ?? DateTime.now;
 
   final http.Client _client;
   final String _orsApiKey;
@@ -86,6 +88,7 @@ class RoutingService {
   final ExtraRoutes? _extraRoutes;
   final bool _valhallaAttributes;
   final Future<void> Function(Duration) _sleep;
+  final DateTime Function() _now;
 
   /// Raggio (in metri) entro cui un ostacolo è considerato sul percorso.
   static const double obstacleRadius = 30;
@@ -835,6 +838,8 @@ class RoutingService {
   /// caratteri non si chiede a `trace_attributes`: sarebbe troppo lungo.
   static const int maxTraceUrlLength = 8000;
 
+  static const Duration _traceTimeout = Duration(seconds: 6);
+
   /// Tempo massimo di tutte le richieste `trace_attributes` di un calcolo.
   static const Duration maxTraceTime = Duration(seconds: 8);
 
@@ -844,9 +849,12 @@ class RoutingService {
   /// server FOSSGIS accetta una richiesta al secondo). Se qualcosa va male
   /// il percorso resta com'è, con gli avvisi dalle manovre.
   Future<void> _annotateValhalla(List<RouteOption> routes) async {
-    final watch = Stopwatch()..start();
+    const pause = Duration(seconds: 1);
+    final startedAt = _now();
     for (final route in routes) {
-      if (watch.elapsed > maxTraceTime) return;
+      // Tempo che resta dei maxTraceTime, tolta la pausa prima della richiesta.
+      final left = maxTraceTime - _now().difference(startedAt) - pause;
+      if (left < const Duration(seconds: 1)) continue;
       try {
         final uri = Uri.https(
           kValhallaHost,
@@ -854,10 +862,10 @@ class RoutingService {
           {'json': jsonEncode(valhallaTraceRequest(route.points))},
         );
         if (uri.toString().length > maxTraceUrlLength) continue;
-        await _sleep(const Duration(seconds: 1));
+        await _sleep(pause);
         final response = await _client
             .get(uri)
-            .timeout(const Duration(seconds: 6));
+            .timeout(left < _traceTimeout ? left : _traceTimeout);
         if (response.statusCode != 200) continue;
         final data =
             jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
