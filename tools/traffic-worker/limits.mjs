@@ -1,20 +1,23 @@
-// Tetti alle richieste HERE, per non uscire dalle soglie gratuite.
+// Tetti alle richieste HERE e openrouteservice, per non uscire dalle soglie gratuite.
 //
 // HERE non permette di impostare un tetto che blocchi le richieste: si
 // possono solo ricevere avvisi. Il tetto quindi è qui: un contatore (un solo
 // oggetto per server, che serve una richiesta alla volta, quindi i conteggi
 // non si sovrappongono; vedi server.mjs) conta, per ogni servizio:
 //   - le richieste di ogni persona nel giorno (UTC);
-//   - le richieste a HERE nel mese (UTC), di tutte le persone insieme.
+//   - le richieste a HERE (o a openrouteservice) nel mese (UTC), di tutte le persone insieme.
 // Arrivati a un tetto il Worker smette di chiamare HERE: l'app usa i servizi
-// di sempre (ORS, Valhalla, OSRM, Transitous, Photon).
+// di sempre (Valhalla, OSRM, Transitous, Photon).
 
-export const SERVICES = ['routing', 'traffic', 'transit', 'search'];
+export const SERVICES = ['routing', 'traffic', 'transit', 'search', 'ors'];
 
 /** Valori predefiniti; si cambiano con le variabili LIMITE_* (deploy/compose.yml, render.yaml). */
 export const DEFAULTS = {
   perUserDay: 30,
-  perMonth: { routing: 4500, traffic: 4400, transit: 2000, search: 25000 },
+  // openrouteservice (/ors): un calcolo in sedia a rotelle fa 1-4 richieste e in
+  // navigazione si ricalcola spesso, quindi la persona ha un tetto più alto.
+  orsPerUserDay: 100,
+  perMonth: { routing: 4500, traffic: 4400, transit: 2000, search: 25000, ors: 55000 },
 };
 
 function num(value, fallback) {
@@ -25,11 +28,13 @@ function num(value, fallback) {
 export function limitsFrom(env = {}) {
   return {
     perUserDay: num(env.LIMITE_UTENTE_GIORNO, DEFAULTS.perUserDay),
+    orsPerUserDay: num(env.LIMITE_UTENTE_GIORNO_ORS, DEFAULTS.orsPerUserDay),
     perMonth: {
       routing: num(env.LIMITE_MESE_ROUTING, DEFAULTS.perMonth.routing),
       traffic: num(env.LIMITE_MESE_TRAFFIC, DEFAULTS.perMonth.traffic),
       transit: num(env.LIMITE_MESE_TRANSIT, DEFAULTS.perMonth.transit),
       search: num(env.LIMITE_MESE_SEARCH, DEFAULTS.perMonth.search),
+      ors: num(env.LIMITE_MESE_ORS, DEFAULTS.perMonth.ors),
     },
   };
 }

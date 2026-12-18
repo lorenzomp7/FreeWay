@@ -1,5 +1,5 @@
 // Server Node di FreeWay: esegue worker.mjs (accesso obbligatorio, tetti,
-// HERE e TomTom) sulla VM Oracle (deploy/) e su Render (render.yaml).
+// HERE, TomTom e openrouteservice) sulla VM Oracle (deploy/) e su Render (render.yaml).
 //
 //   PORT=8787 DATA_DIR=./data HERE_API_KEY=... node server.mjs
 //
@@ -12,13 +12,13 @@
 //   - la memoria delle risposte (caches.default) è in RAM.
 // Variabili (deploy/compose.yml per la VM, render.yaml per Render):
 // ALLOWED_ORIGINS, FIREBASE_PROJECT_ID, LIMITE_* (limits.mjs), i segreti
-// HERE_API_KEY e TOMTOM_KEY e il nome del server SERVER_NAME ("vm" o
+// HERE_API_KEY, TOMTOM_KEY e ORS_API_KEY e il nome del server SERVER_NAME ("vm" o
 // "render"), mostrato da /health.
 //
 // Staffetta (standby.mjs), solo su Render: VM_HEALTH_URL è l'indirizzo della
 // /health della VM (lo scrive il workflow «Staffetta HERE su Render», mai nella
 // repo). Con questa variabile il server è la riserva: controlla la VM subito
-// all'avvio e poi ogni STANDBY_CHECK_MS, e risponde con HERE e TomTom solo
+// all'avvio e poi ogni STANDBY_CHECK_MS, e risponde con HERE, TomTom e openrouteservice solo
 // quando la VM non risponde da STANDBY_DOWN_MS; torna in attesa quando la VM
 // risponde di nuovo da STANDBY_UP_MS (ogni controllo dura al massimo
 // STANDBY_TIMEOUT_MS). Il controllo è una richiesta in uscita con un timer
@@ -172,7 +172,7 @@ export function avviaStaffetta(vars, { log = console.log } = {}) {
       if (act === 'take') {
         log(
           `staffetta: il server principale non risponde da ${Math.round(standby.o.downMs / 1000)} s, ` +
-            'la riserva risponde alle richieste HERE e TomTom',
+            'la riserva risponde alle richieste HERE, TomTom e openrouteservice',
         );
       } else if (act === 'release') {
         log('staffetta: il server principale risponde di nuovo, la riserva torna in attesa');
@@ -181,12 +181,35 @@ export function avviaStaffetta(vars, { log = console.log } = {}) {
       running = false;
     }
   };
-  log('staffetta: server di riserva, HERE e TomTom solo se il server principale non risponde');
+  log('staffetta: server di riserva, HERE, TomTom e openrouteservice solo se il server principale non risponde');
   controlla();
   // STANDBY_CHECK_MS=0 farebbe un controllo dopo l'altro: vale il predefinito.
   const timer = setInterval(controlla, standby.o.checkMs || STANDBY_DEFAULTS.checkMs);
   timer.unref();
   return { standby, stop: () => clearInterval(timer) };
+}
+
+/** Corpo massimo di una POST (le richieste di percorso, /ors). */
+export const MAX_BODY_BYTES = 1_000_000;
+
+/** Il corpo di [req], o null se supera [MAX_BODY_BYTES] (il resto si scarta). */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > MAX_BODY_BYTES) resolve(null);
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        resolve(null);
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
 }
 
 /** Il server HTTP: ogni richiesta passa a worker.mjs. */
@@ -197,9 +220,23 @@ export function createServer(env) {
       for (const [k, v] of Object.entries(req.headers)) {
         if (typeof v === 'string') headers.set(k, v);
       }
+      // Il corpo si legge solo nelle POST (i percorsi ORS): oltre 1 MB si
+      // risponde 413 subito, senza tenere in memoria il resto.
+      let body;
+      if (req.method === 'POST') {
+        body = await readBody(req);
+        if (!body) {
+          res.writeHead(413, { 'Content-Type': 'text/plain', Connection: 'close' });
+          res.end('Richiesta troppo grande (massimo 1 MB)');
+          // Il resto del corpo si scarta, senza tenerlo in memoria.
+          req.resume();
+          return;
+        }
+      }
       const request = new Request(new URL(req.url ?? '/', 'http://freeway.local'), {
         method: req.method,
         headers,
+        body,
       });
       const pending = [];
       const response = await worker.fetch(request, env, { waitUntil: (p) => pending.push(p) });

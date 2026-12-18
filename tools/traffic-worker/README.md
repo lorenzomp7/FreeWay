@@ -1,4 +1,4 @@
-# Server API di FreeWay: servizi HERE e traffico TomTom
+# Server API di FreeWay: servizi HERE, traffico TomTom e percorsi openrouteservice
 
 L'app non può contenere chiavi di servizi a pagamento: tutto ciò che è
 nell'app finisce nel codice pubblico del sito. Per questo chiede i dati a
@@ -6,7 +6,8 @@ questo piccolo server, che tiene le chiavi come segreti e:
 
 - risponde **solo a chi ha fatto l'accesso con un account** (email o Google);
 - tiene i **tetti** che fanno restare HERE nelle soglie gratuite;
-- offre i servizi HERE e, se c'è la chiave, il traffico TomTom.
+- offre i servizi HERE e, se c'è la chiave, il traffico TomTom e i percorsi openrouteservice
+  (`/ors`: la chiave resta sul server, non nel sito né nell'APK).
 
 Il codice è in questa cartella: `worker.mjs` (indirizzi e controlli),
 `auth.mjs` (accesso), `limits.mjs` (tetti), `here.mjs` (HERE), `standby.mjs`
@@ -68,7 +69,7 @@ coda dalla precedente appena parte; la **Guardia sentinella**
 (`guardia-sentinella.yml`) la riavvia se un'esecuzione muore prima di farlo.
 Con la VM in funzione Render dorme e non consuma le ore gratuite.
 
-### Staffetta HERE e TomTom
+### Staffetta HERE, TomTom e openrouteservice
 
 Su Render il disco è temporaneo (i contatori dei tetti ripartono a ogni sonno)
 e l'indirizzo è pubblico: chiunque lo conosca potrebbe svegliarlo e spendere
@@ -79,7 +80,7 @@ come la staffetta di aisstream di BoatRadar (`standby.mjs`):
   `server.mjs` controlla la VM all'avvio e poi ogni 30 s
   (`STANDBY_CHECK_MS`, tempo massimo `STANDBY_TIMEOUT_MS`, 10 s). La VM è su
   solo se risponde 200 con `"ok": true`;
-- finché la VM risponde, le richieste HERE e TomTom ricevono 503 «Riserva in
+- finché la VM risponde, le richieste HERE, TomTom e `/ors` ricevono 503 «Riserva in
   attesa: il server principale risponde», prima della verifica del token: non
   si contano, non chiamano niente, e l'app passa ai servizi gratuiti;
 - quando la VM non risponde da 1 minuto (`STANDBY_DOWN_MS`) Render risponde
@@ -100,7 +101,7 @@ la VM accesa, come prima.
 L'app manda il token di Firebase Authentication di chi ha fatto l'accesso; il
 server ne controlla firma, progetto (`FIREBASE_PROJECT_ID`) e scadenza. L'ospite
 senza account e i vecchi account anonimi ricevono 401 o 403 e nessuna
-richiesta parte verso HERE o TomTom. `/health` (stato del server, per la
+richiesta parte verso HERE, TomTom o openrouteservice. `/health` (stato del server, per la
 sentinella e per il risveglio di Render dall'app) è l'unico indirizzo senza
 accesso, non contiene dati e si legge da qualunque sito (CORS `*`, senza
 credenziali): senza, nel browser il risveglio fallirebbe sempre.
@@ -114,6 +115,7 @@ credenziali): senza, nel browser il risveglio fallirebbe sempre.
 | `/here/transit` | HERE Public Transit API v8, `accessibility=wheelchair` | mezzi accessibili quando Transitous non risponde o non trova nulla |
 | `/here/search` | HERE Geocoding & Search API v7 | ricerca quando Photon non trova nulla |
 | `/?points=` | TomTom Flow Segment Data | «Meno traffico» (solo con `TOMTOM_KEY`) |
+| `POST /ors/{profilo}` | openrouteservice Directions, solo `wheelchair` e `foot-walking` (solo con `ORS_API_KEY`) | percorso in sedia a rotelle o a piedi con la chiave sul server: il corpo JSON dell'app passa così com'è e la risposta torna invariata; gli errori di chiave, quota e rete diventano 503 e l'app passa a Valhalla |
 
 ## Tetti per restare gratis
 
@@ -128,6 +130,8 @@ conto suo, quindi le soglie gratuite sono divise tra VM e Render:
 | cantieri e chiusure, al mese | 3.900 | 250 | 5.000, condivise con DriveNow |
 | mezzi pubblici, al mese | 1.800 | 100 | da verificare sul listino |
 | ricerca, al mese | 22.500 | 1.250 | 30.000 |
+| percorsi openrouteservice (`/ors`), per persona al giorno | 100 | 100 | — |
+| percorsi openrouteservice, al mese | 55.000 | 2.500 | circa 60.000 (2.000 al giorno, blocco rigido) |
 
 Sulla VM i contatori stanno nel volume `freeway-data` e restano fra un deploy
 e l'altro. Su Render Free il disco non resta: i contatori ripartono a ogni
@@ -138,6 +142,10 @@ al mese dopo (UTC) e l'app usa i servizi di sempre. Le risposte già in memoria
 (2 minuti per cantieri e mezzi, 10 per i percorsi, un giorno per la ricerca)
 non contano. Come seconda rete, nella dashboard di HERE imposta un avviso di
 consumo per ogni servizio (per esempio a 4.000).
+
+Per openrouteservice il tetto per persona è `LIMITE_UTENTE_GIORNO_ORS` e quello del mese
+`LIMITE_MESE_ORS`. Il piano gratuito di ORS ha un blocco rigido (2.000 percorsi al giorno): oltre, ORS risponde 429,
+il server dà 503 e l'app usa Valhalla, sempre a 0 €.
 
 I valori si cambiano con le variabili `LIMITE_*` in `deploy/compose.yml` (VM)
 e `render.yaml` (Render).
@@ -152,8 +160,9 @@ In **Settings → Secrets and variables → Actions** del repository:
 | Secret | `VM_SSH_KEY` | chiave privata SSH di deploy di FreeWay, autorizzata sulla VM solo per FreeWay: `Get-Content "$HOME\.ssh\freeway_deploy.pub" \| ssh -i "$HOME\.ssh\oracle-vm.key" ubuntu@<IP della VM> "sudo deploy-gate-add-key freeway"` (cancello delle chiavi, repo GateVM). Se manca, il passo «Chiave SSH» stampa il comando |
 | Secret | `HERE_API_KEY` | la chiave HERE di FreeWay |
 | Secret | `TOMTOM_KEY` | facoltativa: la chiave TomTom (account gratuito su <https://developer.tomtom.com>) |
+| Secret | `ORS_API_KEY` | facoltativa: la chiave openrouteservice. Solo il server la usa (sito e APK non l'hanno più): senza, `/ors` risponde 503 e l'app usa Valhalla e OSRM |
 
-Su Render le stesse `HERE_API_KEY` e, se c'è, `TOMTOM_KEY` non si scrivono a mano: le copia il workflow
+Su Render le stesse `HERE_API_KEY` e, se ci sono, `TOMTOM_KEY` e `ORS_API_KEY` non si scrivono a mano: le copia il workflow
 **Chiavi su Render** (`.github/workflows/chiavi-render.yml`) dai secret di GitHub nell'Environment del servizio
 («FreeWay», `srv-dc7jque1egvs73d17mi0`: prima di scrivere controlla che il servizio abbia quel nome) e, solo se
 qualcosa è cambiato, avvia un deploy. Serve una volta il secret `RENDER_API_KEY` (Render → Account Settings → API

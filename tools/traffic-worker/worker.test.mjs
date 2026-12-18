@@ -500,7 +500,7 @@ test('ORS: profilo non ammesso 400 (mai 404); GET 405', async () => {
   fakeOrs(calls);
   const env = orsEnv();
   const auth = await token();
-  for (const p of ['driving-car', 'cycling-regular', '', 'wheelchair/x', '..']) {
+  for (const p of ['driving-car', 'cycling-regular', '', 'wheelchair/x', 'Wheelchair']) {
     const r = await ask(`/ors/${p}`, env, { auth, method: 'POST', body: ORS_BODY });
     assert.equal(r.status, 400, p);
     assert.equal(await r.text(), 'Parametri non validi');

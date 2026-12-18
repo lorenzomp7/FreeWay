@@ -227,7 +227,7 @@ test('staffetta su Render: VM su → HERE 503 senza contare; VM giù da downMs �
     await waitFor(async () => (await health()).staffetta.active, 'riserva attiva');
     h = await health();
     assert.equal(h.staffetta.takes, 1);
-    assert.match(s.log(), /staffetta: il server principale non risponde da \d+ s, la riserva risponde alle richieste HERE e TomTom/);
+    assert.match(s.log(), /staffetta: il server principale non risponde da \d+ s, la riserva risponde alle richieste HERE, TomTom e openrouteservice/);
     const served = await s.get(path, auth);
     assert.equal(served.status, 200);
     assert.deepEqual(await served.json(), { incidents: [] });
