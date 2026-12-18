@@ -69,6 +69,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tool/controlla_privacy.py
+          sparse-checkout-cone-mode: false
       - uses: actions/configure-pages@v5
       - name: Deploy to GitHub Pages
         id: deployment
