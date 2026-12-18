@@ -10,6 +10,7 @@ import '../services/open_link.dart';
 import '../services/opening_hours.dart' show formatClock;
 import '../services/route_cost.dart';
 import '../services/route_cost_tuning.dart';
+import '../services/route_streets.dart';
 import '../services/transit_service.dart' show TransitService;
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -189,7 +190,7 @@ class RouteOptionsSheet extends StatelessWidget {
               ),
             ),
             SizedBox(
-              height: 150,
+              height: 168,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
@@ -200,6 +201,7 @@ class RouteOptionsSheet extends StatelessWidget {
                   isSelected: index == selectedIndex,
                   onTap: () => onSelect(index),
                   departure: now ?? DateTime.now(),
+                  via: routeViaText(routes[index], routes),
                 ),
               ),
             ),
@@ -495,11 +497,16 @@ class RouteCard extends StatelessWidget {
     required this.isSelected,
     required this.onTap,
     this.departure,
+    this.via,
   });
 
   final RouteOption route;
   final bool isSelected;
   final VoidCallback onTap;
+
+  /// «via X» (o «via X e Y»): la via che distingue questo percorso dagli
+  /// altri; `null` se non ce n'è.
+  final String? via;
 
   /// Con l'ora di partenza la scheda dice anche a che ora si arriva.
   final DateTime? departure;
@@ -514,6 +521,10 @@ class RouteCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final badge = _obstacleBadge(context, route);
     final accessibility = route.accessibility;
+    // Etichetta con la via, per il lettore di schermo.
+    final shownLabel = route.label.isNotEmpty
+        ? route.label
+        : (route.isRecommended ? 'Consigliato' : 'Percorso ${route.index + 1}');
     final start = departure;
     final leaves = route.departureTime;
     final arrives = route.arrivalTime;
@@ -546,60 +557,83 @@ class RouteCard extends StatelessWidget {
           children: [
             // L'orario d'arrivo tiene la sua larghezza finché lascia almeno
             // [_minLabelWidth] all'etichetta; se no si accorcia con i puntini.
-            LayoutBuilder(
-              builder: (context, constraints) => Row(
-                children: [
-                  if (route.isRecommended)
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: RecommendedChip(
-                          label: route.label.isNotEmpty
-                              ? route.label
-                              : 'Consigliato',
-                          color: colors.success,
-                          background: colors.successSoft,
-                          icon: Icons.verified_rounded,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) => Row(
+                    children: [
+                      if (route.isRecommended)
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: RecommendedChip(
+                              label: route.label.isNotEmpty
+                                  ? route.label
+                                  : 'Consigliato',
+                              color: colors.success,
+                              background: colors.successSoft,
+                              icon: Icons.verified_rounded,
+                              semanticsLabel: via == null
+                                  ? null
+                                  : '$shownLabel, $via',
+                            ),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: Text(
+                            route.label.isNotEmpty
+                                ? route.label
+                                : 'Percorso ${route.index + 1}',
+                            semanticsLabel: via == null
+                                ? null
+                                : '$shownLabel, $via',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelMedium,
+                          ),
                         ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: Text(
-                        route.label.isNotEmpty
-                            ? route.label
-                            : 'Percorso ${route.index + 1}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelMedium,
+                      if (arrival != null) ...[
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.max(
+                              0.0,
+                              constraints.maxWidth - 6 - _minLabelWidth,
+                            ),
+                          ),
+                          child: Text(
+                            route.usesTransit ? arrival : 'Arrivo $arrival',
+                            semanticsLabel: route.usesTransit
+                                ? 'Parte alle ${formatClock(leaves!)}, arriva alle '
+                                      '${formatClock(arrives!)}'
+                                : 'Arrivo alle $arrival',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),,
+                if (via != null)
+                  ExcludeSemantics(
+                    child: Text(
+                      via!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.textSecondary,
                       ),
                     ),
-                  if (arrival != null) ...[
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: math.max(
-                          0.0,
-                          constraints.maxWidth - 6 - _minLabelWidth,
-                        ),
-                      ),
-                      child: Text(
-                        route.usesTransit ? arrival : 'Arrivo $arrival',
-                        semanticsLabel: route.usesTransit
-                            ? 'Parte alle ${formatClock(leaves!)}, arriva alle '
-                                  '${formatClock(arrives!)}'
-                            : 'Arrivo alle $arrival',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelMedium?.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+                  ),
+              ],
             ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -1097,12 +1131,16 @@ class RecommendedChip extends StatelessWidget {
     required this.color,
     required this.background,
     required this.icon,
+    this.semanticsLabel,
   });
 
   final String label;
   final Color color;
   final Color background;
   final IconData icon;
+
+  /// Testo per il lettore di schermo, se diverso da [label].
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1120,6 +1158,7 @@ class RecommendedChip extends StatelessWidget {
           Flexible(
             child: Text(
               label,
+              semanticsLabel: semanticsLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(

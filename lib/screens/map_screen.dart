@@ -1798,7 +1798,7 @@ class _MapScreenState extends State<MapScreen>
 
   /// Altezza stimata della scheda dei percorsi.
   double get _routeSheetHeight =>
-      404 +
+      422 +
       (_arrivalWarning == null ? 0 : 22) +
       (_routePrefsSummary == null ? 0 : 18) +
       (_routes.isNotEmpty &&
