@@ -292,6 +292,20 @@ await check('risposta sul luogo altrui non cancellabile', assertFails(deleteDoc(
 await check('chi ha risposto sul luogo la cancella', assertSucceeds(deleteDoc(doc(guest, 'luoghi/N123_guest1'))));
 await check('limiti cancellati subito dopo una risposta sul luogo rifiutati', (async () => { await age('alice', 'lastReportAt', 60); await age('alice', 'lastRemovalAt', 60); await age('alice', 'lastEntranceAt', 120); await age('alice', 'lastFlagAt', 60); await age('alice', 'lastPlaceAt', 60); await assertSucceeds(addPlace(alice, 'alice', 'N55_alice', placeAnswer('alice', { placeId: 'N55' }))); await assertFails(deleteDoc(doc(alice, 'limiti/alice'))); })());
 
+// --- QA: altri casi sulle domande sul luogo ---
+await badPlace('answers non è una mappa rifiutato', 'N123_alice', placeAnswer('alice', { answers: 'si' }));
+await badPlace('answers come lista rifiutato', 'N123_alice', placeAnswer('alice', { answers: ['bagno'] }));
+await badPlace('valore booleano rifiutato', 'N123_alice', placeAnswer('alice', { answers: { bagno: true } }));
+await badPlace('latitudine fuori intervallo rifiutata', 'N123_alice', placeAnswer('alice', { lat: 91 }));
+await badPlace('longitudine non numerica rifiutata', 'N123_alice', placeAnswer('alice', { lng: '10' }));
+await badPlace('placeId con 16 cifre rifiutato', 'N1234567890123456_alice', placeAnswer('alice', { placeId: 'N1234567890123456' }));
+await badPlace('tipo di luogo «street» rifiutato', 'N123_alice', placeAnswer('alice', { kind: 'street' }));
+await check('tutte e 13 le domande insieme accettate', (async () => { await age('alice', 'lastPlaceAt', 60); const all = Object.fromEntries(['parcheggio', 'fermata_raggiungibile', 'ingresso_gradini', 'porta_80', 'interni_gradini', 'tavoli', 'corsie', 'ambulatori', 'binari', 'rumore', 'chiamata', 'annunci', 'bagno'].map((k, i) => [k, i % 2 ? 'si' : 'no'])); await assertSucceeds(addPlace(alice, 'alice', 'W77_alice', placeAnswer('alice', { placeId: 'W77', answers: all }))); })());
+await check('stesso utente, altro luogo: nuovo documento accettato', (async () => { await age('alice', 'lastPlaceAt', 60); await assertSucceeds(addPlace(alice, 'alice', 'R9_alice', placeAnswer('alice', { placeId: 'R9' }))); })());
+await check('cambio di placeId su un proprio documento rifiutato', (async () => { await age('alice', 'lastPlaceAt', 60); await assertFails(addPlace(alice, 'alice', 'W77_alice', placeAnswer('alice', { placeId: 'W78' }))); })());
+await check('risposta già salvata non modificabile senza limiti aggiornati', (async () => { await age('alice', 'lastPlaceAt', 60); await assertFails(updateDoc(doc(alice, 'luoghi/W77_alice'), { answers: { bagno: 'no' } })); })());
+await check('lettura di tutti i luoghi senza filtro consentita (come ingressi)', assertSucceeds(getDocs(collection(anon, 'luoghi'))));
+
 // --- eliminazione dei propri dati (art. 17 GDPR) ---
 await seed('e1', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'erin', confirmedBy: ['frank', 'erin2'], notThereBy: ['frank'] });
 await seed('e2', { lat: 1, lng: 1, type: 'x', timestamp: Timestamp.now(), userId: 'frank' });
