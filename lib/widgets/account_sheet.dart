@@ -97,7 +97,14 @@ class _AccountSheetState extends State<AccountSheet> {
     try {
       final result = await widget.service.deleteEverything();
       if (!mounted) return;
-      if (result == DeletionResult.needsRecentLogin) {
+      if (result == DeletionResult.needsFreshLoginFirst) {
+        setState(
+          () => _message =
+              'Per sicurezza, prima di eliminare account e dati esci, '
+              'rientra e ripeti "Elimina account e dati". Per ora non è '
+              'stato cancellato niente.',
+        );
+      } else if (result == DeletionResult.needsRecentLogin) {
         setState(
           () => _message =
               'I tuoi dati sono stati eliminati. Per sicurezza, per eliminare '

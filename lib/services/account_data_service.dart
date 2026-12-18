@@ -15,6 +15,10 @@ enum DeletionResult {
   /// Dati eliminati, ma Firebase chiede un accesso recente per eliminare
   /// l'account: bisogna uscire, rientrare e ripetere.
   needsRecentLogin,
+
+  /// La sessione è troppo vecchia: non è stato cancellato niente. Bisogna
+  /// uscire, rientrare e ripetere.
+  needsFreshLoginFirst,
 }
 
 /// Diritti dell'interessato (GDPR) sui dati di FreeWay: copia dei propri
@@ -188,6 +192,13 @@ class AccountDataService {
     if (user == null) throw StateError('Nessun utente');
     final uid = user.uid;
 
+    // Prima di cancellare qualsiasi dato: se Firebase chiederà un accesso
+    // recente per eliminare l'account, si dice subito, senza lasciare a metà
+    // (e senza togliere l'approvazione a chi poi resta con l'account).
+    if (!isSessionFresh(user.metadata.lastSignInTime, DateTime.now())) {
+      return DeletionResult.needsFreshLoginFirst;
+    }
+
     final own = await _reports.where('userId', isEqualTo: uid).get();
     await _inBatches(own.docs, (batch, doc) {
       batch.delete(doc.reference);
@@ -222,10 +233,6 @@ class AccountDataService {
 
     await _deleteLimits(uid);
 
-    // La richiesta di accesso (punto 95): il proprietario può cancellarla
-    // anche se è in attesa o rifiutata.
-    await _firestore.collection('utenti').doc(uid).delete();
-
     // Percorso e mappe salvati per l'uso senza rete.
     try {
       await OfflineRouteService().clear();
@@ -238,6 +245,11 @@ class AccountDataService {
       if (key.startsWith('freeway.')) await preferences.remove(key);
     }
 
+    // La richiesta di accesso (punto 95): il proprietario può cancellarla
+    // anche se è in attesa o rifiutata. Va per ultima, subito prima
+    // dell'account.
+    await _firestore.collection('utenti').doc(uid).delete();
+
     try {
       await user.delete();
       return DeletionResult.done;
@@ -248,6 +260,16 @@ class AccountDataService {
       rethrow;
     }
   }
+
+  /// Firebase chiede un accesso recente per eliminare l'account: con una
+  /// sessione più vecchia di [maxAge] si chiede prima il nuovo accesso.
+  /// Senza data di accesso si prova comunque.
+  @visibleForTesting
+  static bool isSessionFresh(
+    DateTime? lastSignIn,
+    DateTime now, {
+    Duration maxAge = const Duration(minutes: 4),
+  }) => lastSignIn == null || now.difference(lastSignIn) <= maxAge;
 
   /// Ritirandosi da [field] si azzera anche `photoFlagRegistered`: lo
   /// chiedono le regole a chi ha un account e si toglie dalle segnalazioni

@@ -129,4 +129,46 @@ void main() {
     expect(text, contains('Valhalla'));
     expect(text, contains('non vengono salvati'));
   });
+
+  test('sessione vecchia: si chiede il nuovo accesso prima di cancellare', () {
+    final now = DateTime.utc(2026, 12, 18, 12);
+    expect(
+      AccountDataService.isSessionFresh(
+        now.subtract(const Duration(minutes: 2)),
+        now,
+      ),
+      isTrue,
+    );
+    expect(
+      AccountDataService.isSessionFresh(
+        now.subtract(const Duration(minutes: 4)),
+        now,
+      ),
+      isTrue,
+    );
+    expect(
+      AccountDataService.isSessionFresh(
+        now.subtract(const Duration(minutes: 5)),
+        now,
+      ),
+      isFalse,
+    );
+    expect(AccountDataService.isSessionFresh(null, now), isTrue);
+  });
+
+  test("l'ordine: controllo sessione, dati, richiesta di accesso, account", () {
+    final source = File('lib/services/account_data_service.dart')
+        .readAsStringSync();
+    final start = source.indexOf('Future<DeletionResult> deleteEverything');
+    final body = source.substring(start);
+    final fresh = body.indexOf('isSessionFresh(');
+    final firstDelete = body.indexOf('batch.delete');
+    final users = body.indexOf("collection('utenti').doc(uid).delete()");
+    final account = body.indexOf('await user.delete()');
+    expect(fresh, greaterThan(0));
+    expect(fresh, lessThan(firstDelete));
+    expect(users, greaterThan(firstDelete));
+    expect(users, lessThan(account));
+    expect(body.indexOf('OfflineRouteService().clear()'), lessThan(users));
+  });
 }
