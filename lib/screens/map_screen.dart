@@ -53,6 +53,8 @@ import '../services/offline/offline_route_service.dart';
 import '../services/position_filter.dart';
 import '../services/opening_hours.dart';
 import '../services/place_accessibility_service.dart';
+import '../services/place_answer_service.dart';
+import '../services/place_questions.dart';
 import '../services/recent_places_service.dart';
 import '../services/route_cost.dart';
 import '../services/saved_places_service.dart';
@@ -78,6 +80,7 @@ import '../widgets/moderation_sheet.dart';
 import '../widgets/navigation_panel.dart';
 import '../widgets/navigation_prompts.dart';
 import '../widgets/obstacle_sheets.dart';
+import '../widgets/place_questions_sheet.dart';
 import '../widgets/place_sheet.dart';
 import '../widgets/route_details_sheets.dart';
 import '../widgets/route_options_sheet.dart';
@@ -205,6 +208,9 @@ class _MapScreenState extends State<MapScreen>
       : null;
   final EntranceReportService? _entranceService = Backend.available
       ? EntranceReportService(FirebaseFirestore.instance)
+      : null;
+  final PlaceAnswerService? _placeAnswerService = Backend.available
+      ? PlaceAnswerService(FirebaseFirestore.instance)
       : null;
   final ModerationService? _moderation = Backend.available
       ? ModerationService(FirebaseFirestore.instance)
@@ -389,6 +395,12 @@ class _MapScreenState extends State<MapScreen>
   /// Risposte sull'ingresso vicino al luogo aperto nella scheda.
   EntranceSummary _entranceSummary = const EntranceSummary();
   int _entranceRequest = 0;
+
+  /// Proposta degli utenti sul luogo aperto (domande Sì / No / Non so) e le
+  /// risposte già date da chi guarda.
+  PlaceAnswersSummary? _placeSummary;
+  Map<String, String> _myPlaceAnswers = const {};
+  int _placeAnswersRequest = 0;
 
   /// Ostacoli già chiesti in questa navigazione: si chiede una volta sola.
   final Set<String> _askedObstacleIds = {};
@@ -956,6 +968,9 @@ class _MapScreenState extends State<MapScreen>
   /// destinazione precedente e ignora le risposte ancora in arrivo.
   void _clearAccessibility() {
     _accessibilityRequest++;
+    _placeAnswersRequest++;
+    _placeSummary = null;
+    _myPlaceAnswers = const {};
     _placeAccessibility = null;
     _isLoadingAccessibility = false;
     _destinationPlacePoint = null;
@@ -967,6 +982,7 @@ class _MapScreenState extends State<MapScreen>
     final request = ++_accessibilityRequest;
     final supported = PlaceAccessibilityService.supports(place);
     _loadEntranceSummary(point);
+    _loadPlaceAnswers(place);
     setState(() {
       _destinationPlacePoint = point;
       _placeAccessibility = null;
@@ -993,6 +1009,67 @@ class _MapScreenState extends State<MapScreen>
       if (!mounted || request != _entranceRequest) return;
       setState(() => _entranceSummary = summary);
     });
+  }
+
+  /// La proposta degli utenti sul luogo e le risposte di chi guarda; solo
+  /// per i luoghi con un elemento OpenStreetMap.
+  void _loadPlaceAnswers(Map<String, dynamic> place) {
+    final request = ++_placeAnswersRequest;
+    _placeSummary = null;
+    _myPlaceAnswers = const {};
+    final placeId = PlaceAnswerService.placeIdOf(place);
+    final service = _placeAnswerService;
+    if (placeId == null || service == null) return;
+    service.summary(placeId).then((summary) {
+      if (!mounted || request != _placeAnswersRequest) return;
+      setState(() => _placeSummary = summary);
+    });
+    final userId = Backend.userId;
+    if (userId == null) return;
+    service.mine(placeId, userId).then((answers) {
+      if (!mounted || request != _placeAnswersRequest) return;
+      setState(() => _myPlaceAnswers = answers);
+    });
+  }
+
+  /// «Rispondi a qualche domanda»: il modulo e il salvataggio.
+  Future<void> _answerPlaceQuestions() async {
+    final place = _selectedPlace;
+    final userId = Backend.userId;
+    final point = _destinationPlacePoint ?? _endPoint;
+    final placeId = place == null ? null : PlaceAnswerService.placeIdOf(place);
+    if (place == null || userId == null || point == null || placeId == null) {
+      return;
+    }
+    final kind = PlaceAnswerService.kindOf(place);
+    final answers = await showPlaceQuestionsSheet(
+      context,
+      kind: kind,
+      initial: _myPlaceAnswers,
+    );
+    if (answers == null || !mounted) return;
+    try {
+      await _placeAnswerService?.save(
+        placeId: placeId,
+        kind: kind,
+        position: point,
+        userId: userId,
+        answers: answers,
+      );
+      if (!mounted) return;
+      _showSnack(
+        'Grazie! Le tue risposte aiutano chi andrà lì dopo di te.',
+        iconColor: AppColors.of(context).success,
+        icon: Icons.check_circle_rounded,
+      );
+      _loadPlaceAnswers(place);
+    } catch (_) {
+      if (!mounted) return;
+      _showError(
+        'Non è stato possibile salvare le risposte. Riprova più tardi.',
+        Icons.error_outline_rounded,
+      );
+    }
   }
 
   /// Da chiamare dentro setState: se c'è un ingresso accessibile e l'arrivo
@@ -3973,7 +4050,8 @@ class _MapScreenState extends State<MapScreen>
               22.0 *
                   (_isLoadingAccessibility
                       ? 1
-                      : AccessibilityFacts.rowCount(_placeAccessibility))
+                      : AccessibilityFacts.rowCount(_placeAccessibility)) +
+              (_placeSummary == null ? 0 : 22)
         : (_showReportHint ? 80 : 32);
 
     // Controlli a destra della mappa, e quanto spazio resta per le frecce.
@@ -4382,6 +4460,11 @@ class _MapScreenState extends State<MapScreen>
                 accessibility: _placeAccessibility,
                 isLoadingAccessibility: _isLoadingAccessibility,
                 entranceSummary: _entranceSummary,
+                userSummary: _placeSummary,
+                onAnswerQuestions: Backend.userId == null
+                    ? null
+                    : _answerPlaceQuestions,
+                hasOwnAnswers: _myPlaceAnswers.isNotEmpty,
                 onDirections: _openDirections,
                 onStart: _startFromPlace,
                 onShare: _sharePlace,

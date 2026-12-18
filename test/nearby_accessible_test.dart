@@ -25,6 +25,14 @@ void main() {
       wheelchair,
       contains('["wheelchair"~"^(yes|designated)\$"]["name"]'),
     );
+    expect(wheelchair, isNot(contains('limited')));
+    expect(
+      NearbyAccessibleService.buildQuery(
+        NearbyFilter.wheelchairPartial,
+        center,
+      ),
+      contains('["wheelchair"~"^(yes|designated|limited)\$"]["name"]'),
+    );
     expect(
       NearbyAccessibleService.buildQuery(NearbyFilter.parking, center),
       contains('["parking_space"="disabled"]'),
@@ -33,6 +41,29 @@ void main() {
       NearbyAccessibleService.buildQuery(NearbyFilter.toilets, center),
       contains('["toilets:wheelchair"~"^(yes|designated)\$"]'),
     );
+  });
+
+  test('le etichette dei chip', () {
+    expect(NearbyFilter.wheelchair.label, 'Accessibili');
+    expect(NearbyFilter.wheelchairPartial.label, 'Anche in parte');
+  });
+
+  test('«Anche in parte» trova i luoghi limited', () {
+    final places = NearbyAccessibleService.parse(
+      NearbyFilter.wheelchairPartial,
+      overpass([
+        {
+          'type': 'node',
+          'id': 11,
+          'lat': 45.5400,
+          'lon': 10.2196,
+          'tags': {'wheelchair': 'limited', 'shop': 'bakery'},
+        },
+      ]),
+      center,
+    );
+    expect(places, hasLength(1));
+    expect(places.first['name'], 'Luogo accessibile in parte');
   });
 
   test('i risultati sono luoghi della ricerca, dai più vicini', () {
@@ -139,6 +170,33 @@ void main() {
       );
       await tester.tap(find.text('Parcheggi disabili'));
       expect(chosen, NearbyFilter.parking);
+    });
+
+    testWidgets('i filtri sedia a rotelle hanno la legenda dei livelli', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        dropdown(
+          const NearbySearch(
+            filter: NearbyFilter.wheelchairPartial,
+            results: [],
+          ),
+          (_) {},
+        ),
+      );
+      expect(find.text('Anche in parte'), findsWidgets);
+      await tester.tap(find.text('Cosa significano i livelli'));
+      await tester.pumpAndSettle();
+      expect(find.text('Livelli di accessibilità'), findsOneWidget);
+
+      await tester.pumpWidget(
+        dropdown(
+          const NearbySearch(filter: NearbyFilter.toilets, results: []),
+          (_) {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cosa significano i livelli'), findsNothing);
     });
 
     testWidgets('mostra risultati, attesa ed errori', (tester) async {

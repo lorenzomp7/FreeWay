@@ -11,7 +11,8 @@ import 'geocoding_service.dart' show placeKind;
 /// ("Wheelchair accessible", "Disability parking", "Restrooms") che alcuni
 /// navigatori offrono cercando un luogo.
 enum NearbyFilter {
-  wheelchair('Accessibili in sedia a rotelle', 'Luogo accessibile'),
+  wheelchair('Accessibili', 'Luogo accessibile'),
+  wheelchairPartial('Anche in parte', 'Luogo accessibile in parte'),
   parking('Parcheggi disabili', 'Parcheggio per disabili'),
   toilets('Bagni accessibili', 'Bagno accessibile');
 
@@ -69,6 +70,9 @@ class NearbyAccessibleService {
       // Solo luoghi con un nome: negozi, uffici, musei, ristoranti…
       NearbyFilter.wheelchair =>
         'nwr($around)["wheelchair"~"^(yes|designated)\$"]["name"];',
+      // Come «Accessibili», più i luoghi con accesso parziale.
+      NearbyFilter.wheelchairPartial =>
+        'nwr($around)["wheelchair"~"^(yes|designated|limited)\$"]["name"];',
       NearbyFilter.parking =>
         'nwr($around)["amenity"="parking"]["capacity:disabled"]'
             '["capacity:disabled"!="no"]["capacity:disabled"!="0"];'

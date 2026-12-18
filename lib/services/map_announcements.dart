@@ -140,6 +140,7 @@ int accessiblePlacesInView(
     if (!place.isLimited) add(place.position);
   }
   if (nearbyFilter == NearbyFilter.wheelchair ||
+      nearbyFilter == NearbyFilter.wheelchairPartial ||
       nearbyFilter == NearbyFilter.toilets) {
     for (final place in nearbyResults ?? const <Map<String, dynamic>>[]) {
       final lat = place['lat'];

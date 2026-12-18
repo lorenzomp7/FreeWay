@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/place_accessibility.dart';
+import 'package:freeway/services/accessibility_levels.dart';
 import 'package:freeway/services/place_accessibility_service.dart';
 import 'package:freeway/widgets/place_sheet.dart';
 import 'package:http/http.dart' as http;
@@ -167,7 +168,32 @@ void main() {
     expect(find.text('Bagno accessibile'), findsOneWidget);
     expect(find.text('Parcheggio per disabili a 80 m'), findsOneWidget);
     expect(find.text('«Rampa sul lato di via Mazzini»'), findsOneWidget);
-    expect(AccessibilityFacts.rowCount(info, now: monday10), 6);
+    expect(find.text(AccessibilityLevel.limited.definition), findsOneWidget);
+    expect(AccessibilityFacts.rowCount(info, now: monday10), 7);
+  });
+
+  testWidgets('la legenda mostra i tre livelli', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: AccessibilityLevelsLegend())),
+    );
+    for (final level in AccessibilityLevel.values) {
+      expect(find.text(level.label), findsOneWidget);
+      expect(find.text(level.definition), findsOneWidget);
+    }
+  });
+
+  testWidgets('il pulsante accanto al livello apre la legenda', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AccessibilityFacts(info: PlaceAccessibility(wheelchair: 'yes')),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Cosa significano i livelli'));
+    await tester.pumpAndSettle();
+    expect(find.text('Livelli di accessibilità'), findsOneWidget);
+    expect(find.text(AccessibilityLevel.no.definition), findsOneWidget);
   });
 
   testWidgets('toccando un ingresso lo si sceglie come arrivo', (tester) async {

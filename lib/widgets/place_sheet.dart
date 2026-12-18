@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../models/entrance_report.dart';
 import '../models/place_accessibility.dart';
+import '../services/accessibility_levels.dart';
 import '../services/geocoding_service.dart' show formatDistance;
 import '../services/opening_hours.dart';
+import '../services/place_questions.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 
 /// Scheda in basso del luogo trovato, come quella di Google Maps: nome,
 /// indirizzo, distanza e i pulsanti "Indicazioni", "Avvia" e "Condividi".
@@ -18,6 +21,9 @@ class PlaceSheet extends StatelessWidget {
     this.accessibility,
     this.isLoadingAccessibility = false,
     this.entranceSummary = const EntranceSummary(),
+    this.userSummary,
+    this.onAnswerQuestions,
+    this.hasOwnAnswers = false,
     required this.onDirections,
     required this.onStart,
     required this.onShare,
@@ -41,6 +47,18 @@ class PlaceSheet extends StatelessWidget {
 
   /// Risposte "Com'era l'ingresso?" di chi è già arrivato qui.
   final EntranceSummary entranceSummary;
+
+  /// Proposta degli utenti dalle domande sul luogo, separata dai dati di
+  /// OpenStreetMap; `null` se il luogo non ha domande o non è ancora
+  /// caricata.
+  final PlaceAnswersSummary? userSummary;
+
+  /// Apre il modulo delle domande; `null` per nascondere il pulsante.
+  final VoidCallback? onAnswerQuestions;
+
+  /// `true` se chi guarda ha già risposto: il pulsante diventa «Cambia le
+  /// tue risposte».
+  final bool hasOwnAnswers;
   final VoidCallback onDirections;
   final VoidCallback onStart;
   final VoidCallback onShare;
@@ -174,7 +192,8 @@ class PlaceSheet extends StatelessWidget {
                           Icons.door_front_door_outlined,
                           size: 18,
                           color:
-                              entranceSummary.accessible >=
+                              entranceSummary.accessible +
+                                      entranceSummary.lowStep >=
                                   entranceSummary.steps
                               ? colors.success
                               : colors.warning,
@@ -187,6 +206,24 @@ class PlaceSheet extends StatelessWidget {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                if (userSummary != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8, right: 12),
+                    child: UserProposalRow(summary: userSummary!),
+                  ),
+                if (userSummary != null && onAnswerQuestions != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: onAnswerQuestions,
+                      icon: const Icon(Icons.rate_review_outlined, size: 18),
+                      label: Text(
+                        hasOwnAnswers
+                            ? 'Cambia le tue risposte'
+                            : 'Rispondi a qualche domanda',
+                      ),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -318,6 +355,7 @@ class AccessibilityFacts extends StatelessWidget {
     if (info.toilets != null) rows++;
     if (info.disabledParkingMeters != null) rows++;
     if (info.description != null) rows++;
+    if (AccessibilityLevel.fromOsm(info.wheelchair) != null) rows++; // aiuto
     return rows;
   }
 
@@ -370,39 +408,54 @@ class AccessibilityFacts extends StatelessWidget {
     }
 
     final rows = <Widget>[?hoursRow];
-    switch (info.wheelchair) {
-      case 'yes':
-        rows.add(
-          row(
-            Icons.accessible_rounded,
-            colors.success,
-            'Accessibile in sedia a rotelle',
+    final level = AccessibilityLevel.fromOsm(info.wheelchair);
+    if (level != null) {
+      final color = switch (level) {
+        AccessibilityLevel.yes => colors.success,
+        AccessibilityLevel.limited => colors.warning,
+        AccessibilityLevel.no => colors.danger,
+      };
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: row(
+                level == AccessibilityLevel.no
+                    ? Icons.not_accessible_rounded
+                    : Icons.accessible_rounded,
+                color,
+                '${level.label} in sedia a rotelle',
+              ),
+            ),
+            IconButton(
+              tooltip: 'Cosa significano i livelli',
+              icon: const Icon(Icons.help_outline_rounded, size: 18),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              onPressed: () => showAccessibilityLegend(context),
+            ),
+          ],
+        ),
+      );
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.only(left: 24, bottom: 4),
+          child: Text(
+            level.definition,
+            style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
           ),
-        );
-      case 'limited':
-        rows.add(
-          row(
-            Icons.accessible_rounded,
-            colors.warning,
-            'Parzialmente accessibile in sedia a rotelle',
-          ),
-        );
-      case 'no':
-        rows.add(
-          row(
-            Icons.not_accessible_rounded,
-            colors.danger,
-            'Non accessibile in sedia a rotelle',
-          ),
-        );
-      default:
-        rows.add(
-          row(
-            Icons.accessible_rounded,
-            colors.textTertiary,
-            'Accessibilità del luogo non indicata',
-          ),
-        );
+        ),
+      );
+    } else {
+      rows.add(
+        row(
+          Icons.accessible_rounded,
+          colors.textTertiary,
+          'Accessibilità del luogo non indicata',
+        ),
+      );
     }
 
     final best = info.bestEntrance;
@@ -472,6 +525,120 @@ class AccessibilityFacts extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Riga «Proposta: … · secondo N utenti» dalle domande sul luogo, separata
+/// dai dati di OpenStreetMap.
+class UserProposalRow extends StatelessWidget {
+  const UserProposalRow({super.key, required this.summary});
+
+  final PlaceAnswersSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final color = switch (summary.color) {
+      SummaryColor.verde => colors.success,
+      SummaryColor.giallo => colors.warning,
+      SummaryColor.rosso => colors.danger,
+      SummaryColor.grigio => colors.textTertiary,
+    };
+    return Semantics(
+      container: true,
+      label: 'Proposta degli utenti',
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.people_alt_outlined, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              summary.label,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// I tre livelli di accessibilità, ciascuno con il suo colore e la sua
+/// definizione misurabile.
+class AccessibilityLevelsLegend extends StatelessWidget {
+  const AccessibilityLevelsLegend({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final level in AccessibilityLevel.values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, right: 10),
+                  child: Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: switch (level) {
+                        AccessibilityLevel.yes => colors.success,
+                        AccessibilityLevel.limited => colors.warning,
+                        AccessibilityLevel.no => colors.danger,
+                      },
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(level.label, style: textTheme.titleSmall),
+                      Text(level.definition, style: textTheme.bodyMedium),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Apre il foglio «Livelli di accessibilità».
+Future<void> showAccessibilityLegend(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    sheetAnimationStyle: AppMotion.routeStyle(context),
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Livelli di accessibilità',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            const AccessibilityLevelsLegend(),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Segnaposto di un ingresso sulla mappa: verde se accessibile, rosso se

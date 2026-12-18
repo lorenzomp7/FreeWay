@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeway/models/entrance_report.dart';
+import 'package:freeway/services/accessibility_levels.dart';
 import 'package:freeway/services/entrance_report_service.dart';
 import 'package:freeway/widgets/navigation_prompts.dart';
 import 'package:freeway/widgets/place_sheet.dart';
@@ -53,6 +54,32 @@ void main() {
         expect(EntranceAnswer.fromValue(answer.value), answer);
       }
       expect(EntranceAnswer.fromValue('forse'), isNull);
+    });
+
+    test('la risposta gradino basso corrisponde a limited', () {
+      expect(EntranceAnswer.lowStep.value, 'gradino_basso');
+      expect(EntranceAnswer.lowStep.label, 'Un gradino basso (fino a 7 cm)');
+      expect(EntranceAnswer.lowStep.level, AccessibilityLevel.limited);
+      expect(EntranceAnswer.accessible.level, AccessibilityLevel.yes);
+      expect(EntranceAnswer.steps.level, AccessibilityLevel.no);
+      expect(EntranceAnswer.notFound.level, isNull);
+      expect(EntranceAnswer.fromValue('gradino_basso'), EntranceAnswer.lowStep);
+    });
+
+    test('il riepilogo conta il gradino basso', () {
+      final summary = EntranceSummary.of([
+        report(EntranceAnswer.accessible),
+        report(EntranceAnswer.accessible),
+        report(EntranceAnswer.lowStep),
+        report(EntranceAnswer.steps),
+      ]);
+      expect(summary.lowStep, 1);
+      expect(summary.total, 4);
+      expect(
+        summary.label,
+        'Ingresso secondo chi è arrivato qui: accessibile per 2 persone, '
+        'con un gradino basso per 1 persona, con gradini per 1 persona',
+      );
     });
   });
 
@@ -109,6 +136,8 @@ void main() {
     expect(find.text("Com'era l'ingresso?"), findsOneWidget);
     await tester.tap(find.text('Con gradini'));
     expect(chosen, EntranceAnswer.steps);
+    await tester.tap(find.text('Un gradino basso (fino a 7 cm)'));
+    expect(chosen, EntranceAnswer.lowStep);
     await tester.tap(find.byTooltip('Chiudi'));
     expect(skipped, isTrue);
   });

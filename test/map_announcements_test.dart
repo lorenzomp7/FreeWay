@@ -218,6 +218,17 @@ void main() {
       );
       expect(accessiblePlacesInView(inView), 0);
     });
+
+    test('anche in parte conta i luoghi', () {
+      expect(
+        accessiblePlacesInView(
+          inView,
+          nearbyFilter: NearbyFilter.wheelchairPartial,
+          nearbyResults: [nearby(loggia), nearby(nearLoggia), nearby(north300)],
+        ),
+        2,
+      );
+    });
   });
 
   group('StreetNameCache', () {

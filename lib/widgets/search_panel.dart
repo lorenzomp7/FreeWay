@@ -7,6 +7,7 @@ import '../services/geocoding_service.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/saved_places_service.dart';
 import '../theme/app_theme.dart';
+import 'place_sheet.dart' show showAccessibilityLegend;
 import 'saved_places_widgets.dart';
 
 typedef PointCallback = void Function({required bool isStart});
@@ -149,7 +150,7 @@ class SearchPanel extends StatelessWidget {
   /// Incolla nel campo il testo copiato (per esempio un indirizzo).
   final PointCallback onPaste;
 
-  /// Filtri "Accessibili in sedia a rotelle", "Parcheggi disabili" e
+  /// Filtri "Accessibili", "Anche in parte", "Parcheggi disabili" e
   /// "Bagni accessibili" sotto il campo della destinazione; `null` per
   /// nasconderli. Riceve `null` quando si toglie il filtro.
   final NearbySearch nearby;
@@ -538,6 +539,17 @@ class SearchDropdown extends StatelessWidget {
     final results = nearby.results;
     return [
       _header('${filter.label} in questa zona della mappa', textTheme, colors),
+      if (filter == NearbyFilter.wheelchair ||
+          filter == NearbyFilter.wheelchairPartial)
+        Builder(
+          builder: (context) => Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => showAccessibilityLegend(context),
+              child: const Text('Cosa significano i livelli'),
+            ),
+          ),
+        ),
       if (nearby.isLoading)
         const Padding(
           padding: EdgeInsets.all(14),
@@ -1082,6 +1094,7 @@ class CollapsedSearchBar extends StatelessWidget {
 
 IconData nearbyFilterIcon(NearbyFilter filter) => switch (filter) {
   NearbyFilter.wheelchair => Icons.accessible_rounded,
+  NearbyFilter.wheelchairPartial => Icons.accessible_forward_rounded,
   NearbyFilter.parking => Icons.local_parking_rounded,
   NearbyFilter.toilets => Icons.wc_rounded,
 };

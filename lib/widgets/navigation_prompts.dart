@@ -265,6 +265,10 @@ class ArrivalEntranceCard extends StatelessWidget {
           icon: const Icon(Icons.accessible_rounded, size: 18),
           label: Text(EntranceAnswer.accessible.label),
         ),
+        OutlinedButton(
+          onPressed: () => onAnswer(EntranceAnswer.lowStep),
+          child: Text(EntranceAnswer.lowStep.label),
+        ),
         OutlinedButton.icon(
           onPressed: () => onAnswer(EntranceAnswer.steps),
           icon: const Icon(Icons.stairs_outlined, size: 18),
