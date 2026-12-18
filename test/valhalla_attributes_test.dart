@@ -234,6 +234,47 @@ void main() {
     ]);
   });
 
+  test('con il tratto precedente più lungo o più corto di 1 m e 3 m le scale '
+      'restano sul tratto giusto', () {
+    for (final delta in [-0.003, -0.001, 0.001, 0.003]) {
+      final extras = valhallaExtras({
+        'edges': [
+          edge('footway', 0.1168 + delta),
+          edge('steps', 0.012),
+          edge('footway', 0.3382),
+        ],
+      }, points);
+      expect(
+        (extras['waytype'] as Map)['values'],
+        [
+          [1, 2, 8],
+        ],
+        reason: 'scarto di ${delta * 1000} m',
+      );
+    }
+  });
+
+  test('i confini che non coincidono coi vertici si agganciano al più vicino',
+      () {
+    const dense = [
+      LatLng(45.54, 10.2200),
+      LatLng(45.54, 10.2213),
+      LatLng(45.54, 10.2226),
+      LatLng(45.54, 10.2239),
+      LatLng(45.54, 10.2252),
+    ];
+    final extras = valhallaExtras({
+      'edges': [
+        edge('footway', 0.14),
+        edge('steps', 0.13),
+        edge('footway', 0.14),
+      ],
+    }, dense);
+    expect((extras['waytype'] as Map)['values'], [
+      [1, 3, 8],
+    ]);
+  });
+
   test('tratti consecutivi con lo stesso codice si uniscono', () {
     final extras = valhallaExtras({
       'edges': [

@@ -29,18 +29,20 @@ Map<String, dynamic> valhallaExtras(
   final scale = measure.length / total;
   final last = points.length - 1;
 
-  int firstIndexFrom(double meters) {
+  // Vertice più vicino a una distanza: i confini dei tratti non coincidono
+  // quasi mai con un vertice, e le lunghezze di Valhalla (km a 3 decimali)
+  // sono arrotondate al metro.
+  int nearestIndex(double meters) {
+    var best = 0;
+    var bestGap = double.infinity;
     for (var i = 0; i <= last; i++) {
-      if (measure.alongAtIndex(i) >= meters - 0.5) return i;
+      final gap = (measure.alongAtIndex(i) - meters).abs();
+      if (gap < bestGap) {
+        best = i;
+        bestGap = gap;
+      }
     }
-    return last;
-  }
-
-  int lastIndexTo(double meters) {
-    for (var i = last; i >= 0; i--) {
-      if (measure.alongAtIndex(i) <= meters + 0.5) return i;
-    }
-    return 0;
+    return best;
   }
 
   final waytype = <List<int>>[];
@@ -61,9 +63,9 @@ Map<String, dynamic> valhallaExtras(
     final endMeters = end * scale;
     begin = end;
     if (edge is! Map || lengths[i] <= 0) continue;
-    var from = firstIndexFrom(startMeters);
+    var from = nearestIndex(startMeters);
     if (from >= last) from = last - 1;
-    var to = lastIndexTo(endMeters);
+    var to = nearestIndex(endMeters);
     if (to <= from) to = from + 1;
     final type = valhallaWaytype(edge['use'] as String?);
     if (type != null) add(waytype, from, to, type);
