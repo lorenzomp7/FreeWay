@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resetKeyCache } from './auth.mjs';
-import { FileStorage, MemoryCache, avviaStaffetta, createServer, workerEnv } from './server.mjs';
+import { FileStorage, MAX_BODY_BYTES, MemoryCache, avviaStaffetta, createServer, workerEnv } from './server.mjs';
 import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
 
 const ORIGIN = 'https://lorenzomp7.github.io';
@@ -23,7 +23,7 @@ function tempFile() {
  * finte. Con VM_HEALTH_URL in [vars] avvia anche la staffetta, come l'avvio
  * diretto di server.mjs; log() restituisce quello che ha scritto.
  */
-async function start(vars, file, hereBody = { results: [] }) {
+async function start(vars, file, hereBody = { results: [] }, onFetch = null) {
   const asked = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -32,6 +32,7 @@ async function start(vars, file, hereBody = { results: [] }) {
     const u = String(url);
     if (u.startsWith('http://127.0.0.1')) return realFetch(url, init);
     asked.push(u);
+    if (onFetch) return onFetch(u, init);
     return new Response(JSON.stringify(hereBody), { status: 200 });
   };
   const allVars = {
@@ -57,6 +58,12 @@ async function start(vars, file, hereBody = { results: [] }) {
       globalThis.fetch = realFetch;
     },
     get: (p, headers = {}) => realFetch(`${base}${p}`, { headers: { Origin: ORIGIN, ...headers } }),
+    post: (p, body, headers = {}) =>
+      realFetch(`${base}${p}`, {
+        method: 'POST',
+        body,
+        headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...headers },
+      }),
   };
 }
 
@@ -67,7 +74,7 @@ test('/health risponde senza accesso e senza chiavi', async () => {
     const r = await fetch(`${s.base}/health`);
     assert.equal(r.status, 200);
     const body = await r.json();
-    assert.deepEqual(body, { ok: true, server: 'vm', here: true, tomtom: false, contatori: true, staffetta: null });
+    assert.deepEqual(body, { ok: true, server: 'vm', here: true, tomtom: false, ors: false, contatori: true, staffetta: null });
     assert.ok(!JSON.stringify(body).includes('chiave-here-segreta'));
   } finally {
     await s.close();
@@ -293,5 +300,85 @@ test('il Dockerfile copia tutti i moduli che server.mjs importa', () => {
   for (const f of needed) assert.ok(copied.has(f), `${f} manca nella riga COPY del Dockerfile`);
   for (const f of copied) {
     assert.ok(!f.endsWith('.test.mjs') && f !== 'test-tokens.mjs', `${f} non serve nell'immagine`);
+  }
+});
+
+// --- openrouteservice (POST /ors) -------------------------------------------
+
+const ORS_REPLY = '{"type":"FeatureCollection","features":[]}';
+const ORS_POST = JSON.stringify({ coordinates: [[10.22, 45.54], [10.23, 45.55]] });
+
+test('POST /ors con il corpo arriva al Worker attraverso il server HTTP', async () => {
+  resetKeyCache();
+  const forwarded = [];
+  const s = await start({ ORS_API_KEY: 'chiave-ors-segreta' }, tempFile(), {}, (url, init) => {
+    forwarded.push({ url, body: init.body, auth: init.headers.Authorization });
+    return new Response(ORS_REPLY, { status: 200, headers: { 'Content-Type': 'application/geo+json' } });
+  });
+  try {
+    assert.equal((await s.post('/ors/wheelchair', ORS_POST)).status, 401);
+    assert.equal(forwarded.length, 0);
+    const r = await s.post('/ors/wheelchair', ORS_POST, { Authorization: `Bearer ${await token()}` });
+    assert.equal(r.status, 200);
+    assert.equal(await r.text(), ORS_REPLY);
+    assert.equal(r.headers.get('content-type'), 'application/geo+json');
+    assert.deepEqual(forwarded, [
+      {
+        url: 'https://api.openrouteservice.org/v2/directions/wheelchair/geojson',
+        body: ORS_POST,
+        auth: 'chiave-ors-segreta',
+      },
+    ]);
+    const health = await (await fetch(`${s.base}/health`)).json();
+    assert.equal(health.ors, true);
+  } finally {
+    await s.close();
+  }
+});
+
+test('corpo oltre 1 MB: 413 senza tenerlo in memoria', async () => {
+  resetKeyCache();
+  const s = await start({ ORS_API_KEY: 'chiave-ors-segreta' }, tempFile());
+  try {
+    const big = JSON.stringify({ coordinates: [[10, 45], [10.1, 45.1]], extra: 'x'.repeat(MAX_BODY_BYTES + 10) });
+    let r;
+    try {
+      r = await s.post('/ors/wheelchair', big, { Authorization: `Bearer ${await token()}` });
+    } catch {
+      r = null; // il server può chiudere la connessione prima della fine dell'invio
+    }
+    if (r) {
+      assert.equal(r.status, 413);
+      assert.equal(await r.text(), 'Richiesta troppo grande (massimo 1 MB)');
+    }
+    assert.equal(s.asked.length, 0);
+    // Tra 64 KB e 1 MB passa il server e lo ferma il Worker (400).
+    const mid = JSON.stringify({ coordinates: [[10, 45], [10.1, 45.1]], extra: 'x'.repeat(100_000) });
+    assert.equal((await s.post('/ors/wheelchair', mid, { Authorization: `Bearer ${await token()}` })).status, 400);
+    assert.equal(s.asked.length, 0);
+  } finally {
+    await s.close();
+  }
+});
+
+test('i contatori di ORS restano sul file dopo un riavvio', async () => {
+  resetKeyCache();
+  const file = tempFile();
+  const auth = { Authorization: `Bearer ${await token({ sub: 'persona' })}` };
+  const vars = { ORS_API_KEY: 'chiave-ors-segreta', LIMITE_UTENTE_GIORNO_ORS: '2' };
+  const ok = () => new Response(ORS_REPLY, { status: 200 });
+  const first = await start(vars, file, {}, ok);
+  try {
+    assert.equal((await first.post('/ors/wheelchair', ORS_POST, auth)).status, 200);
+    assert.equal((await first.post('/ors/foot-walking', ORS_POST, auth)).status, 200);
+  } finally {
+    await first.close();
+  }
+  const second = await start(vars, file, {}, ok);
+  try {
+    assert.equal((await second.post('/ors/wheelchair', ORS_POST, auth)).status, 429);
+    assert.equal(second.asked.length, 0);
+  } finally {
+    await second.close();
   }
 });

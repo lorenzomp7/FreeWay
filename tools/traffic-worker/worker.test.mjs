@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 
 import { resetKeyCache } from './auth.mjs';
 import { encodeFlexible } from './here.mjs';
-import { Contatori } from './limits.mjs';
+import { Contatori, DEFAULTS, limitsFrom } from './limits.mjs';
 import { PROJECT, jwksResponse, token } from './test-tokens.mjs';
-import worker, { MAX_POINTS, allowedOrigin, distanceToLine, parsePoints, summarize } from './worker.mjs';
+import worker, { MAX_POINTS, allowedOrigin, distanceToLine, parseOrsBody, parsePoints, summarize } from './worker.mjs';
 
 const ORIGINS = 'https://lorenzomp7.github.io, http://localhost:8080';
 const tomtom = {
@@ -105,10 +105,15 @@ function baseEnv(extra = {}) {
   };
 }
 
-async function ask(path, env, { auth, origin = 'https://lorenzomp7.github.io', method = 'GET' } = {}) {
+async function ask(path, env, { auth, origin = 'https://lorenzomp7.github.io', method = 'GET', body } = {}) {
   const headers = { Origin: origin };
   if (auth) headers.Authorization = `Bearer ${auth}`;
-  return worker.fetch(new Request(`https://traffico.example.workers.dev${path}`, { method, headers }), env, {});
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  return worker.fetch(
+    new Request(`https://traffico.example.workers.dev${path}`, { method, headers, body }),
+    env,
+    {},
+  );
 }
 
 /** fetch finto: chiavi di Google, TomTom e HERE; segna gli indirizzi chiesti. */
@@ -132,7 +137,7 @@ test('risponde all\'app con un account, senza mai mostrare la chiave', async () 
   const response = await ask('/?points=45.54,10.22|45.55,10.23', env, { auth: await token() });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
-  assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Authorization');
+  assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type');
   const body = await response.text();
   assert.ok(!body.includes('chiave-segreta'));
   assert.equal(JSON.parse(body).points.length, 2);
@@ -349,4 +354,302 @@ test('/health mostra la staffetta', async () => {
     lastOk: 30,
   });
   assert.equal((await health(baseEnv({ STAFFETTA: staffetta(true) }))).staffetta.active, true);
+});
+
+// --- openrouteservice (POST /ors/{profilo}) ---------------------------------
+
+const ORS_KEY = 'chiave-ors-segreta';
+const ORS_BODY = JSON.stringify({
+  coordinates: [[10.22, 45.54], [10.23, 45.55]],
+  options: { avoid_polygons: { type: 'MultiPolygon', coordinates: [] } },
+});
+const ORS_REPLY = '{"type":"FeatureCollection","features":[{"properties":{"summary":{"distance":1200}}}]}';
+
+function orsEnv(extra = {}) {
+  return baseEnv({ ORS_API_KEY: ORS_KEY, ...extra });
+}
+
+/**
+ * fetch finto: chiavi di Google e openrouteservice. [reply] è la risposta
+ * (funzione, Response o stato); [calls] raccoglie le richieste a ORS.
+ */
+function fakeOrs(calls, reply = () => new Response(ORS_REPLY, { status: 200, headers: { 'Content-Type': 'application/geo+json;charset=UTF-8' } })) {
+  globalThis.fetch = async (url, init = {}) => {
+    const keys = jwksResponse(url);
+    if (keys) return keys;
+    calls.push({ url: String(url), method: init.method, headers: { ...init.headers }, body: init.body, signal: init.signal });
+    return reply(String(url), init);
+  };
+}
+
+const orsPost = (profile, env, auth, body = ORS_BODY, opts = {}) =>
+  ask(`/ors/${profile}`, env, { auth, method: 'POST', body, ...opts });
+
+test('ORS: senza token 401 e nessuna chiamata a openrouteservice', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv();
+  assert.equal((await orsPost('wheelchair', env, undefined)).status, 401);
+  assert.equal((await orsPost('wheelchair', env, 'non.un.token')).status, 401);
+  assert.equal((await orsPost('wheelchair', env, await token({}, { wrongKey: true }))).status, 401);
+  assert.equal(calls.length, 0);
+  assert.equal(env.CONTATORI.object.storage.data.size, 0);
+});
+
+test('ORS: account anonimo 403, nessuna chiamata', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const anonymous = await token({ firebase: { sign_in_provider: 'anonymous' } });
+  const r = await orsPost('wheelchair', orsEnv(), anonymous);
+  assert.equal(r.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('ORS: con token la risposta di openrouteservice arriva invariata', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const r = await orsPost('wheelchair', orsEnv(), await token());
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), ORS_REPLY);
+  assert.equal(r.headers.get('Content-Type'), 'application/geo+json;charset=UTF-8');
+  assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.openrouteservice.org/v2/directions/wheelchair/geojson');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.Authorization, ORS_KEY);
+  assert.equal(calls[0].headers['Content-Type'], 'application/json');
+  assert.equal(calls[0].body, ORS_BODY, 'corpo inoltrato identico');
+  assert.ok(![...r.headers].some(([k, v]) => `${k}${v}`.includes(ORS_KEY)));
+});
+
+test('ORS: foot-walking inoltrato al profilo giusto', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const r = await orsPost('foot-walking', orsEnv(), await token());
+  assert.equal(r.status, 200);
+  assert.equal(calls[0].url, 'https://api.openrouteservice.org/v2/directions/foot-walking/geojson');
+});
+
+test('ORS: oltre il tetto giornaliero per persona 429, ORS non chiamato', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv({ LIMITE_UTENTE_GIORNO_ORS: '2' });
+  const mine = await token({ sub: 'una-persona' });
+  assert.equal((await orsPost('wheelchair', env, mine)).status, 200);
+  assert.equal((await orsPost('wheelchair', env, mine)).status, 200);
+  const third = await orsPost('wheelchair', env, mine);
+  assert.equal(third.status, 429);
+  assert.equal(await third.text(), 'Richieste di oggi finite: riprova domani');
+  assert.equal(calls.length, 2);
+  // Un'altra persona ha il suo conteggio.
+  assert.equal((await orsPost('wheelchair', env, await token({ sub: 'altra' }))).status, 200);
+});
+
+test('ORS: tetto mensile raggiunto 503, ORS non chiamato', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv({ LIMITE_MESE_ORS: '1' });
+  assert.equal((await orsPost('wheelchair', env, await token({ sub: 'a' }))).status, 200);
+  const over = await orsPost('wheelchair', env, await token({ sub: 'b' }));
+  assert.equal(over.status, 503);
+  assert.equal(await over.text(), 'Tetto mensile raggiunto');
+  assert.equal(calls.length, 1);
+});
+
+test('ORS: il tetto giornaliero di ORS è 100, quello di HERE resta 30', async () => {
+  resetKeyCache();
+  assert.equal(limitsFrom({}).orsPerUserDay, 100);
+  assert.equal(limitsFrom({}).perUserDay, 30);
+});
+
+test('ORS: i tetti di ORS e di HERE sono separati', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv({ LIMITE_UTENTE_GIORNO: '1', LIMITE_MESE_ROUTING: '1' });
+  const mine = await token({ sub: 'una-persona' });
+  // HERE routing esaurito (per persona e per mese).
+  globalThis.fetch = async (url) => jwksResponse(url) ?? new Response('{"routes":[]}', { status: 200 });
+  assert.equal((await ask('/here/route?origin=45.54,10.22&destination=45.55,10.23', env, { auth: mine })).status, 200);
+  assert.equal((await ask('/here/route?origin=45.54,10.22&destination=45.56,10.23', env, { auth: mine })).status, 429);
+  // ORS passa lo stesso.
+  fakeOrs(calls);
+  assert.equal((await orsPost('wheelchair', env, mine)).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test('ORS: senza ORS_API_KEY 503 «Chiave openrouteservice mancante»', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const r = await orsPost('wheelchair', baseEnv(), await token());
+  assert.equal(r.status, 503);
+  assert.equal(await r.text(), 'Chiave openrouteservice mancante');
+  assert.equal(calls.length, 0);
+});
+
+test('ORS: profilo non ammesso 400 (mai 404); GET 405', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv();
+  const auth = await token();
+  for (const p of ['driving-car', 'cycling-regular', '', 'wheelchair/x', '..']) {
+    const r = await ask(`/ors/${p}`, env, { auth, method: 'POST', body: ORS_BODY });
+    assert.equal(r.status, 400, p);
+    assert.equal(await r.text(), 'Parametri non validi');
+  }
+  assert.equal((await ask('/ors/wheelchair', env, { auth })).status, 405);
+  assert.equal((await ask('/ors/wheelchair', env, { auth, method: 'DELETE' })).status, 405);
+  assert.equal((await ask('/', env, { auth, method: 'POST', body: '{}' })).status, 405);
+  assert.equal((await ask('/here/search', env, { auth, method: 'POST', body: '{}' })).status, 405);
+  assert.equal(calls.length, 0);
+});
+
+test('ORS: corpo non valido 400', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv();
+  const auth = await token();
+  const pts = (n) => Array.from({ length: n }, (_, i) => [10.2 + i / 100, 45.5]);
+  const bad = [
+    'non json',
+    '[]',
+    'null',
+    '"testo"',
+    '{}',
+    JSON.stringify({ coordinates: 'x' }),
+    JSON.stringify({ coordinates: pts(1) }),
+    JSON.stringify({ coordinates: pts(8) }),
+    JSON.stringify({ coordinates: [[10.2, 45.5], [10.3]] }),
+    JSON.stringify({ coordinates: [[10.2, 45.5], ['a', 'b']] }),
+    JSON.stringify({ coordinates: [[10.2, 45.5], [181, 45.5]] }),
+    JSON.stringify({ coordinates: [[10.2, 45.5], [10.2, 91]] }),
+    JSON.stringify({ coordinates: pts(2), extra: 'x'.repeat(64 * 1024) }),
+  ];
+  for (const body of bad) {
+    const r = await orsPost('wheelchair', env, auth, body);
+    assert.equal(r.status, 400, body.slice(0, 40));
+    assert.equal(await r.text(), 'Parametri non validi');
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(env.CONTATORI.object.storage.data.size, 0, 'una richiesta non valida non si conta');
+  // Da 2 a 7 punti vanno bene.
+  for (const n of [2, 7]) {
+    assert.equal((await orsPost('wheelchair', env, auth, JSON.stringify({ coordinates: pts(n) }))).status, 200);
+  }
+  assert.deepEqual(parseOrsBody('{"coordinates":[[1,2],[3,4]]}'), { coordinates: [[1, 2], [3, 4]] });
+  assert.equal(parseOrsBody('x'), null);
+});
+
+test('ORS: 404 «nessun percorso» e 400 con codice 2010 passano invariati', async () => {
+  resetKeyCache();
+  const auth = await token();
+  for (const [status, text] of [
+    [404, '{"error":{"code":2009,"message":"Route could not be found"}}'],
+    [400, '{"error":{"code":2010,"message":"Could not find routable point"}}'],
+    [400, '{"error":{"code":2004,"message":"Request parameters exceed the server configuration limits"}}'],
+  ]) {
+    fakeOrs([], () => new Response(text, { status, headers: { 'Content-Type': 'application/json' } }));
+    const r = await orsPost('wheelchair', orsEnv(), auth);
+    assert.equal(r.status, status);
+    assert.equal(await r.text(), text);
+    assert.equal(r.headers.get('Content-Type'), 'application/json');
+  }
+});
+
+test('ORS: errori, rete e tempo scaduto diventano 503, mai 502/504 e mai la chiave', async () => {
+  resetKeyCache();
+  const auth = await token();
+  for (const status of [401, 403, 429, 500, 502, 504]) {
+    fakeOrs([], () => new Response(`errore con ${ORS_KEY}`, { status }));
+    const r = await orsPost('wheelchair', orsEnv(), auth);
+    assert.equal(r.status, 503, `ORS ${status}`);
+    const text = await r.text();
+    assert.equal(text, `openrouteservice non disponibile (${status})`);
+    assert.ok(!text.includes(ORS_KEY));
+  }
+  for (const error of [new TypeError(`fetch failed ${ORS_KEY}`), new DOMException('timeout', 'TimeoutError')]) {
+    fakeOrs([], () => {
+      throw error;
+    });
+    const r = await orsPost('wheelchair', orsEnv(), auth);
+    assert.equal(r.status, 503);
+    const text = await r.text();
+    assert.equal(text, 'openrouteservice non disponibile');
+    assert.ok(!text.includes(ORS_KEY));
+  }
+  // La richiesta a ORS ha un tempo massimo.
+  const calls = [];
+  fakeOrs(calls);
+  await orsPost('wheelchair', orsEnv(), auth);
+  assert.ok(calls[0].signal instanceof AbortSignal);
+});
+
+test('ORS: staffetta in attesa 503 senza token, senza contare, senza chiamare', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv({ STAFFETTA: staffetta(false) });
+  for (const auth of [undefined, 'non.un.token', await token()]) {
+    const r = await orsPost('wheelchair', env, auth);
+    assert.equal(r.status, 503);
+    assert.equal(await r.text(), 'Riserva in attesa: il server principale risponde');
+    assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(env.CONTATORI.object.storage.data.size, 0);
+});
+
+test('ORS: staffetta attiva, servito e contato', async () => {
+  resetKeyCache();
+  const calls = [];
+  fakeOrs(calls);
+  const env = orsEnv({ STAFFETTA: staffetta(true), LIMITE_UTENTE_GIORNO_ORS: '1' });
+  const mine = await token({ sub: 'una-persona' });
+  assert.equal((await orsPost('wheelchair', env, mine)).status, 200);
+  assert.equal((await orsPost('wheelchair', env, mine)).status, 429);
+  assert.equal((await orsPost('wheelchair', env, undefined)).status, 401);
+  assert.equal(calls.length, 1);
+});
+
+test('ORS: il preflight OPTIONS permette POST e Content-Type; un sito non ammesso 403', async () => {
+  const env = orsEnv();
+  const r = await ask('/ors/wheelchair', env, { method: 'OPTIONS' });
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get('Access-Control-Allow-Origin'), 'https://lorenzomp7.github.io');
+  assert.match(r.headers.get('Access-Control-Allow-Methods'), /\bPOST\b/);
+  assert.match(r.headers.get('Access-Control-Allow-Headers'), /Authorization/);
+  assert.match(r.headers.get('Access-Control-Allow-Headers'), /Content-Type/);
+  const calls = [];
+  fakeOrs(calls);
+  const strange = await orsPost('wheelchair', env, await token(), ORS_BODY, { origin: 'https://altro.example' });
+  assert.equal(strange.status, 403);
+  assert.equal((await ask('/ors/wheelchair', env, { method: 'OPTIONS', origin: 'https://altro.example' })).status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('/health mostra ors true o false, senza la chiave', async () => {
+  const health = async (env) => (await worker.fetch(new Request('https://api.example/health'), env, {})).json();
+  const on = await health(orsEnv());
+  assert.equal(on.ors, true);
+  assert.ok(!JSON.stringify(on).includes(ORS_KEY));
+  assert.equal((await health(baseEnv())).ors, false);
+});
+
+test('limitsFrom legge i tetti di ORS; valori non validi, predefiniti', () => {
+  const l = limitsFrom({ LIMITE_MESE_ORS: '2500', LIMITE_UTENTE_GIORNO_ORS: '7' });
+  assert.equal(l.perMonth.ors, 2500);
+  assert.equal(l.orsPerUserDay, 7);
+  const d = limitsFrom({ LIMITE_MESE_ORS: 'x', LIMITE_UTENTE_GIORNO_ORS: '-1' });
+  assert.equal(d.perMonth.ors, DEFAULTS.perMonth.ors);
+  assert.equal(d.orsPerUserDay, DEFAULTS.orsPerUserDay);
+  assert.equal(DEFAULTS.perMonth.ors, 55000);
 });
