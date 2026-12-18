@@ -266,7 +266,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getRoutes(start, end, const []);
       expect(hosts, ['valhalla1.openstreetmap.de']);
@@ -302,7 +301,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       await service.getRoutes(start, end, many);
       expect(
@@ -328,7 +326,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final route = (await service.getRoutes(start, end, [
@@ -360,7 +357,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       await service.getRoutes(
@@ -538,7 +534,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getCarRoutes(
         start,
@@ -584,7 +579,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final route = (await service.getCarRoutes(
@@ -808,7 +802,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getCarRoutes(
         start,
@@ -872,7 +865,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getCarRoutes(
         start,
@@ -898,7 +890,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final routes = await service.getCarRoutes(start, end, const []);
@@ -948,7 +939,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       await service.getCarRoutes(

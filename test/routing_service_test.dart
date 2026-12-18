@@ -177,7 +177,6 @@ void main() {
           client: client,
           orsApiKey: 'test-key',
           valhallaAttributes: false,
-          valhallaAttributes: false,
         );
         final between = Obstacle(
           id: 'between',
@@ -215,7 +214,6 @@ void main() {
           client: client,
           orsApiKey: 'test-key',
           valhallaAttributes: false,
-          valhallaAttributes: false,
         );
 
         final routes = await service.getRoutes(start, end, [obstacle]);
@@ -246,7 +244,6 @@ void main() {
           client: client,
           orsApiKey: 'test-key',
           valhallaAttributes: false,
-          valhallaAttributes: false,
         );
         final passable = Obstacle(
           id: 'o1',
@@ -273,7 +270,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
 
       final routes = await service.getRoutes(start, end, []);
@@ -294,7 +290,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: 'test-key',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
@@ -323,7 +318,6 @@ void main() {
         client: client,
         orsApiKey: '',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
 
       expect(service.usesWheelchairProfile, isFalse);
@@ -341,7 +335,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: 'test-key',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
@@ -371,7 +364,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
@@ -405,7 +397,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
@@ -454,7 +445,6 @@ void main() {
           client: client,
           orsApiKey: 'test-key',
           valhallaAttributes: false,
-          valhallaAttributes: false,
         );
         final route = (await service.getRoutes(start, end, [])).single;
         expect(route.dataLevel, level);
@@ -471,7 +461,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final route = (await service.getRoutes(
@@ -588,7 +577,6 @@ void main() {
     final service = RoutingService(
       client: client,
       orsApiKey: 'test-key',
-      valhallaAttributes: false,
       valhallaAttributes: false,
     );
     await service.getRoutes(start, end, [obstacle]);
@@ -758,7 +746,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getRoutes(
         start,
@@ -789,7 +776,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final routes = await service.getRoutes(
         start,
@@ -811,7 +797,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: '',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final withSteps = await service.getRoutes(
@@ -1117,7 +1102,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       const stop = LatLng(45.5402, 10.2230);
       await service.getRoutes(start, end, [], via: [stop]);
@@ -1153,7 +1137,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
       final sign = Obstacle(id: 's', position: obstacle.position, type: signage);
 
@@ -1180,7 +1163,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
 
       final routes = await service.getRoutes(start, end, [obstacle]);
@@ -1198,7 +1180,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: 'test-key',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
       final blocked = Obstacle(
@@ -1220,7 +1201,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: 'test-key',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
@@ -1257,7 +1237,6 @@ void main() {
         final service = RoutingService(
           client: client,
           orsApiKey: 'test-key',
-          valhallaAttributes: false,
           valhallaAttributes: false,
         );
         final routes = await service.getRoutes(
@@ -1312,7 +1291,6 @@ void main() {
         client: client,
         orsApiKey: 'test-key',
         valhallaAttributes: false,
-        valhallaAttributes: false,
       );
 
       await service.getRoutes(start, end, many);
@@ -1343,7 +1321,6 @@ void main() {
       final service = RoutingService(
         client: client,
         orsApiKey: 'test-key',
-        valhallaAttributes: false,
         valhallaAttributes: false,
       );
 
