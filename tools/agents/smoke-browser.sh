@@ -13,8 +13,12 @@
 #   FREEWAY_SMOKE_END       indirizzo di arrivo (predefinito sotto)
 #
 # Non crea account e non scrive segnalazioni: usa la ricerca (Photon/Nominatim)
-# e il calcolo del percorso (ORS → Valhalla → OSRM) come un ospite qualsiasi.
+# e il calcolo del percorso (come ospite: Valhalla → OSRM, senza ORS).
 # Esce con 0 se la prova riesce su entrambe le misure, altrimenti con 1.
+# Se una misura fallisce solo per motivi di rete (pagina, ricerca, calcolo del
+# percorso: dipendono da Photon, Nominatim, Valhalla, OSRM e ORS) la si ripete
+# una sola volta; vale l'esito del secondo giro. Eccezioni JS e Flutter, zoom
+# e bussola non si ripetono mai.
 # Registra anche i tempi (avvio, calcolo del percorso, Web Vitals) in
 # browser-shots/misure-<misura>.json, per confrontare prima e dopo una
 # modifica; i tempi non fanno fallire la prova.
@@ -53,12 +57,29 @@ trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; "$AB" close --all 
 mkdir -p "$OUT"
 
 FAILED=0
+# Esito del giro in corso: ROUND_FAILED, e se i fallimenti dipendono dalla
+# rete (NET_FAIL) o da altro (OTHER_FAIL). Le annotazioni dei fallimenti si
+# scrivono a fine giro (annotate), perché il livello dipende dal nuovo tentativo.
+ROUND_FAILED=0
+NET_FAIL=0
+OTHER_FAIL=0
+ROUND_NOTES=()
 now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+# fail <misura> <messaggio> [rete]: il terzo argomento dice che il fallimento
+# dipende da servizi esterni (e quindi la misura si può ripetere).
 fail() {
   echo "ERRORE [$1]: $2"
-  # Nelle GitHub Actions il messaggio compare come annotazione del job.
-  [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error title=agent-browser $1::$2"
-  FAILED=1
+  ROUND_FAILED=1
+  if [ "${3:-}" = rete ]; then NET_FAIL=1; else OTHER_FAIL=1; fi
+  ROUND_NOTES+=("$1|$2")
+}
+# Annotazioni del giro nelle GitHub Actions; livello: warning o error.
+annotate() {
+  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+  local note
+  for note in "${ROUND_NOTES[@]+"${ROUND_NOTES[@]}"}"; do
+    echo "::$1 title=agent-browser ${note%%|*}::${note#*|}"
+  done
 }
 
 # Condizione JS: il testo compare nel DOM o in un'etichetta accessibile
@@ -94,7 +115,7 @@ run_case() {
   local t_open t_ready t_route_start t_route_end
   t_open=$(now_ms)
   if ! "${ab[@]}" open "$URL" >/dev/null; then
-    fail "$label" "la pagina $URL non si apre"; return
+    fail "$label" "la pagina $URL non si apre" rete; return
   fi
 
   # 1. Avvio: schermata di accesso (con Firebase) o mappa (senza).
@@ -123,10 +144,10 @@ run_case() {
       { fail "$label" "non riesco a svuotare la partenza"; return; }
   fi
   type_into "$s" "Scegli il punto di partenza" "$START_ADDR" ||
-    { fail "$label" "non riesco a scrivere la partenza"; return; }
+    { fail "$label" "non riesco a scrivere la partenza" rete; return; }
   "${ab[@]}" wait 2500 >/dev/null
   type_into "$s" "Scegli la destinazione" "$END_ADDR" ||
-    { fail "$label" "non riesco a scrivere la destinazione"; return; }
+    { fail "$label" "non riesco a scrivere la destinazione" rete; return; }
   # Da qui: ricerca della destinazione (Invio) e calcolo del percorso.
   t_route_start=$(now_ms)
 
@@ -141,10 +162,10 @@ run_case() {
     t_route_end=$(now_ms)
     "${ab[@]}" wait 1500 >/dev/null
     if ! "${ab[@]}" eval "/\\d+%|[Nn]on verificat/.test(document.body.innerText + [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join(' '))" | grep -q true; then
-      fail "$label" "percorso senza punteggio di accessibilità (nn%) né «Non verificato»"
+      fail "$label" "percorso senza punteggio di accessibilità (nn%) né «Non verificato»" rete
     fi
   else
-    fail "$label" "il percorso non è stato calcolato (manca «Avvia navigazione»)"
+    fail "$label" "il percorso non è stato calcolato (manca «Avvia navigazione»)" rete
   fi
   "${ab[@]}" screenshot "$OUT/$label-2-percorso.png" >/dev/null
 
@@ -280,8 +301,27 @@ if os.environ.get("GITHUB_ACTIONS"):
   "${ab[@]}" close >/dev/null
 }
 
-run_case desktop 1280 800
-run_case telefono 390 844
+# Una misura: se fallisce solo per la rete si ripete una volta, con una sessione
+# nuova; vale l'esito del secondo giro.
+run_with_retry() {
+  local label=$1 width=$2 height=$3
+  ROUND_FAILED=0; NET_FAIL=0; OTHER_FAIL=0; ROUND_NOTES=()
+  run_case "$label" "$width" "$height"
+  if [ "$ROUND_FAILED" -eq 1 ] && [ "$NET_FAIL" -eq 1 ] && [ "$OTHER_FAIL" -eq 0 ]; then
+    annotate warning
+    echo "::warning title=agent-browser $label::errore di rete, nuovo tentativo"
+    "$AB" --session "freeway-$label" close >/dev/null 2>&1
+    ROUND_FAILED=0; NET_FAIL=0; OTHER_FAIL=0; ROUND_NOTES=()
+    run_case "$label" "$width" "$height"
+  fi
+  if [ "$ROUND_FAILED" -eq 1 ]; then
+    annotate error
+    FAILED=1
+  fi
+}
+
+run_with_retry desktop 1280 800
+run_with_retry telefono 390 844
 
 echo "Screenshot in $OUT"
 if [ "$FAILED" -ne 0 ]; then echo "Prova non riuscita."; exit 1; fi

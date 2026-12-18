@@ -105,9 +105,18 @@ fanno fallire la prova. Nelle GitHub Actions compaiono anche come annotazioni
 
 Gli screenshot finiscono in `tools/agents/browser-shots/` (esclusa da git). Non
 crea account e non scrive segnalazioni: entra come ospite, quindi non usa
-openrouteservice (i percorsi vengono da Valhalla e OSRM). Nel workflow `agent-qa.yml` la prova gira dopo i test
-Playwright senza bloccare il job, perché dipende da Photon e dai servizi di
-percorso; gli screenshot sono nell'artefatto `browser-qa-report`. Per i casi
+openrouteservice (i percorsi vengono da Valhalla e OSRM).
+
+Nel workflow `agent-qa.yml` la prova gira dopo i test Playwright. Il passo ha
+ancora `continue-on-error` (dipende da Photon, Nominatim, Valhalla e OSRM), ma
+non passa in silenzio: l'esito («Prova nel browser: success/failure») è scritto
+nel riepilogo del job e l'ultimo passo, dopo l'upload degli screenshot
+nell'artefatto `browser-qa-report`, fa fallire il job sui push a `main` e
+`main_claude` (non nelle pull request né nelle esecuzioni a mano). Se una
+misura (desktop o telefono) fallisce solo per un motivo di rete (pagina,
+ricerca o calcolo del percorso) lo script la ripete una volta; eccezioni JS e
+Flutter, zoom e bussola non si ripetono. Dopo 2 settimane di esecuzioni stabili
+si può togliere `continue-on-error`. Per i casi
 fissi del punto 23 del Piano (confronto con openrouteservice) lo script serve
 quando si vuole vedere anche la mappa, non solo il JSON.
 

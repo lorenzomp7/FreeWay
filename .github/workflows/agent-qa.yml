@@ -38,13 +38,27 @@ jobs:
       - run: npm run qa
         working-directory: tools/agents
       # Prova esplorativa con agent-browser: ricerca e percorso in sedia a
-      # rotelle. Dipende da servizi esterni (Photon, ORS/Valhalla/OSRM), quindi
-      # non blocca il job: l'esito si legge nel passo e nelle annotazioni.
+      # rotelle, come ospite. Dipende da servizi esterni (Photon, Nominatim,
+      # Valhalla, OSRM): per questo il passo ha continue-on-error e lo script
+      # riprova una volta le misure fallite per la rete. Il fallimento però non
+      # passa in silenzio: l'esito va nel riepilogo del job e l'ultimo passo
+      # fa fallire il job sui push a main e main_claude. Togliere
+      # continue-on-error dopo 2 settimane di esecuzioni stabili.
       - run: npx --no-install agent-browser install
         working-directory: tools/agents
+      - run: bash -n tools/agents/smoke-browser.sh
       - name: Prova agent-browser (ricerca e percorso)
+        id: smoke
         continue-on-error: true
         run: bash tools/agents/smoke-browser.sh
+      - name: Esito della prova nel browser
+        if: always()
+        run: |
+          {
+            echo "Prova nel browser: ${{ steps.smoke.outcome }}"
+            echo
+            echo "Screenshot e tempi: artefatto \`browser-qa-report\` di questa esecuzione."
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -54,3 +68,9 @@ jobs:
             tools/agents/test-results/
             tools/agents/browser-shots/
           if-no-files-found: ignore
+      # Dopo l'upload, così gli screenshot si caricano comunque.
+      - name: La prova nel browser blocca main e main_claude
+        if: always() && steps.smoke.outcome == 'failure' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/main_claude')
+        run: |
+          echo "::error::La prova nel browser è fallita: vedi il passo «Prova agent-browser» e l'artefatto browser-qa-report"
+          exit 1
