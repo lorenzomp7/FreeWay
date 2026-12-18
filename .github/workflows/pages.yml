@@ -23,6 +23,8 @@ jobs:
       - run: flutter test
       - name: Test del Worker del traffico
         run: node --test tools/traffic-worker/worker.test.mjs
+      - name: Controlla la pagina privacy
+        run: python3 tool/controlla_privacy.py web/privacy/index.html
       - name: Build web for repository URL
         # Chiavi facoltative: ORS_API_KEY attiva i percorsi in sedia a rotelle
         # di OpenRouteService, RECAPTCHA_SITE_KEY attiva Firebase App Check.
@@ -71,3 +73,10 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Controlla la pagina privacy pubblicata
+        run: |
+          for i in 1 2 3 4 5; do
+            python3 tool/controlla_privacy.py --url "${{ steps.deployment.outputs.page_url }}privacy/" && exit 0
+            sleep 10
+          done
+          exit 1

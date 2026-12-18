@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FreeWay - Informativa sulla privacy / Privacy notice</title>
+  <meta name="description" content="Quali dati usa FreeWay, perché, per quanto tempo e come eliminarli. / What data FreeWay uses, why, for how long and how to delete it.">
+  <link rel="icon" href="../favicon.png">
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 1.125rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #ffffff; color: #1b1f23; }
+    main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    h1 { font-size: 1.9rem; line-height: 1.25; }
+    h2 { font-size: 1.4rem; margin-top: 2rem; }
+    a { color: #0b5cad; text-decoration: underline; }
+    a:focus-visible { outline: 3px solid #0b5cad; outline-offset: 2px; }
+    .skip { position: absolute; left: -999px; }
+    .skip:focus { left: 1rem; top: 1rem; background: #fff; padding: .5rem; z-index: 1; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #8a9199; padding: .5rem; text-align: left; vertical-align: top; }
+    .breve { border: 2px solid #0b5cad; border-radius: .75rem; padding: .25rem 1rem 1rem; }
+    footer { margin-top: 3rem; border-top: 1px solid #8a9199; padding-top: 1rem; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #12161a; color: #eef1f4; }
+      a { color: #8ec5ff; }
+      a:focus-visible { outline-color: #8ec5ff; }
+      .skip:focus { background: #12161a; }
+      .breve { border-color: #8ec5ff; }
+      th, td, footer { border-color: #6b737b; }
+    }
+  </style>
+</head>
+<body>
+<a class="skip" href="#contenuto">Vai al contenuto</a>
+<main id="contenuto">
+  <p><a href="#en" hreflang="en" lang="en">English</a> · <a href="../">Torna a FreeWay</a></p>
+  <h1>FreeWay - Informativa sulla privacy</h1>
+  <p>In vigore dal 18 dicembre 2026.</p>
+
+  <section id="it">
+    <div class="breve">
+      <h2>In breve</h2>
+      <ul>
+        <li>FreeWay ti chiede un account (email o profilo Google) solo per segnalare ostacoli. Come ospite guardi e basta, senza lasciare dati.</li>
+        <li>Le segnalazioni, le foto che aggiungi e i voti sono visibili a chi usa l'app. Non fotografare persone né targhe.</li>
+        <li>La tua posizione GPS non viene salvata sui nostri server, tranne se attivi un viaggio condiviso.</li>
+        <li>"Casa" e "Lavoro" restano solo sul tuo dispositivo.</li>
+        <li>Puoi copiare i tuoi dati o eliminare account e dati quando vuoi, dal menu "I tuoi dati".</li>
+      </ul>
+    </div>
+
+    <h2>Titolare del trattamento</h2>
+    <p>Lorenzo Mainetti, per il progetto FreeWay di Enactus UniBs (Università degli Studi di Brescia). Per domande o per esercitare i tuoi diritti scrivi a <a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a>.</p>
+
+    <h2>Quali dati e perché</h2>
+    <ul>
+      <li><strong>Account</strong>: email o profilo Google. Servono a far funzionare l'app (art. 6.1.b GDPR).</li>
+      <li><strong>Richiesta di accesso</strong>: email, data della richiesta ed esito, con chi ha deciso. Serve a far approvare le nuove registrazioni (art. 6.1.b GDPR).</li>
+      <li><strong>Segnalazioni</strong>: posizione e tipo dell'ostacolo, ora, il tuo codice utente, la foto se la aggiungi, conferme, voti "Non c'è più", "Grazie" e risposte "Si riesce a passare?". Sono visibili a chi usa l'app.</li>
+      <li><strong>Segnala un problema</strong>: se segnali una foto o una segnalazione salviamo il motivo, l'ora e il tuo codice utente. Il motivo lo vedono solo chi controlla le segnalazioni e tu.</li>
+      <li><strong>Viaggio condiviso</strong>: solo se lo attivi, la tua posizione e la destinazione vengono salvate e le vede chi riceve il link.</li>
+      <li><strong>Ricerche e percorsi</strong>: le coordinate dei luoghi cercati e dei percorsi sono inviate ai servizi di mappa e, tramite il nostro server API, a HERE e TomTom. Le ricerche recenti restano sul tuo dispositivo.</li>
+      <li>Fuori dal viaggio condiviso, la tua posizione GPS e il mezzo scelto non vengono salvati sui nostri server.</li>
+      <li>Sul dispositivo restano anche luoghi salvati ("Casa" e "Lavoro" compresi), opzioni del percorso, impostazioni della voce e mappe salvate senza rete.</li>
+    </ul>
+
+    <h2>Chi tratta i dati</h2>
+    <ul>
+      <li><strong>Google Firebase</strong> (Authentication, Cloud Firestore, App Check facoltativo): account, segnalazioni e foto. Le foto sono salvate su Google Firebase. Google tratta i dati per conto nostro secondo i Firebase Data Processing and Security Terms e può trattarli anche fuori dall'UE, con le Clausole contrattuali tipo. Google è usato solo come Firebase e per "Continua con Google".</li>
+      <li><strong>Server API di FreeWay</strong>: una macchina virtuale su Oracle Cloud (VM a Milano) e, come riserva, Render (Francoforte). Fa da tramite verso <strong>HERE</strong> (ricerca) e <strong>TomTom</strong> (traffico, "Meno traffico"). Salva su disco solo il conteggio delle richieste per codice utente e giorno, cancellato il giorno dopo; le risposte restano in memoria al massimo 24 ore.</li>
+      <li><strong>Servizi di mappa</strong>: OpenStreetMap e CARTO (immagini della mappa), Photon (Komoot), Nominatim, Overpass, OpenRouteService, Valhalla e OSRM (FOSSGIS), Transitous (solo con "Mezzi pubblici"), Open-Meteo. Senza GPS la posizione è stimata dall'indirizzo IP (ipwho.is, ipapi.co).</li>
+    </ul>
+
+    <h2>Per quanto tempo</h2>
+    <table>
+      <thead><tr><th scope="col">Dato</th><th scope="col">Conservazione</th></tr></thead>
+      <tbody>
+        <tr><td>Account e richiesta di accesso</td><td>Finché non scegli "Elimina account e dati".</td></tr>
+        <tr><td>Segnalazioni</td><td>Restano finché sono utili. Quelle temporanee spariscono dalla mappa dopo 14 giorni senza conferme, ma restano salvate finché non elimini i tuoi dati.</td></tr>
+        <tr><td>Foto</td><td>Con la segnalazione, finché la foto o la segnalazione non è eliminata.</td></tr>
+        <tr><td>Viaggio condiviso</td><td>Visibile per al massimo 4 ore. Lo cancelli con "Interrompi" o con "Elimina account e dati".</td></tr>
+        <tr><td>Conteggi del server API</td><td>Cancellati il giorno dopo.</td></tr>
+        <tr><td>Dati sul dispositivo</td><td>Finché non li cancelli dall'app o dal browser.</td></tr>
+      </tbody>
+    </table>
+
+    <h2>I tuoi diritti</h2>
+    <ul>
+      <li><strong>Accesso e copia</strong>: menu "I tuoi dati", "Copia i miei dati".</li>
+      <li><strong>Rettifica</strong>: scrivi a <a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a>.</li>
+      <li><strong>Cancellazione</strong>: menu "I tuoi dati", "Elimina account e dati".</li>
+      <li><strong>Reclamo</strong>: puoi rivolgerti al <a href="https://www.garanteprivacy.it/">Garante per la protezione dei dati personali</a>.</li>
+    </ul>
+
+    <h2>In arrivo (non ancora attivo)</h2>
+    <p>Queste cose non funzionano ancora: non contarci.</p>
+    <ul>
+      <li>Rimozione automatica dei metadati (data, modello, posizione) dalle foto. Per ora, se vuoi evitarli, disattiva la posizione nella fotocamera prima di scattare.</li>
+      <li>Zona privata intorno a "Casa" per le segnalazioni.</li>
+    </ul>
+  </section>
+
+  <section lang="en" id="en">
+    <p><a href="#it" hreflang="it" lang="it">Italiano</a></p>
+    <h1 id="en-title">FreeWay - Privacy notice</h1>
+    <p>Effective date 18 December 2026.</p>
+
+    <div class="breve">
+      <h2>In short</h2>
+      <ul>
+        <li>FreeWay asks for an account (email or Google profile) only to report obstacles. As a guest you can only look, and leave no data.</li>
+        <li>Reports, photos you add and votes are visible to other users. Do not photograph people or number plates.</li>
+        <li>Your GPS position is not stored on our servers, unless you start a shared trip.</li>
+        <li>"Home" and "Work" stay on your device only.</li>
+        <li>You can copy your data or delete your account and data at any time, from the "Your data" menu.</li>
+      </ul>
+    </div>
+
+    <h2>Controller</h2>
+    <p>Lorenzo Mainetti, for the FreeWay project of Enactus UniBs (University of Brescia). For questions or to exercise your rights write to <a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a>.</p>
+
+    <h2>What data and why</h2>
+    <ul>
+      <li><strong>Account</strong>: email or Google profile, needed to run the app (art. 6.1.b GDPR).</li>
+      <li><strong>Access request</strong>: email, request date and outcome, with who decided. Needed to approve new sign-ups (art. 6.1.b GDPR).</li>
+      <li><strong>Reports</strong>: position and type of obstacle, time, your user code, the photo if you add one, confirmations, "No longer there" votes, "Thanks" and "Can you get through?" answers. They are visible to other users.</li>
+      <li><strong>Report a problem</strong>: if you flag a photo or report, we store the reason, the time and your user code. Only reviewers and you can see the reason.</li>
+      <li><strong>Shared trip</strong>: only if you turn it on, your position and destination are stored and visible to whoever receives the link.</li>
+      <li><strong>Searches and routes</strong>: coordinates of searched places and routes are sent to the map services and, through our API server, to HERE and TomTom. Recent searches stay on your device.</li>
+      <li>Outside a shared trip, your GPS position and chosen transport mode are not stored on our servers.</li>
+    </ul>
+
+    <h2>Who processes the data</h2>
+    <ul>
+      <li><strong>Google Firebase</strong> (Authentication, Cloud Firestore, optional App Check): accounts, reports and photos. Photos are stored on Google Firebase. Google may process data outside the EU, under the Standard Contractual Clauses. Google is used only as Firebase and for "Continue with Google".</li>
+      <li><strong>FreeWay API server</strong>: a virtual machine on Oracle Cloud (VM in Milan) and, as a backup, Render (Frankfurt). It relays to <strong>HERE</strong> (search) and <strong>TomTom</strong> (traffic). It stores on disk only the request count per user code and day, deleted the next day; responses stay in memory for at most 24 hours.</li>
+      <li><strong>Map services</strong>: OpenStreetMap and CARTO, Photon (Komoot), Nominatim, Overpass, OpenRouteService, Valhalla and OSRM (FOSSGIS), Transitous, Open-Meteo, and ipwho.is / ipapi.co to estimate position from the IP address when GPS is off.</li>
+    </ul>
+
+    <h2>How long</h2>
+    <ul>
+      <li>Account and access request: until you choose "Delete account and data".</li>
+      <li>Reports and photos: kept while useful; temporary reports disappear from the map after 14 days without confirmations but stay stored until you delete your data.</li>
+      <li>Shared trip: visible for at most 4 hours. You delete it with "Stop" or with "Delete account and data".</li>
+      <li>API server counters: deleted the next day.</li>
+    </ul>
+
+    <h2>Your rights</h2>
+    <ul>
+      <li>Access and copy: "Your data" menu, "Copy my data".</li>
+      <li>Rectification: write to <a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a>.</li>
+      <li>Erasure: "Your data" menu, "Delete account and data".</li>
+      <li>Complaint: you may contact the Italian data protection authority, the <a href="https://www.garanteprivacy.it/">Garante per la protezione dei dati personali</a>.</li>
+    </ul>
+
+    <h2>Coming soon (not yet active)</h2>
+    <p>These do not work yet.</p>
+    <ul>
+      <li>Automatic removal of metadata (date, model, position) from photos. For now, turn off location in your camera before shooting.</li>
+      <li>A private zone around "Home" for reports.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p><a href="../">FreeWay</a> · <a href="mailto:lorenzomainettipm@gmail.com">lorenzomainettipm@gmail.com</a></p>
+  </footer>
+</main>
+</body>
+</html>

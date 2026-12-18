@@ -21,9 +21,11 @@ class InfoPage {
 
 /// Titolare del trattamento e contatto mostrati nell'informativa.
 /// Il titolare può essere una persona fisica (nome e cognome) o un ente.
-/// Da compilare qui; restano vuoti finché non si decide.
-const String kPrivacyController = '';
-const String kPrivacyContact = '';
+const String kPrivacyController = 'Lorenzo Mainetti';
+const String kPrivacyContact = 'lorenzomainettipm@gmail.com';
+
+/// Informativa completa, pubblicata con il sito (web/privacy/index.html).
+const String kPrivacyUrl = 'https://lorenzomp7.github.io/FreeWay/privacy/';
 
 /// Informativa sul trattamento dei dati (artt. 13 e 14 GDPR), in breve.
 const InfoPage privacyPage = InfoPage(
