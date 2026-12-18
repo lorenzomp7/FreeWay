@@ -289,4 +289,21 @@ void main() {
       expect(m.text, 'Ostacolo segnalato. Grazie per il contributo!');
     });
   });
+
+  group('operazioni sovrapposte (QA secondo giro)', () {
+    test('una seconda operazione mentre ce n\'è una in corso è rifiutata', () {
+      final flow = started();
+      expect(flow.beginOperation((s) => true), isTrue);
+      expect(flow.beginOperation((s) => true), isFalse);
+      flow.endOperation();
+      expect(flow.beginOperation((s) => true), isTrue);
+    });
+
+    test('un rifiuto di allowed non lascia l\'operazione in corso', () {
+      final flow = started();
+      expect(flow.beginOperation((s) => false), isFalse);
+      expect(flow.session!.busy, isFalse);
+      expect(flow.session!.paused, isFalse);
+    });
+  });
 }

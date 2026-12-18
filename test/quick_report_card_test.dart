@@ -266,6 +266,32 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('«Annulla» spento si dichiara anche non attivo', (tester) async {
+      final handle = tester.ensureSemantics();
+      final s = session()..markCancelled();
+      await show(tester, s);
+      final data = tester
+          .getSemantics(
+            find.bySemanticsLabel('Annulla la segnalazione appena inviata'),
+          )
+          .getSemanticsData();
+      expect(data.hasFlag(SemanticsFlag.hasEnabledState), isTrue);
+      expect(data.hasFlag(SemanticsFlag.isEnabled), isFalse);
+      handle.dispose();
+    });
+
+    testWidgets('«Annulla» attivo si dichiara attivo', (tester) async {
+      final handle = tester.ensureSemantics();
+      await show(tester, session());
+      final data = tester
+          .getSemantics(
+            find.bySemanticsLabel('Annulla la segnalazione appena inviata'),
+          )
+          .getSemanticsData();
+      expect(data.hasFlag(SemanticsFlag.isEnabled), isTrue);
+      handle.dispose();
+    });
+
     testWidgets('in coda «Aggiungi foto» non ha azione di tocco', (
       tester,
     ) async {
