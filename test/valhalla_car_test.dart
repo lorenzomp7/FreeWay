@@ -14,6 +14,7 @@ import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'helpers/ors.dart';
 
 const start = LatLng(45.5400, 10.2200);
 const end = LatLng(45.5400, 10.2260);
@@ -262,7 +263,7 @@ void main() {
         }
         fail('Non doveva chiamare ${request.url.host}');
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final routes = await service.getRoutes(start, end, const []);
       expect(hosts, ['valhalla1.openstreetmap.de']);
       expect(routes.single.provider, 'valhalla');
@@ -293,7 +294,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       await service.getRoutes(start, end, many);
       expect(
         sent.single['exclude_polygons'] as List,
@@ -315,7 +316,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final route = (await service.getRoutes(start, end, [
         Obstacle(
           id: 's',
@@ -342,7 +343,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       await service.getRoutes(
         start,
         end,
@@ -387,7 +388,6 @@ void main() {
               expect(request.url.host, 'valhalla1.openstreetmap.de');
               return http.Response(jsonEncode(response), 200);
             }),
-            orsApiKey: '',
           );
 
       test('una scalinata diventa l\'avviso «scale»', () async {
@@ -513,7 +513,7 @@ void main() {
         }
         fail('Non doveva chiamare ${request.url.host}');
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final routes = await service.getCarRoutes(
         start,
         end,
@@ -555,7 +555,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final route = (await service.getCarRoutes(
         start,
         end,
@@ -594,7 +594,7 @@ void main() {
               jsonEncode(osrm([start, parkingPosition], 900)),
               200,
             );
-          case 'api.openrouteservice.org':
+          case 'api.test':
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             final from = (body['coordinates'] as List).first as List;
             if ((from[0] as num).toDouble() == parkingA.position.longitude) {
@@ -633,7 +633,7 @@ void main() {
       });
       final service = RoutingService(
         client: client,
-        orsApiKey: 'test-key',
+        ors: testOrs(client),
         useValhalla: false,
       );
       final routes = await service.getCarRoutes(
@@ -772,7 +772,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final routes = await service.getCarRoutes(
         start,
         end,
@@ -831,7 +831,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final routes = await service.getCarRoutes(
         start,
         end,
@@ -853,7 +853,7 @@ void main() {
         (request) async =>
             http.Response(jsonEncode(osrm(const [start, end], 700)), 200),
       );
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final routes = await service.getCarRoutes(start, end, const []);
       expect(routes.single.usesCar, isTrue);
       expect(routes.single.parking, isNull);
@@ -898,7 +898,7 @@ void main() {
           200,
         );
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       await service.getCarRoutes(
         start,
         end,

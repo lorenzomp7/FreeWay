@@ -12,6 +12,7 @@ import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'helpers/ors.dart';
 
 const start = LatLng(45.5400, 10.2200);
 const end = LatLng(45.5400, 10.2260);
@@ -173,7 +174,7 @@ void main() {
         final client = MockClient(
           (request) async => http.Response(jsonEncode(twoPoints), 200),
         );
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(client: client, ors: testOrs(client));
         final between = Obstacle(
           id: 'between',
           position: const LatLng(45.540045, 10.2230),
@@ -194,19 +195,20 @@ void main() {
     );
 
     test(
-      'con la chiave usa il profilo sedia a rotelle ed evita gli ostacoli',
+      'con un account usa il server /ors/wheelchair e mai api.openrouteservice.org',
       () async {
         final requests = <Map<String, dynamic>>[];
         final client = MockClient((request) async {
-          expect(request.url.host, 'api.openrouteservice.org');
-          expect(request.url.path, '/v2/directions/wheelchair/geojson');
-          expect(request.headers['Authorization'], 'test-key');
+          expect(request.url.host, 'api.test');
+          expect(request.url.host, isNot('api.openrouteservice.org'));
+          expect(request.url.path, '/ors/wheelchair');
+          expect(request.headers['Authorization'], 'Bearer token-di-prova');
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           requests.add(body);
           final avoids = body['options']?['avoid_polygons'] != null;
           return http.Response(jsonEncode(avoids ? detour : straight), 200);
         });
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(client: client, ors: testOrs(client));
 
         final routes = await service.getRoutes(start, end, [obstacle]);
 
@@ -232,7 +234,7 @@ void main() {
           calls++;
           return http.Response(jsonEncode(straight), 200);
         });
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(client: client, ors: testOrs(client));
         final passable = Obstacle(
           id: 'o1',
           position: obstacle.position,
@@ -254,7 +256,7 @@ void main() {
         calls++;
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       final routes = await service.getRoutes(start, end, []);
 
@@ -266,12 +268,12 @@ void main() {
       final hosts = <String>[];
       final client = MockClient((request) async {
         hosts.add(request.url.host);
-        if (request.url.host == 'api.openrouteservice.org') {
+        if (request.url.host == 'api.test') {
           return http.Response('{"error":"quota"}', 403);
         }
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       final routes = await service.getRoutes(start, end, []);
 
@@ -279,7 +281,7 @@ void main() {
       // OpenRouteService. Prima Valhalla (qui risponde senza percorsi), poi
       // OSRM pedonale.
       expect(
-        hosts.where((h) => h == 'api.openrouteservice.org'),
+        hosts.where((h) => h == 'api.test'),
         hasLength(1),
       );
       expect(hosts, contains('valhalla1.openstreetmap.de'));
@@ -288,19 +290,122 @@ void main() {
       expect(routes.single.provider, 'osrm');
     });
 
-    test('senza chiave non chiama OpenRouteService', () async {
+    test('senza server non chiama openrouteservice', () async {
       final hosts = <String>[];
       final client = MockClient((request) async {
         hosts.add(request.url.host);
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
 
       expect(service.usesWheelchairProfile, isFalse);
       await service.getRoutes(start, end, []);
-      expect(hosts, isNot(contains('api.openrouteservice.org')));
+      expect(hosts, isNot(contains('api.test')));
       expect(hosts, contains('routing.openstreetmap.de'));
     });
+
+    test(
+      'ospite: nessuna richiesta /ors, Valhalla poi OSRM come senza chiave',
+      () async {
+        final requests = <Uri>[];
+        final client = MockClient((request) async {
+          requests.add(request.url);
+          return http.Response(jsonEncode(osrmResponse), 200);
+        });
+        final service = RoutingService(
+          client: client,
+          ors: testOrs(client, token: null),
+        );
+
+        final routes = await service.getRoutes(start, end, []);
+
+        expect(requests.where((u) => u.path.startsWith('/ors/')), isEmpty);
+        expect(requests.where((u) => u.host == 'api.test'), isEmpty);
+        expect(requests.first.host, 'valhalla1.openstreetmap.de');
+        expect(requests.last.host, 'routing.openstreetmap.de');
+        expect(routes.single.provider, 'osrm');
+      },
+    );
+
+    for (final status in [401, 403, 429, 503]) {
+      test(
+        'il server risponde $status: Valhalla senza secondo tentativo ORS',
+        () async {
+          final requests = <Uri>[];
+          final client = MockClient((request) async {
+            requests.add(request.url);
+            if (request.url.host == 'api.test') {
+              return http.Response('Tetto mensile raggiunto', status);
+            }
+            return http.Response(jsonEncode(osrmResponse), 200);
+          });
+          final service = RoutingService(client: client, ors: testOrs(client));
+
+          final routes = await service.getRoutes(start, end, []);
+
+          expect(requests.where((u) => u.host == 'api.test'), hasLength(1));
+          expect(requests.map((u) => u.host), contains('valhalla1.openstreetmap.de'));
+          expect(routes.single.provider, 'osrm');
+        },
+      );
+    }
+
+    test(
+      '404 «nessun percorso» dal server: riprova senza limiti come prima',
+      () async {
+        final bodies = <Map<String, dynamic>>[];
+        final client = MockClient((request) async {
+          expect(request.url.path, '/ors/wheelchair');
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          bodies.add(body);
+          if (body['options']?['profile_params'] != null) {
+            return http.Response(
+              '{"error":{"code":2009,"message":"Route could not be found"}}',
+              404,
+            );
+          }
+          return http.Response(jsonEncode(straight), 200);
+        });
+        final service = RoutingService(client: client, ors: testOrs(client));
+
+        final routes = await service.getRoutes(start, end, []);
+
+        expect(bodies, hasLength(2));
+        expect(routes.single.ignoresPreferences, isTrue);
+        expect(routes.single.provider, 'openrouteservice');
+      },
+    );
+
+    test(
+      'a piedi con un account: /ors/foot-walking; da ospite: OSRM pedonale',
+      () async {
+        final withAccount = <Uri>[];
+        final client = MockClient((request) async {
+          withAccount.add(request.url);
+          return http.Response(jsonEncode(straight), 200);
+        });
+        await RoutingService(client: client, ors: testOrs(client)).getRoutes(
+          start,
+          end,
+          [],
+          mode: TravelMode.walking,
+        );
+        expect(withAccount.single.path, '/ors/foot-walking');
+
+        final guest = <Uri>[];
+        final guestClient = MockClient((request) async {
+          guest.add(request.url);
+          return http.Response(jsonEncode(osrmResponse), 200);
+        });
+        final routes = await RoutingService(
+          client: guestClient,
+          ors: testOrs(guestClient, token: null),
+        ).getRoutes(start, end, [], mode: TravelMode.walking);
+        expect(guest.single.host, 'routing.openstreetmap.de');
+        expect(guest.where((u) => u.path.startsWith('/ors/')), isEmpty);
+        expect(routes.single.provider, 'osrm');
+      },
+    );
 
     test('a piedi usa foot-walking e non chiede zone da evitare', () async {
       final requests = <http.Request>[];
@@ -308,14 +413,14 @@ void main() {
         requests.add(request);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       final routes = await service.getRoutes(start, end, [
         obstacle,
       ], mode: TravelMode.walking);
 
       expect(requests, hasLength(1));
-      expect(requests.single.url.path, '/v2/directions/foot-walking/geojson');
+      expect(requests.single.url.path, '/ors/foot-walking');
       final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
       expect(body['options'], isNull);
       // L'ostacolo non viene evitato, ma resta contato sul percorso.
@@ -333,7 +438,7 @@ void main() {
         expect(request.url.path, startsWith('/routed-foot/route/v1/foot/'));
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
 
       final routes = await service.getRoutes(start, end, [
         obstacle,
@@ -362,7 +467,7 @@ void main() {
         }
         return http.Response(jsonEncode(osrmResponse), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
 
       final route = (await service.getRoutes(start, end, [])).single;
 
@@ -381,7 +486,6 @@ void main() {
       );
       final service = RoutingService(
         client: client,
-        orsApiKey: '',
         useValhalla: false,
       );
       for (final obstacles in [<Obstacle>[], [obstacle]]) {
@@ -404,7 +508,7 @@ void main() {
         final client = MockClient(
           (request) async => http.Response(jsonEncode(response), 200),
         );
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(client: client, ors: testOrs(client));
         final route = (await service.getRoutes(start, end, [])).single;
         expect(route.dataLevel, level);
         expect(route.accessibilityScore, 100);
@@ -417,7 +521,7 @@ void main() {
       final client = MockClient(
         (request) async => http.Response(jsonEncode(osrmResponse), 200),
       );
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final route = (await service.getRoutes(
         start,
         end,
@@ -524,17 +628,17 @@ void main() {
     final hosts = <String>[];
     final client = MockClient((request) async {
       hosts.add(request.url.host);
-      if (request.url.host == 'api.openrouteservice.org') {
+      if (request.url.host == 'api.test') {
         return http.Response('errore', 500);
       }
       return http.Response(jsonEncode(osrmResponse), 200);
     });
-    final service = RoutingService(client: client, orsApiKey: 'test-key');
+    final service = RoutingService(client: client, ors: testOrs(client));
     await service.getRoutes(start, end, [obstacle]);
     // Due richieste in parallelo (con le alternative e con le zone da
     // evitare), nessun ripiego senza limiti.
     expect(
-      hosts.where((h) => h == 'api.openrouteservice.org'),
+      hosts.where((h) => h == 'api.test'),
       hasLength(2),
     );
     expect(hosts, contains('valhalla1.openstreetmap.de'));
@@ -640,9 +744,10 @@ void main() {
 
     test('la discesa al 9% passa davanti a una salita al 9% più corta',
         () async {
+      final client = orsWith([feature(600, -3), feature(500, 3)]);
       final service = RoutingService(
-        client: orsWith([feature(600, -3), feature(500, 3)]),
-        orsApiKey: 'test-key',
+        client: client,
+        ors: testOrs(client),
       );
       final routes = await service.getRoutes(
         start,
@@ -670,9 +775,10 @@ void main() {
 
     test('se tutti superano i limiti si mostrano, senza consigliarli',
         () async {
+      final client = orsWith([feature(500, 3)]);
       final service = RoutingService(
-        client: orsWith([feature(500, 3)]),
-        orsApiKey: 'test-key',
+        client: client,
+        ors: testOrs(client),
       );
       final route = (await service.getRoutes(
         start,
@@ -691,7 +797,7 @@ void main() {
         requests.add(request);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
       final routes = await service.getRoutes(
         start,
         end,
@@ -699,7 +805,7 @@ void main() {
         mode: TravelMode.walking,
         preferences: const RoutePreferences(avoidStepsOnFoot: true),
       );
-      expect(requests.single.url.path, '/v2/directions/foot-walking/geojson');
+      expect(requests.single.url.path, '/ors/foot-walking');
       final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
       expect(body['options'], {
         'avoid_features': ['steps'],
@@ -717,7 +823,7 @@ void main() {
         }
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
       final routes = await service.getRoutes(
         start,
         end,
@@ -735,7 +841,7 @@ void main() {
       final client = MockClient(
         (request) async => http.Response(jsonEncode(osrmResponse), 200),
       );
-      final service = RoutingService(client: client, orsApiKey: '');
+      final service = RoutingService(client: client);
       final withSteps = await service.getRoutes(
         start,
         end,
@@ -785,16 +891,15 @@ void main() {
         ],
       },
     };
-    RoutingService serviceWith(List<Map<String, dynamic>> features) =>
-        RoutingService(
-          client: MockClient(
+    RoutingService serviceWith(List<Map<String, dynamic>> features) {
+      final client = MockClient(
             (request) async => http.Response(
               jsonEncode({'type': 'FeatureCollection', 'features': features}),
               200,
             ),
-          ),
-          orsApiKey: 'test-key',
-        );
+          );
+      return RoutingService(client: client, ors: testOrs(client));
+    }
 
     test('400 m con lavori battono 3 km senza difficoltà', () async {
       // Prima: 3 km senza ostacoli vinceva per numero di avvisi gravi.
@@ -1035,7 +1140,7 @@ void main() {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(straight), 200);
       });
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
       const stop = LatLng(45.5402, 10.2230);
       await service.getRoutes(start, end, [], via: [stop]);
       expect(bodies.single['coordinates'], [
@@ -1066,7 +1171,7 @@ void main() {
 
     test('un ostacolo «informa» non si evita ma si conta', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
       final sign = Obstacle(id: 's', position: obstacle.position, type: signage);
 
       final route = (await service.getRoutes(start, end, [sign])).single;
@@ -1088,7 +1193,7 @@ void main() {
 
     test('con uno «blocca» il percorso lo evita', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       final routes = await service.getRoutes(start, end, [obstacle]);
 
@@ -1102,7 +1207,7 @@ void main() {
 
     test('buche segnalate come «blocca» si evitano', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
       final blocked = Obstacle(
         id: 'b',
         position: obstacle.position,
@@ -1119,7 +1224,7 @@ void main() {
 
     test('chi toglie i gradini dall\'elenco non li evita più', () async {
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       final route = (await service.getRoutes(
         start,
@@ -1151,7 +1256,7 @@ void main() {
         ({...kDefaultBlockingTypes, potholes}, 2, 1),
       ]) {
         final (client, bodies) = orsClient();
-        final service = RoutingService(client: client, orsApiKey: 'test-key');
+        final service = RoutingService(client: client, ors: testOrs(client));
         final routes = await service.getRoutes(
           start,
           end,
@@ -1172,7 +1277,6 @@ void main() {
       });
       final service = RoutingService(
         client: client,
-        orsApiKey: '',
         useValhalla: false,
       );
       final sign = Obstacle(
@@ -1199,7 +1303,7 @@ void main() {
           ),
       ];
       final (client, bodies) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       await service.getRoutes(start, end, many);
 
@@ -1226,7 +1330,7 @@ void main() {
         type: potholes,
       );
       final (client, _) = orsClient();
-      final service = RoutingService(client: client, orsApiKey: 'test-key');
+      final service = RoutingService(client: client, ors: testOrs(client));
 
       // In sedia a rotelle: il gradino è nell'elenco predefinito, le buche
       // no.

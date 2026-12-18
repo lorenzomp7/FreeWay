@@ -8,6 +8,7 @@ import 'package:freeway/services/routing_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'helpers/ors.dart';
 
 /// Punti in fila verso est, a circa 10 m l'uno dall'altro.
 final points = [
@@ -291,7 +292,7 @@ void main() {
     });
     final routes = await RoutingService(
       client: client,
-      orsApiKey: 'k',
+      ors: testOrs(client),
     ).getRoutes(const LatLng(45.54, 10.22), const LatLng(45.54, 10.226), []);
 
     expect(body?['extra_info'], kOrsExtraInfo);

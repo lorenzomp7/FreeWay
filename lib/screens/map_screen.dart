@@ -43,6 +43,7 @@ import '../services/obstacle_groups.dart';
 import '../services/obstacle_reliability.dart';
 import '../services/nearby_accessible_service.dart';
 import '../services/obstacle_service.dart';
+import '../services/ors_proxy.dart';
 import '../services/camera_motion.dart';
 import '../services/two_finger_tap.dart';
 import '../services/compass/compass.dart';
@@ -153,6 +154,8 @@ class _MapScreenState extends State<MapScreen>
   final HereService _hereService = HereService();
   late final RoutingService _routingService = RoutingService(
     extraRoutes: _hereService.pedestrianRoutes,
+    // openrouteservice dal server (la chiave non è nell'app), solo con un account.
+    ors: OrsProxy(),
   );
 
   /// Mezzi pubblici accessibili (Transitous; HERE di riserva).

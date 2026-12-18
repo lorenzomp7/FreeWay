@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'helpers/ors.dart';
 
 const start = LatLng(45.5400, 10.2200);
 const end = LatLng(45.5400, 10.2260);
@@ -109,12 +110,13 @@ void main() {
 
   test('i limiti scelti arrivano al profilo carrozzina', () async {
     final bodies = <Map<String, dynamic>>[];
-    final service = RoutingService(
-      orsApiKey: 'test-key',
-      client: MockClient((request) async {
+    final client = MockClient((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(orsResponse(500)), 200);
-      }),
+      });
+    final service = RoutingService(
+      ors: testOrs(client),
+      client: client,
     );
     final routes = await service.getRoutes(start, end, [], preferences: strict);
 
@@ -141,12 +143,13 @@ void main() {
 
     // In sedia a rotelle i limiti si mandano sempre, scale escluse.
     final bodies = <Map<String, dynamic>>[];
-    final service = RoutingService(
-      orsApiKey: 'test-key',
-      client: MockClient((request) async {
+    final client = MockClient((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(jsonEncode(orsResponse(500)), 200);
-      }),
+      });
+    final service = RoutingService(
+      ors: testOrs(client),
+      client: client,
     );
     await service.getRoutes(start, end, []);
     expect(bodies.single['options'], {
@@ -244,9 +247,7 @@ void main() {
     'se nessun percorso rispetta i limiti si ripiega e lo si dice',
     () async {
       final bodies = <Map<String, dynamic>>[];
-      final service = RoutingService(
-        orsApiKey: 'test-key',
-        client: MockClient((request) async {
+      final client = MockClient((request) async {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           bodies.add(body);
           // OpenRouteService risponde 404 "Route could not be found".
@@ -254,7 +255,10 @@ void main() {
             return http.Response('{"error":{"code":2009}}', 404);
           }
           return http.Response(jsonEncode(orsResponse(500)), 200);
-        }),
+        });
+      final service = RoutingService(
+        ors: testOrs(client),
+        client: client,
       );
       final routes = await service.getRoutes(
         start,
@@ -272,11 +276,12 @@ void main() {
   );
 
   test('la velocità personale corregge i tempi, non le distanze', () async {
-    final service = RoutingService(
-      orsApiKey: 'test-key',
-      client: MockClient(
+    final client = MockClient(
         (_) async => http.Response(jsonEncode(orsResponse(500)), 200),
-      ),
+      );
+    final service = RoutingService(
+      ors: testOrs(client),
+      client: client,
     );
     final slow = await service.getRoutes(
       start,

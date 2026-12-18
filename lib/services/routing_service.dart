@@ -14,15 +14,12 @@ import 'arrival_side.dart';
 import 'geo_utils.dart';
 import 'kerb_service.dart';
 import 'obstacle_avoidance.dart';
+import 'ors_proxy.dart';
 import 'route_cost.dart';
 import 'route_warnings.dart';
 import 'traffic_service.dart';
 
 const String kUserAgent = 'FreeWayApp/2.0 (freeway-accessibility-app)';
-
-/// Chiave di OpenRouteService, passata in fase di build con
-/// `--dart-define=ORS_API_KEY=...`. Se manca si usa solo OSRM.
-const String kOrsApiKey = String.fromEnvironment('ORS_API_KEY');
 
 /// Server pubblico di Valhalla gestito da FOSSGIS (gratuito, senza chiave,
 /// al massimo una richiesta al secondo).
@@ -40,7 +37,8 @@ const String kOsrmCarBase = 'https://router.project-osrm.org';
 ///
 /// In sedia a rotelle prova, nell'ordine:
 /// 1. OpenRouteService con il profilo `wheelchair` (evita gradini, pendenze
-///    e fondi sconnessi e dà i dati sul terreno), se c'è la chiave;
+///    e fondi sconnessi e dà i dati sul terreno), tramite il server di
+///    FreeWay ([OrsProxy]) e solo con un account: la chiave sta sul server;
 /// 2. Valhalla con il costo pedonale di tipo `wheelchair` (evita i gradini;
 ///    le pendenze in pratica no), gratuito e senza chiave;
 /// 3. il profilo pedonale di OSRM con una deviazione intorno al primo
@@ -66,16 +64,18 @@ typedef ExtraRoutes =
 class RoutingService {
   RoutingService({
     http.Client? client,
-    String orsApiKey = kOrsApiKey,
+    OrsProxy? ors,
     bool useValhalla = true,
     ExtraRoutes? extraRoutes,
   }) : _client = client ?? http.Client(),
-       _orsApiKey = orsApiKey,
+       _ors = ors,
        _useValhalla = useValhalla,
        _extraRoutes = extraRoutes;
 
   final http.Client _client;
-  final String _orsApiKey;
+  /// openrouteservice dal server di FreeWay; null = niente ORS (si parte da
+  /// Valhalla in sedia a rotelle e da OSRM a piedi).
+  final OrsProxy? _ors;
   final bool _useValhalla;
   final ExtraRoutes? _extraRoutes;
 
@@ -92,7 +92,7 @@ class RoutingService {
   /// (10 km sul server pubblico): 60 quadrati da 120 m stanno ben sotto.
   static const int maxValhallaAvoided = 60;
 
-  bool get usesWheelchairProfile => _orsApiKey.isNotEmpty;
+  bool get usesWheelchairProfile => _ors?.isEnabled ?? false;
 
   Future<List<RouteOption>> getRoutes(
     LatLng start,
@@ -145,7 +145,9 @@ class RoutingService {
     var candidates = <RouteOption>[];
     // A piedi, con passeggino, deambulatore o bastone: niente scale.
     final avoidStepsOnFoot = walking && preferences.avoidStepsOnFoot;
-    if (usesWheelchairProfile) {
+    // L'ospite non ha un account: nessuna richiesta a ORS, si scende a
+    // Valhalla (sedia a rotelle) o OSRM (a piedi).
+    if (usesWheelchairProfile && await _ors!.available()) {
       try {
         if (walking) {
           candidates = await _fetchOrsRoutes(
@@ -509,17 +511,11 @@ class RoutingService {
       restrictions: restrictions,
       avoidFeatures: avoidFeatures,
     );
-    final response = await _client.post(
-      Uri.parse(
-        'https://api.openrouteservice.org/v2/directions/$profile/geojson',
-      ),
-      headers: {
-        'Authorization': _orsApiKey,
-        'Content-Type': 'application/json',
-        'Accept': 'application/geo+json, application/json',
-      },
-      body: jsonEncode(body),
-    );
+    // Il server inoltra il corpo a openrouteservice e rimanda la risposta
+    // invariata (stato e corpo, anche «nessun percorso»); senza risposta
+    // (ospite, rete) si passa ai servizi di sempre.
+    final response = await _ors!.directions(profile, jsonEncode(body));
+    if (response == null) throw const OrsUnavailableException();
     if (response.statusCode != 200) {
       // «Nessun percorso» è una risposta: con altri limiti può esserci.
       // Quota, errori del server e richieste rifiutate no.

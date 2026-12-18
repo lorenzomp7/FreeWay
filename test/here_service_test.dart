@@ -176,7 +176,6 @@ void main() {
             200,
           ),
         ),
-        orsApiKey: '',
         useValhalla: false,
         extraRoutes: (waypoints, {int firstIndex = 0}) async =>
             HereService.parseRoutes(workerRoute(), firstIndex: firstIndex),
