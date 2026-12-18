@@ -377,6 +377,32 @@ void main() {
       expect(stop.metersFromStart, closeTo(78, 2));
     });
 
+    test('se non si aggiunge, il messaggio dice perché', () {
+      final far = stopAt(10.224);
+      final full = [stopAt(10.221), stopAt(10.222), far];
+      expect(
+        stopNotAddedMessage(full, stopAt(10.225), max: 3),
+        'Hai già 3 tappe: toglierne una per aggiungerne un\'altra.',
+      );
+      expect(
+        stopNotAddedMessage([far], far, max: 3),
+        'C\'è già una tappa in questo punto.',
+      );
+    });
+
+    test('se il percorso con la tappa non si trova, la tappa si toglie', () {
+      final a = stopAt(10.221);
+      final b = stopAt(10.224);
+      expect(removeStopAt([a, b], b.position), [a]);
+      expect(removeStopAt([a], b.position), [a]);
+      expect(removeStopAt(const [], b.position), isEmpty);
+      expect(
+        kStopRemovedMessage,
+        'Con quella tappa il percorso non si trova: l\'ho tolta. '
+        'Prova a sceglierla in un altro punto.',
+      );
+    });
+
     test('una tappa non cerca su Overpass', () async {
       final client = MockClient((request) async {
         fail('Non doveva chiamare ${request.url}');

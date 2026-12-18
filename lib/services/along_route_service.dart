@@ -76,6 +76,30 @@ List<AlongRoutePlace>? insertStop(
     ..sort((a, b) => a.metersFromStart.compareTo(b.metersFromStart));
 }
 
+/// Perché [insertStop] non ha aggiunto [stop]: messaggio breve, letto anche
+/// dal lettore di schermo.
+String stopNotAddedMessage(
+  List<AlongRoutePlace> stops,
+  AlongRoutePlace stop, {
+  required int max,
+}) => stops.length >= max
+    ? 'Hai già $max tappe: toglierne una per aggiungerne un\'altra.'
+    : 'C\'è già una tappa in questo punto.';
+
+/// Le [stops] senza la tappa in [position].
+List<AlongRoutePlace> removeStopAt(
+  List<AlongRoutePlace> stops,
+  LatLng position,
+) => [
+  for (final s in stops)
+    if (s.position != position) s,
+];
+
+/// Detto quando il percorso con la tappa scelta sulla mappa non si trova.
+const String kStopRemovedMessage =
+    'Con quella tappa il percorso non si trova: l\'ho tolta. '
+    'Prova a sceglierla in un altro punto.';
+
 /// Cerca lungo il percorso su OpenStreetMap, tramite Overpass.
 class AlongRouteService {
   AlongRouteService({http.Client? client}) : _client = client ?? http.Client();

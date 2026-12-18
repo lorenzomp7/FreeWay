@@ -1145,17 +1145,24 @@ class _MapScreenState extends State<MapScreen>
     final point = _mapController.camera.center;
     if (_choosingStop) {
       final from = _startPoint;
-      final stops = from == null
+      final stop = from == null ? null : stopFromMap(point, from);
+      final stops = stop == null
           ? null
-          : insertStop(_stops, stopFromMap(point, from), max: _maxStops);
+          : insertStop(_stops, stop, max: _maxStops);
       setState(() {
         _choosingOnMapFor = null;
         _choosingStop = false;
         if (stops != null) _stops = stops;
       });
-      if (stops == null) return;
+      if (stops == null) {
+        if (stop == null) return;
+        final message = stopNotAddedMessage(_stops, stop, max: _maxStops);
+        _mapAnnouncer.announceNow(message);
+        _showSnack(message, icon: Icons.info_outline_rounded);
+        return;
+      }
       _mapAnnouncer.announceNow('Tappa scelta sulla mappa');
-      _calculateRoute();
+      _calculateRoute(addedStop: stop);
       return;
     }
     setState(() {
@@ -1262,7 +1269,10 @@ class _MapScreenState extends State<MapScreen>
 
   // --- Percorsi ------------------------------------------------------------
 
-  Future<void> _calculateRoute({bool startNavigation = false}) async {
+  Future<void> _calculateRoute({
+    bool startNavigation = false,
+    AlongRoutePlace? addedStop,
+  }) async {
     final start = _startPoint;
     final end = _endPoint;
     final mode = _travelMode;
@@ -1345,7 +1355,18 @@ class _MapScreenState extends State<MapScreen>
           _travelMode != mode) {
         return;
       }
-      setState(() => _isCalculating = false);
+      setState(() {
+        _isCalculating = false;
+        // La tappa appena scelta sulla mappa non deve restare nascosta.
+        if (addedStop != null) {
+          _stops = removeStopAt(_stops, addedStop.position);
+        }
+      });
+      if (addedStop != null) {
+        _mapAnnouncer.announceNow(kStopRemovedMessage);
+        _showSnack(kStopRemovedMessage, icon: Icons.error_outline_rounded);
+        return;
+      }
       if (error is RouteIssueException) {
         _showSnack(
           error.issue.message,
