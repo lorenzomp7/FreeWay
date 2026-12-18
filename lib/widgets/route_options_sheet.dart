@@ -622,7 +622,7 @@ class RouteCard extends StatelessWidget {
                       ],
                     ],
                   ),
-                ),,
+                ),
                 if (via != null)
                   ExcludeSemantics(
                     child: Text(
