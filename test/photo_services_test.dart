@@ -210,6 +210,145 @@ void main() {
     });
   });
 
+  group('ObstacleService: segnalazione rapida', () {
+    ObstacleService make(List<String> log, {FakeFirestore? firestore}) =>
+        ObstacleService(
+          firestore ?? FakeFirestore(log),
+          photos: FakePhotoApi(log),
+          confirmWithin: const Duration(milliseconds: 10),
+        );
+
+    test('newReportId dà un id che add poi usa', () async {
+      final log = <String>[];
+      final service = make(log);
+      final id = service.newReportId();
+      await service.add(point, 'Gradino', 'utente', id: id);
+      expect(log.first, 'set segnalazioni/$id');
+    });
+
+    test('add con id scrive segnalazioni/<id>', () async {
+      final log = <String>[];
+      await make(log).add(point, 'Gradino', 'utente', id: 'mio');
+      expect(log, ['set segnalazioni/mio', 'set limiti/utente', 'commit']);
+    });
+
+    test('add senza id come prima', () async {
+      final log = <String>[];
+      await make(log).add(point, 'Gradino', 'utente');
+      expect(log.first, 'set segnalazioni/nuova1');
+    });
+
+    test('skipPhoto vero alla conferma: la foto non parte', () async {
+      final log = <String>[];
+      final saved = await make(log).add(
+        point,
+        'Gradino',
+        'utente',
+        photo: photo,
+        skipPhoto: () => true,
+      );
+      expect(saved.queued, isFalse);
+      expect(saved.photoProblem, isNull);
+      expect(log.where((e) => e.startsWith('upload')), isEmpty);
+    });
+
+    test('attachPhoto: Exif, ArgumentError e nessun upload', () async {
+      final log = <String>[];
+      final withExif = Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, //
+        0xFF, 0xD9,
+      ]);
+      await expectLater(
+        make(log).attachPhoto('r1', withExif),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(log, isEmpty);
+    });
+
+    test('attachPhoto: troppo grande, motivo e nessun upload', () async {
+      final log = <String>[];
+      final big = Uint8List(ObstacleService.maxPhotoBytes + 1)
+        ..[0] = 0xFF
+        ..[1] = 0xD8;
+      final problem = await make(log).attachPhoto('r1', big);
+      expect(problem, isNotNull);
+      expect(log, isEmpty);
+    });
+
+    test('attachPhoto: ok, upload <id>', () async {
+      final log = <String>[];
+      expect(await make(log).attachPhoto('r1', photo), isNull);
+      expect(log, ['upload r1']);
+    });
+
+    test('attachPhoto: motivo della VM', () async {
+      final log = <String>[];
+      final service = ObstacleService(
+        FakeFirestore(log),
+        photos: FakePhotoApi(log, onUpload: (_, _) async => 'spazio esaurito'),
+      );
+      expect(await service.attachPhoto('r1', photo), 'spazio esaurito');
+    });
+
+    test('attachPhoto: errore di rete, motivo semplice', () async {
+      final log = <String>[];
+      final service = ObstacleService(
+        FakeFirestore(log),
+        photos: FakePhotoApi(log, onUpload: (_, _) async => throw StateError('x')),
+      );
+      expect(await service.attachPhoto('r1', photo), isNotNull);
+    });
+
+    test('addDetails scrive solo impact e nota in update segnalazioni/<id>',
+        () async {
+      final log = <String>[];
+      final firestore = FakeFirestore(log);
+      final saved = await make(
+        log,
+        firestore: firestore,
+      ).addDetails('r1', impact: ObstacleImpact.blocks, note: '  Gradino alto ');
+      expect(saved.queued, isFalse);
+      expect(log, ['update segnalazioni/r1', 'commit']);
+      expect(firestore.written['update segnalazioni/r1'], {
+        'impact': 'blocca',
+        'nota': 'Gradino alto',
+      });
+    });
+
+    test('addDetails: «da sapere» e nota vuota non si scrivono', () async {
+      final log = <String>[];
+      final firestore = FakeFirestore(log);
+      final service = make(log, firestore: firestore);
+      await service.addDetails('r1', impact: ObstacleImpact.slows);
+      expect(firestore.written['update segnalazioni/r1'], {'impact': 'rallenta'});
+      final other = FakeFirestore(<String>[]);
+      await make(<String>[], firestore: other).addDetails(
+        'r2',
+        impact: ObstacleImpact.informs,
+        note: '   ',
+      );
+      expect(other.written, isEmpty);
+    });
+
+    test('addDetails senza conferma entro confirmWithin: queued', () async {
+      final log = <String>[];
+      final commit = Completer<void>();
+      final saved = await make(
+        log,
+        firestore: FakeFirestore(log, onCommit: () => commit.future),
+      ).addDetails('r1', note: 'Prova');
+      expect(saved.queued, isTrue);
+      commit.complete();
+    });
+
+    test('remove con photoOnServer dopo Annulla cancella anche il file',
+        () async {
+      final log = <String>[];
+      await make(log).remove('r1', 'utente', photoOnServer: true);
+      expect(log.last, 'delete r1');
+    });
+  });
+
   group('ObstacleService.loadPhoto', () {
     final bytes = Uint8List.fromList([1, 2, 3]);
 

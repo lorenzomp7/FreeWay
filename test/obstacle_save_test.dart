@@ -246,6 +246,57 @@ void main() {
     const longWait = Duration(seconds: 5);
     const settle = Duration(milliseconds: 60);
 
+    test('skipUpload vero alla conferma: la foto non parte, nessun problema',
+        () async {
+      var uploads = 0;
+      final result = await ObstacleService.waitForSave(
+        Future<void>.value(),
+        upload: () async {
+          uploads++;
+          return 'problema';
+        },
+        skipUpload: () => true,
+        timeout: longWait,
+      );
+      expect(uploads, 0);
+      expect(result.queued, isFalse);
+      expect(result.photoProblem, isNull);
+    });
+
+    test('skipUpload null: comportamento di sempre', () async {
+      var uploads = 0;
+      await ObstacleService.waitForSave(
+        Future<void>.value(),
+        upload: () async {
+          uploads++;
+          return null;
+        },
+        timeout: longWait,
+      );
+      expect(uploads, 1);
+    });
+
+    test('in coda e annullata prima della conferma: la foto non parte',
+        () async {
+      final commit = Completer<void>();
+      var cancelled = false;
+      var uploads = 0;
+      final result = await ObstacleService.waitForSave(
+        commit.future,
+        upload: () async {
+          uploads++;
+          return null;
+        },
+        skipUpload: () => cancelled,
+        timeout: shortWait,
+      );
+      expect(result.queued, isTrue);
+      cancelled = true;
+      commit.complete();
+      await Future<void>.delayed(settle);
+      expect(uploads, 0);
+    });
+
     test('conferma prima del tempo: non è in coda', () async {
       var queuedCalls = 0;
       final result = await ObstacleService.waitForSave(
@@ -401,6 +452,24 @@ void main() {
       );
       expect(lateErrors, isEmpty);
       expect(uploads, 0);
+    });
+  });
+
+  group('cleanNote', () {
+    test('spazi ai lati tolti, spazi multipli e a capo diventano uno', () {
+      expect(ObstacleService.cleanNote('  Gradino\n\n alto   circa  '),
+          'Gradino alto circa');
+    });
+
+    test('al massimo 200 caratteri', () {
+      final long = 'a' * 250;
+      expect(ObstacleService.cleanNote(long), hasLength(200));
+      expect(ObstacleService.kNoteMaxLength, 200);
+    });
+
+    test('vuota o solo spazi: null', () {
+      expect(ObstacleService.cleanNote(''), isNull);
+      expect(ObstacleService.cleanNote(' \n\t '), isNull);
     });
   });
 

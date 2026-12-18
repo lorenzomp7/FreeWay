@@ -383,4 +383,38 @@ void main() {
       expect(p.canVotePassBy('autore'), isFalse);
     });
   });
+
+  group('nota e icone dei tipi', () {
+    test('nota si legge da data[\'nota\']; vuota o strana → null', () {
+      expect(Obstacle.fromMap('o1', report()).note, isNull);
+      expect(
+        Obstacle.fromMap('o1', report(extra: {'nota': 'Gradino alto'})).note,
+        'Gradino alto',
+      );
+      expect(Obstacle.fromMap('o1', report(extra: {'nota': '  '})).note, isNull);
+      expect(Obstacle.fromMap('o1', report(extra: {'nota': 5})).note, isNull);
+    });
+
+    test('notes di un gruppo le raccoglie tutte', () {
+      final a = Obstacle.fromMap('a', report(extra: {'nota': 'Prima'}));
+      final b = Obstacle.fromMap('b', report());
+      final c = Obstacle.fromMap('c', report(extra: {'nota': 'Terza'}));
+      expect(Obstacle.merged([a, b, c]).notes, ['Prima', 'Terza']);
+      expect(a.notes, ['Prima']);
+      expect(b.notes, isEmpty);
+    });
+
+    test('obstacleIconOf dà le stesse icone del getter icon (14 tipi)', () {
+      final types = [for (final l in obstacleTypesByCategory.values) ...l];
+      expect(types, hasLength(14));
+      for (final type in types) {
+        final doc = Obstacle(
+          id: 'x',
+          position: const LatLng(45.5, 10.2),
+          type: type,
+        );
+        expect(obstacleIconOf(type), doc.icon, reason: type);
+      }
+    });
+  });
 }

@@ -161,13 +161,15 @@ class ObstacleService {
     void Function()? onQueued,
     void Function(Object error)? onLateError,
     void Function(String problem)? onLatePhotoProblem,
+    String? id,
+    bool Function()? skipPhoto,
   }) async {
     // Prima di ogni scrittura: una foto con l'Exif (posizione, modello del
     // telefono) non parte mai.
     if (photo != null && hasExifSegment(photo)) {
       throw ArgumentError(exifPhotoError);
     }
-    final doc = _collection.doc();
+    final doc = id == null ? _collection.doc() : _collection.doc(id);
     final hasImpact =
         impact == ObstacleImpact.blocks || impact == ObstacleImpact.slows;
     WriteBatch combined({
@@ -221,6 +223,7 @@ class ObstacleService {
     return waitForSave(
       commit,
       upload: photo == null ? null : () => _photoApi.upload(doc.id, photo),
+      skipUpload: skipPhoto,
       timeout: confirmWithin,
       onQueued: () {
         queued = true;
@@ -228,6 +231,65 @@ class ObstacleService {
       },
       onLateError: onLateError,
       onLatePhotoProblem: onLatePhotoProblem,
+    );
+  }
+
+  /// Id di una nuova segnalazione, scelto prima di salvarla (serve ad
+  /// «Annulla»): si passa poi a [add] come `id`.
+  String newReportId() => _collection.doc().id;
+
+  /// Foto aggiunta dopo l'invio: senza rete o con l'Exif non parte. Con
+  /// l'Exif lancia un [ArgumentError]; se è troppo grande restituisce il
+  /// motivo; altrimenti la manda al server delle foto con l'id della
+  /// segnalazione. `null` se è stata salvata, altrimenti il motivo.
+  Future<String?> attachPhoto(String id, Uint8List photo) async {
+    if (hasExifSegment(photo)) throw ArgumentError(exifPhotoError);
+    if (!photoFits(photo)) return "La foto è troppo grande: prova con un'altra.";
+    try {
+      return await _photoApi.upload(id, photo);
+    } catch (_) {
+      return PhotoApi.unavailable;
+    }
+  }
+
+  /// Massimo di caratteri della nota.
+  static const int kNoteMaxLength = 200;
+
+  /// Nota pulita: spazi ai lati tolti, spazi multipli e a capo diventano uno
+  /// spazio, al massimo [kNoteMaxLength] caratteri; vuota → `null`.
+  static String? cleanNote(String raw) {
+    var text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.length > kNoteMaxLength) {
+      text = text.substring(0, kNoteMaxLength).trim();
+    }
+    return text.isEmpty ? null : text;
+  }
+
+  /// Gravità ([impact]: solo «blocca» e «rallenta») e/o nota aggiunte
+  /// dall'autore dopo l'invio, con un solo `update` di `segnalazioni/{id}`.
+  /// Stessa attesa di [add]: dopo [confirmWithin] senza risposta restituisce
+  /// `queued: true` (la scrittura resta in coda sul telefono); un rifiuto
+  /// delle regole prima di allora si rilancia.
+  Future<SaveWait> addDetails(
+    String id, {
+    ObstacleImpact? impact,
+    String? note,
+    void Function(Object error)? onLateError,
+  }) {
+    final text = note == null ? null : cleanNote(note);
+    final data = <String, Object?>{
+      if (impact == ObstacleImpact.blocks || impact == ObstacleImpact.slows)
+        'impact': impact!.id,
+      'nota': ?text,
+    };
+    if (data.isEmpty) {
+      return Future.value((queued: false, photoProblem: null));
+    }
+    final batch = _firestore.batch()..update(_collection.doc(id), data);
+    return waitForSave(
+      batch.commit(),
+      timeout: confirmWithin,
+      onLateError: onLateError,
     );
   }
 
@@ -244,7 +306,9 @@ class ObstacleService {
   /// chiama [onQueued]: la segnalazione è in coda sul telefono. Quando poi si
   /// conferma, [upload] parte e un suo problema va a [onLatePhotoProblem]; un
   /// errore di [commit] che arriva dopo (per esempio le regole la rifiutano
-  /// quando torna la rete) va a [onLateError] e la foto non parte.
+  /// quando torna la rete) va a [onLateError] e la foto non parte. Con
+  /// [skipUpload] vero subito prima dell'invio (segnalazione annullata) la
+  /// foto non parte e non c'è nessun problema da segnalare.
   static Future<SaveWait> waitForSave(
     Future<void> commit, {
     Future<String?> Function()? upload,
@@ -252,6 +316,7 @@ class ObstacleService {
     void Function()? onQueued,
     void Function(Object error)? onLateError,
     void Function(String problem)? onLatePhotoProblem,
+    bool Function()? skipUpload,
   }) {
     final result = Completer<SaveWait>();
     var timedOut = false;
@@ -275,7 +340,7 @@ class ObstacleService {
       // Confermata: il tempo massimo vale fin qui, non per la foto.
       timer.cancel();
       String? problem;
-      if (upload != null) {
+      if (upload != null && !(skipUpload?.call() ?? false)) {
         try {
           problem = await upload();
         } catch (_) {

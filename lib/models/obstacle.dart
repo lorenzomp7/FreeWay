@@ -32,6 +32,30 @@ const Map<String, List<String>> obstacleTypesByCategory = {
   ],
 };
 
+/// Icona del tipo di ostacolo [type] (come [Obstacle.icon], anche senza una
+/// segnalazione: serve alla griglia dei tipi).
+IconData obstacleIconOf(String type) {
+  bool has(String text) => type.contains(text);
+  if (has('rampa') || has('ascensore')) return Icons.elevator_outlined;
+  if (has('Gradino')) return Icons.stairs_rounded;
+  if (has('ripido')) return Icons.trending_up_rounded;
+  if (has('Buche') || has('pavimentazione')) return Icons.texture_rounded;
+  if (has('sassi') || has('ghiaia')) return Icons.grain_rounded;
+  if (has('Porte')) return Icons.sensor_door_outlined;
+  if (has('Tornelli')) return Icons.block_rounded;
+  if (has('Palo') || has('colonna')) return Icons.height_rounded;
+  if (has('visibilità')) return Icons.visibility_off_rounded;
+  if (has('segnaletica')) return Icons.signpost_rounded;
+  if (has('Auto') || has('parcheggiata')) {
+    return Icons.directions_car_rounded;
+  }
+  if (has('Cantieri')) return Icons.construction_rounded;
+  if (has('Rifiuti') || has('ingombri')) {
+    return Icons.delete_outline_rounded;
+  }
+  return Icons.warning_amber_rounded;
+}
+
 /// Icone dei gruppi nella scheda di segnalazione.
 const Map<String, IconData> obstacleCategoryIcons = {
   'Dislivello e pavimentazione': Icons.stairs_rounded,
@@ -199,6 +223,7 @@ class Obstacle {
     this.photoReview,
     this.photoFile,
     this.pending = false,
+    this.note,
   }) : _storedCategory = category;
 
   /// Più segnalazioni dello stesso problema raggruppate in lettura (vedi
@@ -383,6 +408,9 @@ class Obstacle {
   /// almeno una delle sue segnalazioni lo è.
   final bool pending;
 
+  /// Nota di chi ha segnalato (1-200 caratteri), aggiunta dopo l'invio.
+  final String? note;
+
   final String? _storedCategory;
 
   /// Le segnalazioni raggruppate in questo ostacolo; vuoto per una
@@ -395,6 +423,12 @@ class Obstacle {
   /// I documenti di Firestore dietro a questo ostacolo: i membri del gruppo
   /// o la segnalazione stessa.
   List<Obstacle> get documents => members.isEmpty ? [this] : members;
+
+  /// Le note di chi ha segnalato, una per segnalazione che ne ha.
+  List<String> get notes => [
+    for (final d in documents)
+      if (d.note != null) d.note!,
+  ];
 
   /// Chi ha segnalato, senza doppioni (`doc:<id>` per le segnalazioni senza
   /// autore): lo stesso utente con due invii conta una volta.
@@ -508,6 +542,10 @@ class Obstacle {
         _ => null,
       },
       pending: pending,
+      note: switch (data['nota']) {
+        final String n when n.trim().isNotEmpty => n,
+        _ => null,
+      },
     );
   }
 
@@ -744,26 +782,7 @@ class Obstacle {
 
   bool _has(String text) => type.contains(text);
 
-  IconData get icon {
-    if (_has('rampa') || _has('ascensore')) return Icons.elevator_outlined;
-    if (_has('Gradino')) return Icons.stairs_rounded;
-    if (_has('ripido')) return Icons.trending_up_rounded;
-    if (_has('Buche') || _has('pavimentazione')) return Icons.texture_rounded;
-    if (_has('sassi') || _has('ghiaia')) return Icons.grain_rounded;
-    if (_has('Porte')) return Icons.sensor_door_outlined;
-    if (_has('Tornelli')) return Icons.block_rounded;
-    if (_has('Palo') || _has('colonna')) return Icons.height_rounded;
-    if (_has('visibilità')) return Icons.visibility_off_rounded;
-    if (_has('segnaletica')) return Icons.signpost_rounded;
-    if (_has('Auto') || _has('parcheggiata')) {
-      return Icons.directions_car_rounded;
-    }
-    if (_has('Cantieri')) return Icons.construction_rounded;
-    if (_has('Rifiuti') || _has('ingombri')) {
-      return Icons.delete_outline_rounded;
-    }
-    return Icons.warning_amber_rounded;
-  }
+  IconData get icon => obstacleIconOf(type);
 
   Color get color {
     if (_has('rampa') ||
