@@ -899,4 +899,132 @@ void main() {
     expect(ApiEndpoints.defaultWakeWait, const Duration(milliseconds: 1500));
     expect(ApiEndpoints.defaultAwakeFor, const Duration(minutes: 10));
   });
+  test('post manda metodo, corpo e intestazioni', () async {
+    http.Request? seen;
+    final client = MockClient((r) async {
+      seen = r;
+      return http.Response('{"ok":true}', 200);
+    });
+    final endpoints = ApiEndpoints([vm, render], probeClient: client);
+    final response = await endpoints.post(
+      client,
+      (b) => Uri.parse('$b/ors/wheelchair'),
+      headers: {'Authorization': 'Bearer t', 'Content-Type': 'application/json'},
+      body: '{"coordinates":[]}',
+    );
+    expect(response.statusCode, 200);
+    expect(seen!.method, 'POST');
+    expect(seen!.url.toString(), '$vm/ors/wheelchair');
+    expect(seen!.body, '{"coordinates":[]}');
+    expect(seen!.headers['Authorization'], 'Bearer t');
+    expect(seen!.headers['Content-Type'], startsWith('application/json'));
+  });
+
+  test('post: 502 della VM al secondo colpo va a Render, come get', () async {
+    var now = DateTime(2026, 12, 1, 10);
+    final asked = <String>[];
+    final client = MockClient((r) async {
+      asked.add('${r.method} ${r.url.origin}');
+      if (r.url.origin == vm) return http.Response('Bad Gateway', 502);
+      return http.Response('ok', 200);
+    });
+    final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
+    Future<Object?> ask() => outcome(
+      endpoints.post(client, (b) => Uri.parse('$b/ors/wheelchair'), body: '{}'),
+    );
+    expect(await ask(), isA<http.ClientException>());
+    expect(asked, ['POST $vm']);
+    asked.clear();
+    now = now.add(const Duration(seconds: 4));
+    expect(await ask(), 200);
+    expect(asked, ['POST $vm', 'POST $render']);
+    // Poi Render resta il preferito.
+    asked.clear();
+    expect(await ask(), 200);
+    expect(asked, ['POST $render']);
+  });
+
+  test('post: i rifiuti veri non passano a Render', () async {
+    for (final code in [400, 401, 404, 429, 503]) {
+      final asked = <String>[];
+      final client = MockClient((r) async {
+        asked.add(r.url.origin);
+        return http.Response('no', code);
+      });
+      final endpoints = ApiEndpoints([vm, render], probeClient: client);
+      final response = await endpoints.post(client, (b) => Uri.parse(b), body: '{}');
+      expect(response.statusCode, code);
+      expect(asked, [vm], reason: 'HTTP $code');
+    }
+  });
+
+  test('post: il 503 della riserva non diventa il server preferito', () async {
+    var now = DateTime(2026, 12, 1, 10);
+    final asked = <String>[];
+    var vmDown = true;
+    final client = MockClient((r) async {
+      asked.add(r.url.origin);
+      if (r.url.origin == vm) {
+        return vmDown ? http.Response('x', 502) : http.Response('ok', 200);
+      }
+      return http.Response('Riserva in attesa', 503);
+    });
+    final endpoints = ApiEndpoints([vm, render], clock: () => now, probeClient: client);
+    Future<Object?> ask() =>
+        outcome(endpoints.post(client, (b) => Uri.parse('$b/ors/wheelchair'), body: '{}'));
+    await ask();
+    now = now.add(const Duration(seconds: 4));
+    expect(await ask(), 503);
+    expect(endpoints.order, [vm, render], reason: 'nessuna preferenza');
+    // La VM è tornata: Render risponde 503 (per lei la VM è su), la pausa
+    // finisce e la richiesta dopo riprova subito la VM.
+    vmDown = false;
+    asked.clear();
+    expect(await ask(), 503);
+    asked.clear();
+    expect(await ask(), 200);
+    expect(asked, [vm]);
+  });
+
+  test('post: primaryTimeout della chiamata vale solo per quella richiesta', () async {
+    var now = DateTime(2026, 12, 1, 10);
+    final delay = <String, Duration>{vm: const Duration(milliseconds: 120)};
+    final asked = <String>[];
+    final client = MockClient((r) async {
+      asked.add(r.url.origin);
+      final d = delay[r.url.origin];
+      if (d != null) await Future<void>.delayed(d);
+      return http.Response('ok', 200);
+    });
+    final endpoints = ApiEndpoints(
+      [vm, render],
+      primaryTimeout: const Duration(milliseconds: 40),
+      clock: () => now,
+      probeClient: client,
+    );
+    // Con il tempo dell'istanza (40 ms) la VM lenta va in tempo scaduto...
+    expect(
+      await outcome(endpoints.post(client, (b) => Uri.parse(b), body: '{}')),
+      isA<TimeoutException>(),
+    );
+    // ...con 1 s per questa chiamata aspetta e risponde.
+    now = now.add(const Duration(minutes: 10));
+    final other = ApiEndpoints([vm, render], primaryTimeout: const Duration(milliseconds: 40), clock: () => now, probeClient: client);
+    final response = await other.post(
+      client,
+      (b) => Uri.parse(b),
+      body: '{}',
+      primaryTimeout: const Duration(seconds: 1),
+    );
+    expect(response.statusCode, 200);
+    expect(other.primaryTimeout, const Duration(milliseconds: 40));
+  });
+
+  test('post senza indirizzi: errore subito', () async {
+    final client = MockClient((_) async => http.Response('ok', 200));
+    await expectLater(
+      ApiEndpoints(const <String>[]).post(client, (b) => Uri.parse(b)),
+      throwsStateError,
+    );
+  });
 }

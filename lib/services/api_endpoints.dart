@@ -351,8 +351,39 @@ class ApiEndpoints {
     Uri Function(String base) build, {
     Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 8),
+  }) => _send(
+    (uri) => client.get(uri, headers: headers),
+    build,
+    timeout: timeout,
+  );
+
+  /// POST con le stesse regole di [get] (due colpi, pausa della VM,
+  /// preferenza, risveglio, 503 della riserva). [primaryTimeout], se c'è,
+  /// sostituisce quello dell'istanza solo per questa richiesta: serve a
+  /// chi sa che il server aspetta più a lungo un servizio esterno (ORS).
+  Future<http.Response> post(
+    http.Client client,
+    Uri Function(String base) build, {
+    Map<String, String>? headers,
+    Object? body,
+    Duration timeout = const Duration(seconds: 8),
+    Duration? primaryTimeout,
+  }) => _send(
+    (uri) => client.post(uri, headers: headers, body: body),
+    build,
+    timeout: timeout,
+    primaryTimeout: primaryTimeout,
+  );
+
+  /// Il ciclo di [get] e [post]: [call] fa la richiesta all'indirizzo dato.
+  Future<http.Response> _send(
+    Future<http.Response> Function(Uri uri) call,
+    Uri Function(String base) build, {
+    required Duration timeout,
+    Duration? primaryTimeout,
   }) async {
     if (urls.isEmpty) throw StateError('Nessun server API');
+    final primaryWait = primaryTimeout ?? this.primaryTimeout;
     final primary = urls.first;
     final now = _clock();
     final strike = _firstStrikeAt;
@@ -378,11 +409,9 @@ class ApiEndpoints {
         }
       }
       final last = i == servers.length - 1;
-      final wait = !last && primaryTimeout < timeout ? primaryTimeout : timeout;
+      final wait = !last && primaryWait < timeout ? primaryWait : timeout;
       try {
-        final response = await client
-            .get(build(url), headers: headers)
-            .timeout(wait);
+        final response = await call(build(url)).timeout(wait);
         final status = response.statusCode;
         if (isServerDown(status)) {
           if (isPrimary) onlyAwake = _primaryFailed(now);
